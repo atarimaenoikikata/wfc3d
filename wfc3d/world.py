@@ -54,7 +54,7 @@ class World:
 
     def __init__(self, kernel, tileset: Tileset, *, seed: int = 1,
                  field: str = "uniform", field_args: dict | None = None,
-                 max_chunks: int = 600, attempts: int = 3):
+                 max_chunks: int = 600, attempts: int = 4):
         self.kernel = kernel
         self.tileset = tileset
         self.seed = int(seed) & 0xFFFFFFFFFFFFFFFF

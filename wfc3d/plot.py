@@ -75,14 +75,23 @@ def fill_histogram(world, coords):
 
 
 def iso_render(world, coords, *, size: int = 420, yaw: float = -0.72,
-               pitch: float = 0.55, zoom: float = 1.0, fog: float = 0.6):
+               pitch: float = 0.55, zoom: float = 1.0, fog: float = 0.6,
+               clip: float | None = None, clip_axis: int = 1):
     """Ray-cast an isometric-ish image of the region (NumPy only, no WebGL).
 
     This is what the notebook shows when it runs headlessly: a real 3-D looking
     picture with the same palette and face shading as the browser renderer.
-    ``yaw``/``pitch`` rotate the camera, ``zoom`` scales the region into frame.
+    ``yaw``/``pitch`` rotate the camera, ``zoom`` scales the region into frame,
+    ``clip`` (0..1) cuts the volume along ``clip_axis`` so that the interior
+    (caves, tunnels) becomes visible.
     """
     vol, _origin = region_volume(world, coords)
+    if clip is not None:
+        vol = vol.copy()
+        cut = int(round(vol.shape[clip_axis] * max(0.0, min(1.0, clip))))
+        idx = [slice(None)] * 3
+        idx[clip_axis] = slice(cut, None)
+        vol[tuple(idx)] = 0
     lut = colour_lut(world.tileset.palette).astype(np.float64) / 255.0
     nx, ny, nz = vol.shape
     solid = vol != 0
