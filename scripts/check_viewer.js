@@ -1,0 +1,179 @@
+// Headless smoke test for static/viewer.js: no browser, no WebGL.
+//
+//   node scripts/check_viewer.js
+//
+// Stubs just enough DOM + WebGL2 to run the real viewer code: it builds a
+// chunk, pumps a few frames, exercises the buggy-in-the-past paths (setEye
+// with an empty list, undefined options, empty palette) and checks the HUD and
+// the draw-call counters.  Exits non-zero on failure.
+'use strict';
+
+const path = require('path');
+const assert = require('assert');
+
+// ---------------------------------------------------------------- DOM stubs
+let rafQueue = [];
+global.requestAnimationFrame = (cb) => { rafQueue.push(cb); return rafQueue.length; };
+global.cancelAnimationFrame = () => {};
+global.window = { devicePixelRatio: 1 };
+
+function makeCanvas() {
+  return {
+    style: {}, width: 0, height: 0, clientWidth: 800, clientHeight: 600,
+    listeners: {},
+    addEventListener(t, f) { this.listeners[t] = f; },
+    removeEventListener() {},
+    focus() {}, setPointerCapture() {}, releasePointerCapture() {}, remove() {},
+  };
+}
+
+const hudText = [];
+function makeContainer() {
+  return {
+    style: {}, children: [],
+    appendChild(el) { this.children.push(el); return el; },
+    set innerHTML(v) { this._html = v; }, get innerHTML() { return this._html; },
+  };
+}
+
+// ------------------------------------------------------------- WebGL2 stubs
+let drawCalls = 0;
+function makeGL() {
+  const gl = {};
+  for (const k of ['VERTEX_SHADER', 'FRAGMENT_SHADER', 'COMPILE_STATUS', 'LINK_STATUS',
+    'DEPTH_TEST', 'CULL_FACE', 'BACK', 'ARRAY_BUFFER', 'STATIC_DRAW',
+    'TRIANGLES', 'UNSIGNED_BYTE', 'COLOR_BUFFER_BIT', 'DEPTH_BUFFER_BIT'])
+    gl[k] = k;
+  gl.createShader = () => ({});
+  gl.shaderSource = () => {};
+  gl.compileShader = () => {};
+  gl.getShaderParameter = () => true;
+  gl.getShaderInfoLog = () => '';
+  gl.createProgram = () => ({});
+  gl.attachShader = () => {};
+  gl.linkProgram = () => {};
+  gl.getProgramParameter = () => true;
+  gl.getProgramInfoLog = () => '';
+  gl.useProgram = () => {};
+  gl.getUniformLocation = (p, n) => n;
+  gl.enable = () => {};
+  gl.cullFace = () => {};
+  gl.createVertexArray = () => ({});
+  gl.deleteVertexArray = () => {};
+  gl.createBuffer = () => ({});
+  gl.deleteBuffer = () => {};
+  gl.bindVertexArray = () => {};
+  gl.bindBuffer = () => {};
+  gl.enableVertexAttribArray = () => {};
+  gl.vertexAttribPointer = (...a) => { gl.__lastAttrib = a; };
+  gl.bufferData = (t, data) => { gl.__lastBytes = data.length; };
+  gl.viewport = () => {};
+  gl.clearColor = (r, g, b) => {
+    assert(Number.isFinite(r + g + b), 'clearColor got a non-finite component');
+  };
+  gl.clear = () => {};
+  gl.uniformMatrix4fv = (loc, t, m) => { gl.__vp = m; };
+  gl.uniform3f = (loc, a, b, c) => { assert(Number.isFinite(a + b + c), 'uniform3f ' + loc); };
+  gl.uniform1f = (loc, v) => { assert(Number.isFinite(v), 'uniform1f ' + loc); };
+  gl.drawArrays = (mode, first, count) => { drawCalls++; assert(count > 0 || count === 0); };
+  return gl;
+}
+
+global.document = {
+  createElement(tag) {
+    if (tag === 'canvas') { const c = makeCanvas(); c.getContext = () => makeGL(); return c; }
+    const el = { style: {}, textContent: '', remove() {} };
+    Object.defineProperty(el, 'textContent', {
+      set(v) { hudText.push(v); }, get() { return hudText[hudText.length - 1] || ''; },
+    });
+    return el;
+  },
+};
+
+// ------------------------------------------------------------------- driver
+const WFC = require(path.join(__dirname, '..', 'wfc3d', 'static', 'viewer.js'));
+
+function pump(n = 1, dt = 16) {
+  for (let i = 0; i < n; i++) {
+    const q = rafQueue; rafQueue = [];
+    for (const cb of q) cb(performance.now() + i * dt);
+  }
+}
+
+function solidChunk(fill = 1) {
+  const a = new Uint8Array(4096);
+  for (let i = 0; i < 4096; i++) a[i] = (i * 7) % 3 < 3 * fill ? 1 : 0;
+  return a;
+}
+
+let failures = 0;
+function check(name, fn) {
+  try { fn(); console.log('  ok   ' + name); }
+  catch (e) { failures++; console.log('  FAIL ' + name + ': ' + e.message); }
+}
+
+// 1. the exact bug: an empty `recenter` payload from the kernel
+check('empty setEye([]) does not poison the camera', () => {
+  const v = WFC.createViewer(makeContainer(), { height: 400, fogNear: undefined, sky: null });
+  pump(2);
+  v.setEye([]);
+  v.setEye(null);
+  v.setEye([undefined, undefined, undefined]);
+  pump(2);
+  assert(/pos \d/.test(hudText[hudText.length - 1]), 'hud: ' + hudText[hudText.length - 1]);
+  v.dispose();
+});
+
+// 2. rendering a chunk actually emits draw calls with finite uniforms
+check('chunk meshes to triangles and draws', () => {
+  drawCalls = 0;
+  const v = WFC.createViewer(makeContainer(), { height: 400 });
+  v.setChunk(0, 0, 0, solidChunk());
+  v.setChunk(1, 0, 0, solidChunk());
+  v.setEye([8, 8, 8]);
+  pump(3);
+  const st = v.stats();
+  assert(st.chunks === 2, 'chunks ' + st.chunks);
+  assert(st.faces > 0, 'no faces');
+  assert(drawCalls > 0, 'no draw calls');
+  assert(/faces \d/.test(hudText[hudText.length - 1]), 'hud: ' + hudText[hudText.length - 1]);
+  v.dispose();
+});
+
+// 3. a valid recenter moves the camera
+check('setEye([x,y,z]) moves the camera', () => {
+  const v = WFC.createViewer(makeContainer(), { height: 400 });
+  v.setEye([32, 40, 48]);
+  assert(v.eye().join(',') === '32,40,48', v.eye().join(','));
+  v.setEye([1, 2]);
+  assert(v.eye().join(',') === '32,40,48', 'short list must be ignored');
+  v.dispose();
+});
+
+// 4. empty palette must fall back to the default instead of magenta-everything
+check('empty palette is ignored', () => {
+  drawCalls = 0;
+  const v = WFC.createViewer(makeContainer(), { palette: [], height: 400 });
+  v.setPalette([]);
+  v.setChunk(0, 0, 0, solidChunk());
+  pump(2);
+  assert(v.stats().faces > 0 && drawCalls > 0, 'nothing drawn');
+  v.dispose();
+});
+
+// 5. neighbour chunk updates remesh the shared border
+check('remesh on neighbour load', () => {
+  const v = WFC.createViewer(makeContainer(), { height: 400 });
+  v.setChunk(0, 0, 0, solidChunk());
+  const before = v.stats().faces;
+  v.setChunk(1, 0, 0, solidChunk());   // hides the +x face of chunk 0
+  v.setEye([8, 8, 8]); pump(2);
+  assert(v.stats().faces !== before, 'border faces did not change');
+  v.removeChunk(1, 0, 0);
+  v.setEye([8, 8, 8]); pump(2);
+  assert(v.stats().chunks === 1, 'chunks ' + v.stats().chunks);
+  v.dispose();
+});
+
+console.log(failures ? failures + ' failure(s)' : 'viewer ok');
+process.exit(failures ? 1 : 0);

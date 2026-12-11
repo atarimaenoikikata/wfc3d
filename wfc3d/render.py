@@ -52,7 +52,11 @@ if _HAS_ANYWIDGET:
       if (value instanceof Uint8Array) return value;
       if (value instanceof ArrayBuffer) return new Uint8Array(value);
       if (Array.isArray(value)) return new Uint8Array(value);
-      if (value && value.buffer) return new Uint8Array(value.buffer);
+      // anywidget hands binary traits over as DataView; honour the window.
+      if (value && value.buffer)
+        return new Uint8Array(value.buffer, value.byteOffset || 0,
+                              value.byteLength !== undefined ? value.byteLength
+                                                             : value.buffer.byteLength);
       if (typeof value === 'string') {
         const bin = atob(value);
         const out = new Uint8Array(bin.length);
@@ -63,13 +67,14 @@ if _HAS_ANYWIDGET:
     }
 
     function render({ model, el }) {
+      const env = model.get('env') || {};
       const viewer = WFC.createViewer(el, {
         palette: model.get('palette'),
         height: model.get('height'),
-        fogNear: model.get('env').fogNear,
-        fogFar: model.get('env').fogFar,
-        sky: model.get('env').sky,
-        drawDistance: model.get('env').drawDistance,
+        fogNear: env.fogNear,
+        fogFar: env.fogFar,
+        sky: env.sky,
+        drawDistance: env.drawDistance,
       });
       model.set('canvas_id', model.get('canvas_id'));
       el.__wfcViewer = viewer;
@@ -87,11 +92,10 @@ if _HAS_ANYWIDGET:
         }
         if (gone.length) model.set('removed', []);
         if (batch && Object.keys(batch).length) model.set('chunks', {});
-        if (model.get('recenter')) {
-          const pos = model.get('recenter');
-          viewer.setEye(pos);
-          model.set('recenter', null);
-        }
+        // `[]` is truthy in JS: check the shape, not the truthiness.
+        const pos = model.get('recenter');
+        if (Array.isArray(pos) && pos.length === 3) viewer.setEye(pos);
+        if (pos !== null && pos !== undefined) model.set('recenter', null);
         const st = model.get('status_text');
         if (st) viewer.setStatus(st);
       };
@@ -103,16 +107,24 @@ if _HAS_ANYWIDGET:
       model.on('change:env', () => viewer.setEnvironment(model.get('env')));
       model.on('change:status_text', apply);
 
-      // The camera tells the kernel which chunks to generate next.
-      let pending = false;
-      viewer.setCameraChunkListener((cc) => {
-        if (pending) return;
-        pending = true;
-        setTimeout(() => { pending = false; }, 120);
+      // The camera tells the kernel which chunks to generate next.  Coalesce
+      // the reports (they can arrive every frame) but never *drop* the last
+      // one: the viewer only reports a chunk once, when the camera enters it.
+      let pending = null;
+      let timer = 0;
+      const flush = () => {
+        timer = 0;
+        if (!pending) return;
+        const cc = pending;
+        pending = null;
         model.set('camera', cc);
         model.save_changes();
+      };
+      viewer.setCameraChunkListener((cc) => {
+        pending = cc;
+        if (!timer) timer = setTimeout(flush, 120);
       });
-      return () => viewer.dispose();
+      return () => { if (timer) clearTimeout(timer); viewer.dispose(); };
     }
     export default { render };
     """
@@ -133,7 +145,10 @@ if _HAS_ANYWIDGET:
         radius = traitlets.Int(2).tag(sync=True)
         palette = traitlets.List([]).tag(sync=True)
         env = traitlets.Dict({}).tag(sync=True)
-        recenter = traitlets.List(None, allow_none=True).tag(sync=True)
+        # NB: `traitlets.List(None, allow_none=True)` defaults to `[]`, not to
+        # `None`, and `[]` is truthy in JavaScript -- the frontend then called
+        # setEye([]) and the HUD threw on the first frame.  Use Any + None.
+        recenter = traitlets.Any(None, allow_none=True).tag(sync=True)
         status_text = traitlets.Unicode("").tag(sync=True)
         height = traitlets.Int(560).tag(sync=True)
         canvas_id = traitlets.Unicode("wfc-view").tag(sync=True)
@@ -148,6 +163,7 @@ if _HAS_ANYWIDGET:
             self.env = {"sky": [0.04, 0.055, 0.075], "fogNear": 70.0, "fogFar": 240.0,
                         "drawDistance": 7}
             self._sent: set[tuple[int, int, int]] = set()
+            self._pending: dict[str, memoryview] = {}
             self.camera = [0, 0, 0]
             self._batch = 0
             self.observe(self._on_camera, names="camera")
@@ -156,11 +172,18 @@ if _HAS_ANYWIDGET:
 
         # -- helpers ---------------------------------------------------
         def _push(self, chunk) -> None:
+            # Payloads are accumulated and sent as one Dict update: 27 separate
+            # 4 KB sync messages per prefetch were pure overhead, and a single
+            # message also gives the frontend one consistent snapshot.
             key = ",".join(str(c) for c in chunk.coords)
-            payload = self.world.payload(chunk.coords)
-            self.chunks = {key: memoryview(payload)}
+            self._pending[key] = memoryview(self.world.payload(chunk.coords))
             self._sent.add(chunk.coords)
             self._batch += 1
+
+        def _flush(self) -> None:
+            if self._pending:
+                self.chunks = self._pending       # new dict -> traitlets notifies
+                self._pending = {}
 
         def prefetch(self, center, radius: int | None = None) -> int:
             """Generate chunks around ``center`` (synchronously, on the GPC)."""
@@ -179,6 +202,7 @@ if _HAS_ANYWIDGET:
                 chunk = self.world.generate(c)
                 self._push(chunk)
                 n += 1
+            self._flush()
             return n
 
         def _on_camera(self, change) -> None:

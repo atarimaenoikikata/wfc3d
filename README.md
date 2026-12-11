@@ -115,6 +115,18 @@ LNH), `attempts` (попыток на ступень лестницы допус
 
 ## Проверки
 
+Полный набор (браузера в рабочем окружении нет, поэтому всё headless; node и
+anywidget нужны на машине с GPC):
+
+```bash
+ssh ... 'cd ~/wfc3d && node scripts/check_viewer.js'      # viewer.js на заглушках DOM/WebGL2
+ssh ... 'cd ~/wfc3d && node scripts/check_widget.js'      # настоящий _GLUE + фейковая модель
+ssh ... 'cd ~/wfc3d && python3 scripts/dump_widget_state.py > /tmp/w.json &&
+          node scripts/check_wire.js /tmp/w.json'         # формат anywidget (DataView)
+ssh ... 'cd ~/wfc3d && node scripts/check_export.js results/world.html'
+ssh ... 'cd ~/wfc3d && python3 scripts/check_widget_stream.py'  # потоковая догрузка, GPC
+```
+
 `scripts/check_kernel.py` (и раздел 4 блокнота):
 
 * нарушений совместимости граней внутри чанков — 0;
