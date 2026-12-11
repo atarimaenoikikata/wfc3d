@@ -1,0 +1,221 @@
+"""Thin ctypes wrapper around one GPC (TeraCloud / Leonhard Эйлер).
+
+The kernel (``kernel/``) is a RISC-V program that is loaded into the GPC; this
+module builds it, uploads the tileset, and runs the WFC handlers over the
+hardware message queues.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+from pathlib import Path
+from typing import Iterable, Sequence
+
+import numpy as np
+
+MAGIC = 0x57464333  # 'WFC3'
+
+# Reply codes of generate_chunk
+STATUS_OK = 0
+STATUS_CONTRADICTION = 1
+STATUS_NO_TILESET = 2
+STATUS_BAD_INPUT = 3
+
+
+class KernelError(RuntimeError):
+    pass
+
+
+def stop_graphdb() -> None:
+    """The database service reserves the GPC on space start; free it."""
+    subprocess.run(["graphdb-service", "stop"], check=False, timeout=60,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+class Kernel:
+    """Builds, loads and drives the GPC software kernel."""
+
+    def __init__(self, kernel_dir: str | os.PathLike, *, device: str | None = None):
+        self.dir = Path(kernel_dir)
+        self.swk = self.dir / "sw-kernel" / "sw_kernel.rawbinary"
+        self.handlers_h = self.dir / "include" / "gpc_handlers.h"
+        self.device = device
+        self.gpc = None
+
+    # -- build / load -------------------------------------------------------
+    def build(self, clean: bool = False) -> Path:
+        if clean:
+            subprocess.run(["make", "clean"], cwd=self.dir, check=True,
+                           stdout=subprocess.DEVNULL)
+        subprocess.run(["make"], cwd=self.dir, check=True,
+                       stdout=subprocess.DEVNULL)
+        if not self.swk.is_file() or self.swk.stat().st_size == 0:
+            raise KernelError(f"build produced no kernel image: {self.swk}")
+        return self.swk
+
+    def load(self) -> None:
+        from gpc64io.base import GPC
+
+        if self.gpc is not None:
+            self.close()
+        stop_graphdb()
+        self.gpc = GPC() if self.device is None else GPC(device_path=self.device)
+        status = self.gpc.load_swk(str(self.swk))
+        if status != 0:
+            self.close()
+            raise KernelError(f"load_swk failed with code {status}")
+        self.gpc.def_handlers(str(self.handlers_h))
+
+    def close(self) -> None:
+        if self.gpc is not None:
+            try:
+                self.gpc.close_dev()
+            finally:
+                self.gpc = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    # -- low level helpers --------------------------------------------------
+    def _require(self):
+        if self.gpc is None:
+            raise KernelError("kernel is not loaded")
+        return self.gpc
+
+    def _send_words(self, words: Iterable[int]) -> None:
+        gpc = self._require()
+        # Two's complement for the signed fields (chunk coordinates, y_base).
+        arr = np.asarray([int(w) & 0xFFFFFFFFFFFFFFFF for w in words], dtype=np.uint64)
+        # The writer thread reads this buffer asynchronously: keep it alive.
+        self._tx_buf = bytearray(arr.tobytes())
+        writer = gpc.mq_send_buf(self._tx_buf)
+        if writer is not None:
+            gpc.join(writer)
+
+    def _recv_words(self, n: int) -> np.ndarray:
+        gpc = self._require()
+        self._rx_buf = bytearray(8 * n)  # must outlive the async reader thread
+        thread = gpc.mq_receive_buf(8 * n, self._rx_buf)
+        if thread is not None:
+            gpc.join(thread)
+        return np.frombuffer(bytes(self._rx_buf), dtype=np.uint64)
+
+    def _start(self, handler: str) -> None:
+        self._require().start_handler(handler)
+
+    def _finish(self, timeout: float = 600.0) -> None:
+        self._require().wait_ready(timeout=timeout)
+
+    # -- handlers -----------------------------------------------------------
+    def ping(self, value: int = 0) -> tuple[int, int]:
+        self._start("ping")
+        self._send_words([value, 0xBEEF])
+        self._finish()
+        a, b = self._recv_words(2)
+        return int(a), int(b)
+
+    def bench(self, n: int, mode: int) -> tuple[int, int, int]:
+        self._start("bench_lnh")
+        self._send_words([n, mode])
+        self._finish()
+        cycles, count, last = self._recv_words(3)
+        return int(cycles), int(count), int(last)
+
+    def init_tileset(self, tileset, *, clear: bool = True) -> tuple[int, int, int]:
+        """Upload tileset (compat masks + weights). Returns (status, tiles, cells)."""
+        self._start("init_tileset")
+        self._send_words(tileset.to_words(clear_world=clear))
+        self._finish()
+        status, n_tiles, cells = self._recv_words(3)
+        if int(status) != 0:
+            raise KernelError(f"init_tileset failed with status {int(status)}")
+        self.tileset = tileset
+        return int(status), int(n_tiles), int(cells)
+
+    def generate_chunk(self, cx: int, cy: int, cz: int, seed: int,
+                       density: np.ndarray, *, attempts: int = 3,
+                       timeout: float = 900.0) -> "ChunkResult":
+        """Run WFC for one chunk on the GPC.
+
+        ``density`` is the target fill fraction of the 512 cells (0..1); it is
+        packed as 4-bit buckets, one nibble per cell.
+        """
+        words = [MAGIC, cx, cy, cz, seed, attempts]
+        words += [int(v) for v in pack_density(density)]
+        self._start("generate_chunk")
+        self._send_words(words)
+        self._finish(timeout=timeout)
+        status, tol, attempt, lookups, steps = (int(v) for v in self._recv_words(5))
+        packed = self._recv_words(N_CELLS // 8)
+        return ChunkResult(cx, cy, cz, status, tol, attempt, lookups, steps, packed)
+
+    def get_chunk(self, cx: int, cy: int, cz: int) -> tuple[int, int, np.ndarray]:
+        """Read a stored chunk back from LNH. Returns (status, found, tiles)."""
+        self._start("get_chunk")
+        self._send_words([MAGIC, cx, cy, cz])
+        self._finish()
+        status, found = (int(v) for v in self._recv_words(2))
+        packed = self._recv_words(N_CELLS // 8)
+        return status, found, _unpack(packed)
+
+    def delete_chunk(self, cx: int, cy: int, cz: int) -> int:
+        self._start("delete_chunk")
+        self._send_words([MAGIC, cx, cy, cz])
+        self._finish()
+        return int(self._recv_words(1)[0])
+
+    def world_stats(self) -> tuple[int, int, int]:
+        """(stored cells, tiles, weight bands)."""
+        self._start("world_stats")
+        self._send_words([MAGIC])
+        self._finish()
+        cells, tiles, bands = (int(v) for v in self._recv_words(3))
+        return cells, tiles, bands
+
+
+CHUNK_CELLS = 8          # cells per chunk side
+N_CELLS = CHUNK_CELLS ** 3
+
+
+class ChunkResult:
+    """Result of one generate_chunk call."""
+
+    __slots__ = ("cx", "cy", "cz", "status", "tolerance", "attempts",
+                 "lookups", "steps", "tiles")
+
+    def __init__(self, cx, cy, cz, status, tolerance, attempts, lookups, steps, packed):
+        self.cx, self.cy, self.cz = cx, cy, cz
+        self.status = status
+        self.tolerance = tolerance
+        self.attempts = attempts
+        self.lookups = lookups
+        self.steps = steps
+        self.tiles = _unpack(packed)
+
+    @property
+    def ok(self) -> bool:
+        return self.status == STATUS_OK
+
+    def __repr__(self):
+        return (f"ChunkResult(({self.cx},{self.cy},{self.cz}) status={self.status} "
+                f"tol={self.tolerance} attempts={self.attempts} "
+                f"lookups={self.lookups} steps={self.steps})")
+
+
+def pack_density(density: np.ndarray) -> np.ndarray:
+    """(512,) densities in [0,1] -> 8 words of 4-bit buckets (kernel layout)."""
+    buckets = np.clip(np.asarray(density, np.float64) * 16.0, 0, 15).astype(np.uint64)
+    words = np.zeros(N_CELLS // 16, dtype=np.uint64)
+    for i in range(N_CELLS):
+        words[i >> 4] |= np.uint64(int(buckets[i]) << ((i & 15) * 4))
+    return words
+
+
+def _unpack(packed: np.ndarray) -> np.ndarray:
+    """64 words of 8 bytes -> 512 tile ids, indexed x*64 + y*8 + z."""
+    return np.frombuffer(np.ascontiguousarray(packed, dtype=np.uint64).tobytes(),
+                         dtype=np.uint8)

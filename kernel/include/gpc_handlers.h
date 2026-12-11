@@ -1,0 +1,29 @@
+#ifndef WFC3D_GPC_HANDLERS_H_
+#define WFC3D_GPC_HANDLERS_H_
+
+#include "common_defs.h"
+
+// Handler ids are the line numbers of these declarations (see DECLARE_EVENT_HANDLER).
+
+// Trivial round trip: checks the host <-> GPC message queues.
+DECLARE_EVENT_HANDLER(ping);
+
+// Upload the tileset (face compatibility masks + weights) and clear the world.
+DECLARE_EVENT_HANDLER(init_tileset);
+
+// Generate one chunk, store it in LNH and return its 512 tile ids.
+DECLARE_EVENT_HANDLER(generate_chunk);
+
+// Read a chunk back from LNH (re-visits and seam verification).
+DECLARE_EVENT_HANDLER(get_chunk);
+
+// Remove a chunk from LNH (world eviction).
+DECLARE_EVENT_HANDLER(delete_chunk);
+
+// Number of stored cells / tiles / weight bands.
+DECLARE_EVENT_HANDLER(world_stats);
+
+// Debug: LNH micro-benchmark.
+DECLARE_EVENT_HANDLER(bench_lnh);
+
+#endif
