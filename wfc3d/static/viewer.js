@@ -1,0 +1,458 @@
+// Client-side voxel renderer for the WFC world.
+//
+// Plain ES script (no imports, no CDN): it is injected either by the anywidget
+// glue or by the standalone HTML export.  Usage:
+//
+//     const viewer = WFC.createViewer(container, options);
+//     viewer.setChunk(cx, cy, cz, new Uint8Array(16*16*16));
+//
+// The mesher runs in the browser: for every solid voxel it emits a quad for
+// each of the six faces whose neighbour is empty, so a chunk becomes a single
+// vertex buffer that is drawn with a per-chunk uniform offset.
+
+const WFC = (() => {
+  const CP = 16;              // voxels per chunk side
+  const CP2 = CP * CP;
+  const CP3 = CP * CP * CP;
+  const SOLID_UNKNOWN = -1;   // neighbour chunk not loaded: hide the face
+
+  const FACES = [
+    // dir, normal, corner offsets (two triangles, counter clockwise from outside)
+    { d: [1, 0, 0], n: [1, 0, 0], q: [[1,0,0],[1,1,0],[1,1,1],[1,0,0],[1,1,1],[1,0,1]] },
+    { d: [-1, 0, 0], n: [-1, 0, 0], q: [[0,0,1],[0,1,1],[0,1,0],[0,0,1],[0,1,0],[0,0,0]] },
+    { d: [0, 1, 0], n: [0, 1, 0], q: [[0,1,0],[0,1,1],[1,1,1],[0,1,0],[1,1,1],[1,1,0]] },
+    { d: [0, -1, 0], n: [0, -1, 0], q: [[0,0,0],[1,0,0],[1,0,1],[0,0,0],[1,0,1],[0,0,1]] },
+    { d: [0, 0, 1], n: [0, 0, 1], q: [[1,0,1],[1,1,1],[0,1,1],[1,0,1],[0,1,1],[0,0,1]] },
+    { d: [0, 0, -1], n: [0, 0, -1], q: [[0,0,0],[0,1,0],[1,1,0],[0,0,0],[1,1,0],[1,0,0]] },
+  ];
+  // Baked face shading: keeps the shader tiny and the look readable.
+  const SHADE = [0.86, 0.66, 1.0, 0.42, 0.78, 0.58];
+
+  // ---------------------------------------------------------------- matrices
+  const M4 = {
+    identity: () => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
+    perspective(fovy, aspect, near, far) {
+      const f = 1 / Math.tan(fovy / 2);
+      const nf = 1 / (near - far);
+      return new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, 2 * far * near * nf, 0,
+      ]);
+    },
+    lookAt(eye, target, up) {
+      const z = norm(sub(eye, target));
+      const x = norm(cross(up, z));
+      const y = cross(z, x);
+      return new Float32Array([
+        x[0], y[0], z[0], 0,
+        x[1], y[1], z[1], 0,
+        x[2], y[2], z[2], 0,
+        -dot(x, eye), -dot(y, eye), -dot(z, eye), 1,
+      ]);
+    },
+    mul(a, b) {  // a * b, column major
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++)
+        for (let r = 0; r < 4; r++) {
+          let s = 0;
+          for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+          o[c * 4 + r] = s;
+        }
+      return o;
+    },
+  };
+  const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+  const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+  const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+
+  // --------------------------------------------------------------- shaders
+  const VS = `#version 300 es
+  precision highp float;
+  layout(location=0) in vec3 a_pos;
+  layout(location=1) in vec3 a_col;
+  uniform vec3 u_origin;
+  uniform mat4 u_viewProj;
+  uniform vec3 u_eye;
+  out vec3 v_col;
+  out float v_dist;
+  void main() {
+    vec3 p = u_origin + a_pos;
+    v_col = a_col;
+    v_dist = length(p - u_eye);
+    gl_Position = u_viewProj * vec4(p, 1.0);
+  }`;
+
+  const FS = `#version 300 es
+  precision highp float;
+  in vec3 v_col;
+  in float v_dist;
+  uniform vec3 u_fogColor;
+  uniform float u_fogNear;
+  uniform float u_fogFar;
+  out vec4 fragColor;
+  void main() {
+    float f = clamp((v_dist - u_fogNear) / max(u_fogFar - u_fogNear, 1e-3), 0.0, 1.0);
+    fragColor = vec4(mix(v_col, u_fogColor, f * f * (3.0 - 2.0 * f)), 1.0);
+  }`;
+
+  function compile(gl, type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS))
+      throw new Error('shader: ' + gl.getShaderInfoLog(sh));
+    return sh;
+  }
+
+  // ------------------------------------------------------------------ viewer
+  function createViewer(container, options = {}) {
+    const opts = Object.assign({
+      palette: [[0, 0, 0], [110, 110, 120]],
+      sky: [0.05, 0.06, 0.08],
+      fogNear: 90,
+      fogFar: 260,
+      moveSpeed: 26,
+      fov: 1.15,
+    }, options);
+
+    const canvas = document.createElement('canvas');
+    canvas.tabIndex = 0;
+    canvas.style.cssText = 'width:100%;height:100%;display:block;outline:none;cursor:grab;border-radius:6px';
+    container.style.position = 'relative';
+    container.style.overflow = 'hidden';
+    container.style.minHeight = (options.height || 520) + 'px';
+    container.appendChild(canvas);
+
+    const hud = document.createElement('div');
+    hud.style.cssText = 'position:absolute;left:8px;bottom:6px;font:11px/1.45 ui-monospace,monospace;' +
+      'color:#cfe3ff;background:rgba(8,12,20,.55);padding:6px 8px;border-radius:6px;' +
+      'pointer-events:none;white-space:pre';
+    hud.textContent = 'drag: look   WASD: move   Q/E: up/down   wheel: speed   shift: faster';
+    container.appendChild(hud);
+
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+    if (!gl) {
+      container.innerHTML = '<p style="color:#f88">WebGL2 is not available in this browser.</p>';
+      throw new Error('no webgl2');
+    }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS))
+      throw new Error('link: ' + gl.getProgramInfoLog(prog));
+    gl.useProgram(prog);
+    const uOrigin = gl.getUniformLocation(prog, 'u_origin');
+    const uViewProj = gl.getUniformLocation(prog, 'u_viewProj');
+    const uEye = gl.getUniformLocation(prog, 'u_eye');
+    const uFogColor = gl.getUniformLocation(prog, 'u_fogColor');
+    const uFogNear = gl.getUniformLocation(prog, 'u_fogNear');
+    const uFogFar = gl.getUniformLocation(prog, 'u_fogFar');
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+
+    let palette = opts.palette;
+    const paletteBytes = new Uint8Array(3 * 256);
+    function setPalette(pal) {
+      palette = pal;
+      for (let i = 0; i < 256; i++) {
+        const c = pal[Math.min(i, pal.length - 1)] || [255, 0, 255];
+        paletteBytes[i * 3] = c[0]; paletteBytes[i * 3 + 1] = c[1]; paletteBytes[i * 3 + 2] = c[2];
+      }
+      chunks.forEach((_, key) => rebuild(key));
+      dirtyView = true;
+    }
+
+    // ---- chunk store -----------------------------------------------------
+    const chunks = new Map();   // 'cx,cy,cz' -> Uint8Array(4096)
+    const meshes = new Map();   // 'cx,cy,cz' -> {vao, buffer, count}
+    const keyOf = (c) => c[0] + ',' + c[1] + ',' + c[2];
+    const parseKey = (k) => k.split(',').map(Number);
+
+    function voxel(cx, cy, cz, x, y, z) {
+      const data = chunks.get(keyOf([cx, cy, cz]));
+      if (!data) return SOLID_UNKNOWN;
+      if (x >= 0 && x < CP && y >= 0 && y < CP && z >= 0 && z < CP)
+        return data[x * CP2 + y * CP + z];
+      // outside this chunk: look into the neighbouring chunk
+      let ncx = cx, ncy = cy, ncz = cz, lx = x, ly = y, lz = z;
+      if (x < 0) { ncx--; lx += CP; } else if (x >= CP) { ncx++; lx -= CP; }
+      if (y < 0) { ncy--; ly += CP; } else if (y >= CP) { ncy++; ly -= CP; }
+      if (z < 0) { ncz--; lz += CP; } else if (z >= CP) { ncz++; lz -= CP; }
+      const other = chunks.get(keyOf([ncx, ncy, ncz]));
+      if (!other) return SOLID_UNKNOWN;
+      return other[lx * CP2 + ly * CP + lz];
+    }
+
+    function meshChunk(cx, cy, cz) {
+      const data = chunks.get(keyOf([cx, cy, cz]));
+      if (!data) return null;
+      // Upper bound: 6 faces per solid voxel, 6 vertices, 6 bytes per vertex.
+      let cap = 0;
+      for (let i = 0; i < CP3; i++) if (data[i]) cap += 6;
+      const out = new Uint8Array(cap * 36);
+      let o = 0;
+      for (let x = 0; x < CP; x++) {
+        for (let y = 0; y < CP; y++) {
+          for (let z = 0; z < CP; z++) {
+            const m = data[x * CP2 + y * CP + z];
+            if (!m) continue;
+            const c = [paletteBytes[m * 3], paletteBytes[m * 3 + 1], paletteBytes[m * 3 + 2]];
+            for (let f = 0; f < 6; f++) {
+              const F = FACES[f];
+              const nb = voxel(cx, cy, cz, x + F.d[0], y + F.d[1], z + F.d[2]);
+              if (nb !== 0 && nb !== SOLID_UNKNOWN) continue;   // hidden face
+              if (nb === SOLID_UNKNOWN) continue;               // frontier: no face
+              const s = SHADE[f];
+              const col = [c[0] * s | 0, c[1] * s | 0, c[2] * s | 0];
+              for (let v = 0; v < 6; v++) {
+                const q = F.q[v];
+                out[o++] = (x + q[0]) & 255;
+                out[o++] = (y + q[1]) & 255;
+                out[o++] = (z + q[2]) & 255;
+                out[o++] = col[0]; out[o++] = col[1]; out[o++] = col[2];
+              }
+            }
+          }
+        }
+      }
+      return out.subarray(0, o);
+    }
+
+    function upload(key) {
+      const coords = parseKey(key);
+      const verts = meshChunk(coords[0], coords[1], coords[2]);
+      let mesh = meshes.get(key);
+      if (!verts || verts.length === 0) {
+        if (mesh) { gl.deleteBuffer(mesh.buffer); gl.deleteVertexArray(mesh.vao); meshes.delete(key); }
+        return;
+      }
+      if (!mesh) {
+        mesh = { vao: gl.createVertexArray(), buffer: gl.createBuffer(), count: 0 };
+        meshes.set(key, mesh);
+        gl.bindVertexArray(mesh.vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 3, gl.UNSIGNED_BYTE, false, 6, 0);
+        gl.enableVertexAttribArray(1);
+        gl.vertexAttribPointer(1, 3, gl.UNSIGNED_BYTE, true, 6, 3);
+      }
+      gl.bindVertexArray(mesh.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+      mesh.count = verts.length / 6;
+      gl.bindVertexArray(null);
+    }
+
+    function rebuild(key) { upload(key); dirtyView = true; }
+
+    function remeshNeighbours(cx, cy, cz) {
+      const idx = [cx, cy, cz];
+      for (let axis = 0; axis < 3; axis++) {
+        for (const s of [1, -1]) {
+          const c = idx.slice();
+          c[axis] += s;
+          const k = keyOf(c);
+          if (chunks.has(k)) rebuild(k);
+        }
+      }
+    }
+
+    function setChunk(cx, cy, cz, data) {
+      const key = keyOf([cx, cy, cz]);
+      chunks.set(key, data);
+      upload(key);
+      remeshNeighbours(cx, cy, cz);
+      dirtyView = true;
+    }
+
+    function removeChunk(cx, cy, cz) {
+      const key = keyOf([cx, cy, cz]);
+      chunks.delete(key);
+      const mesh = meshes.get(key);
+      if (mesh) {
+        gl.deleteBuffer(mesh.buffer);
+        gl.deleteVertexArray(mesh.vao);
+        meshes.delete(key);
+      }
+      remeshNeighbours(cx, cy, cz);
+      dirtyView = true;
+    }
+
+    function clear() {
+      for (const mesh of meshes.values()) {
+        gl.deleteBuffer(mesh.buffer);
+        gl.deleteVertexArray(mesh.vao);
+      }
+      meshes.clear();
+      chunks.clear();
+      dirtyView = true;
+    }
+
+    // ---- camera ----------------------------------------------------------
+    const eye = [16, 20, 16];
+    let yaw = -2.2, pitch = -0.25;
+    const cam = { speed: opts.moveSpeed };
+    let dirtyView = true;
+    const keys = new Set();
+    let lastCamChunk = null;
+    let onCameraChunk = null;
+
+    canvas.addEventListener('pointerdown', (e) => {
+      canvas.focus();
+      canvas.setPointerCapture(e.pointerId);
+      canvas.style.cursor = 'grabbing';
+      last = [e.clientX, e.clientY];
+    });
+    let last = null;
+    canvas.addEventListener('pointermove', (e) => {
+      if (!last) return;
+      yaw -= (e.clientX - last[0]) * 0.005;
+      pitch -= (e.clientY - last[1]) * 0.005;
+      pitch = Math.max(-1.5, Math.min(1.5, pitch));
+      last = [e.clientX, e.clientY];
+      dirtyView = true;
+    });
+    const endDrag = (e) => {
+      last = null;
+      canvas.style.cursor = 'grab';
+      try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+    };
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      cam.speed = Math.max(4, Math.min(180, cam.speed * (e.deltaY > 0 ? 0.9 : 1.1)));
+      dirtyView = true;
+    }, { passive: false });
+    canvas.addEventListener('keydown', (e) => { keys.add(e.key.toLowerCase()); dirtyView = true; });
+    canvas.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+    canvas.addEventListener('blur', () => keys.clear());
+
+    function stepCamera(dt) {
+      let speed = cam.speed * (keys.has('shift') ? 3 : 1) * dt;
+      const forward = [Math.cos(pitch) * Math.cos(yaw), Math.sin(pitch), Math.cos(pitch) * Math.sin(yaw)];
+      const right = norm(cross(forward, [0, 1, 0]));
+      let moved = false;
+      const move = (v, k) => { if (!k) return; eye[0] += v[0] * k; eye[1] += v[1] * k; eye[2] += v[2] * k; moved = true; };
+      if (keys.has('w')) move(forward, speed);
+      if (keys.has('s')) move(forward, -speed);
+      if (keys.has('d')) move(right, speed);
+      if (keys.has('a')) move(right, -speed);
+      if (keys.has('e')) { eye[1] += speed; moved = true; }
+      if (keys.has('q')) { eye[1] -= speed; moved = true; }
+      if (moved) dirtyView = true;
+    }
+
+    function cameraChunk() {
+      return [Math.floor(eye[0] / CP), Math.floor(eye[1] / CP), Math.floor(eye[2] / CP)];
+    }
+
+    // ---- render loop -----------------------------------------------------
+    let raf = 0, prev = performance.now(), fpsAvg = 60;
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+      const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w; canvas.height = h;
+        dirtyView = true;
+      }
+    }
+
+    function frame(now) {
+      raf = requestAnimationFrame(frame);
+      const dt = Math.min(0.05, (now - prev) / 1000);
+      prev = now;
+      fpsAvg = fpsAvg * 0.9 + (1 / Math.max(dt, 1e-3)) * 0.1;
+      stepCamera(dt);
+      const cc = cameraChunk();
+      if (String(cc) !== String(lastCamChunk)) {
+        lastCamChunk = cc;
+        if (onCameraChunk) onCameraChunk(cc);
+      }
+      if (!dirtyView) return;
+      dirtyView = false;
+
+      resize();
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(opts.sky[0], opts.sky[1], opts.sky[2], 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      const aspect = canvas.width / canvas.height;
+      const proj = M4.perspective(opts.fov, aspect, 0.1, 2000);
+      const forward = [Math.cos(pitch) * Math.cos(yaw), Math.sin(pitch), Math.cos(pitch) * Math.sin(yaw)];
+      const view = M4.lookAt(eye, [eye[0] + forward[0], eye[1] + forward[1], eye[2] + forward[2]], [0, 1, 0]);
+      const vp = M4.mul(proj, view);
+      gl.useProgram(prog);
+      gl.uniformMatrix4fv(uViewProj, false, vp);
+      gl.uniform3f(uEye, eye[0], eye[1], eye[2]);
+      gl.uniform3f(uFogColor, opts.sky[0], opts.sky[1], opts.sky[2]);
+      gl.uniform1f(uFogNear, opts.fogNear);
+      gl.uniform1f(uFogFar, opts.fogFar);
+
+      let faces = 0;
+      const lim = (opts.drawDistance || 8) ** 2;
+      for (const [key, mesh] of meshes) {
+        const c = parseKey(key);
+        const dx = (c[0] + 0.5) * CP - eye[0];
+        const dy = (c[1] + 0.5) * CP - eye[1];
+        const dz = (c[2] + 0.5) * CP - eye[2];
+        if (dx * dx + dy * dy + dz * dz > lim * CP * CP) continue;
+        gl.uniform3f(uOrigin, c[0] * CP, c[1] * CP, c[2] * CP);
+        gl.bindVertexArray(mesh.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+        faces += mesh.count / 6;
+      }
+      gl.bindVertexArray(null);
+      lastFaces = faces;
+      updateHud();
+    }
+
+    let lastFaces = 0;
+    function updateHud() {
+      const c = cameraChunk();
+      hud.textContent =
+        `chunk ${c.join(',')}   pos ${eye.map(v => v.toFixed(0)).join(',')}\n` +
+        `chunks ${chunks.size}  faces ${(lastFaces / 1000).toFixed(1)}k  ` +
+        `fps ${fpsAvg.toFixed(0)}  speed ${cam.speed.toFixed(0)}`;
+    }
+
+    raf = requestAnimationFrame(frame);
+
+    return {
+      canvas,
+      setPalette,
+      setChunk,
+      removeChunk,
+      clear,
+      cameraChunk,
+      setCameraChunkListener(fn) { onCameraChunk = fn; },
+      setEye(p) { eye[0] = p[0]; eye[1] = p[1]; eye[2] = p[2]; dirtyView = true; },
+      eye: () => eye.slice(),
+      setEnvironment(env) {
+        if (env.sky) opts.sky = env.sky;
+        if (env.fogNear !== undefined) opts.fogNear = env.fogNear;
+        if (env.fogFar !== undefined) opts.fogFar = env.fogFar;
+        if (env.drawDistance !== undefined) opts.drawDistance = env.drawDistance;
+        dirtyView = true;
+      },
+      setStatus(text) { hud.textContent = text; },
+      stats: () => ({ chunks: chunks.size, faces: lastFaces, fps: fpsAvg }),
+      dispose() {
+        cancelAnimationFrame(raf);
+        clear();
+        canvas.remove();
+        hud.remove();
+      },
+    };
+  }
+
+  return { createViewer, CP };
+})();
+
+if (typeof module !== 'undefined') module.exports = WFC;
