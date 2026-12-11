@@ -26,4 +26,7 @@ DECLARE_EVENT_HANDLER(world_stats);
 // Debug: LNH micro-benchmark.
 DECLARE_EVENT_HANDLER(bench_lnh);
 
+// Debug: seam-constrained initial domains of one chunk (host-side check).
+DECLARE_EVENT_HANDLER(seam_domains);
+
 #endif

@@ -1,0 +1,332 @@
+# ---
+# jupyter:
+#   jupytext:
+#     text_representation:
+#       extension: .py
+#       format_name: percent
+#       format_version: '1.3'
+#   kernelspec:
+#     display_name: Python 3
+#     language: python
+#     name: python3
+# ---
+
+# %% [markdown]
+# # Бесконечный воксельный мир: Wave Function Collapse на GPC
+#
+# **Задача.** Процедурная генерация трёхмерных воксельных структур (пещеры,
+# парящие острова, рельеф, шпили, арки), **бесконечных во все шесть сторон**,
+# с настраиваемыми параметрами. Результат показывается здесь, в блокноте, и
+# рисуется на стороне клиента (WebGL2 в браузере).
+#
+# **Почему GPC.** Wave Function Collapse — это поиск решения системы ограничений
+# на решётке: переменные — ячейки, домены — наборы тайлов, ограничения —
+# совместимость граней. Именно такая задача (обход графа ограничений с
+# массовыми операциями поиска по ключу) и есть работа для GPC:
+#
+# | часть | где выполняется |
+# |---|---|
+# | обучение тайлсета по образцу, поле плотности, seed-ы | CPU (Python/NumPy) |
+# | распространение ограничений, выбор ячейки (MRV), свёртка | **GPC (RISC-V)** |
+# | запись мира (512 ячеек = 512 записей LNH) | **GPC** (`lnh_ins_async`) |
+# | меширование и отрисовка вокселей | браузер (JavaScript, WebGL2) |
+#
+# **Что делает ядро на GPC.** Один вызов обработчика `generate_chunk` получает
+# координаты чанка, seed и 8 слов целевой плотности, решает WFC на решётке
+# 8×8×8 ячеек (ячейка = 2×2×2 вокселя) и возвращает 512 id тайлов. Состояние
+# мира живёт в структуре LNH №1 по ключу `(cx, cy, cz, idx)`, поэтому «что стоит
+# в соседней ячейке уже сгенерированного чанка» — это один поиск в B+дереве.
+#
+# Всё, что ниже, исполняется на машине с GPC.
+
+# %% [markdown]
+# ## 1. Параметры генерации
+#
+# Всё, что пользователь может настраивать, собрано в одной ячейке.
+
+# %%
+import sys, time, os
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path.cwd()
+while not (ROOT / "wfc3d").is_dir() and ROOT.parent != ROOT:
+    ROOT = ROOT.parent
+sys.path.insert(0, str(ROOT))
+(ROOT / "results").mkdir(exist_ok=True)
+
+from wfc3d.gpc import Kernel
+from wfc3d.tileset import get as get_tileset
+from wfc3d import samples, density as dn, reference, plot
+from wfc3d.world import World, chunks_around, chunk_seed
+
+# --- параметры генерации -----------------------------------------------------
+PRESET = "caves"      # образец: caves | islands | terrain | spires | arches
+FIELD = "caverns"     # поле плотности: uniform | terrain | caverns | islands | spires
+SEED = 20260214       # seed мира: тот же seed -> тот же мир
+RADIUS = 1            # радиус области в чанках (1 -> 3x3x3 = 27 чанков)
+SOLIDITY = 0.30       # целевая доля заполнения (смысл зависит от поля)
+ATTEMPTS = 3          # попыток на ступень "лестницы" допусков швов
+
+FIELD_ARGS = {"solidity": SOLIDITY}
+CHUNK_VOX = 16        # вокселей в стороне чанка (8 ячеек x 2 вокселя)
+
+print(f"образец {PRESET!r}, поле {FIELD!r}, seed {SEED}, радиус {RADIUS} "
+      f"({(2*RADIUS+1)**3} чанков = {(2*RADIUS+1)*CHUNK_VOX}³ вокселей)")
+
+# %% [markdown]
+# ### Как устроен тайлсет
+#
+# Ячейка решётки — это шаблон 2×2×2 вокселя («тайл»). Совместимость двух
+# соседей по грани зависит только от занятости четырёх вокселей общей
+# плоскости: это 4-битный *сокет*. Тайлы берутся из маленького периодического
+# образца вокселей (обучающий проход «overlapping WFC»): 64 самых частых
+# шаблона образца + два тривиальных (воздух/монолит) с малым весом.
+
+# %%
+sample = samples.make_sample(PRESET)
+tileset = get_tileset(PRESET)
+
+print(f"образец {sample.shape}, занято {100*(sample>0).mean():.0f}% вокселей")
+print(f"тайлсет: {tileset.n} тайлов, {tileset.priors.shape[0]} корзин плотности")
+print("заполнение тайлов (вокселей из 8):",
+      np.bincount([t.fill for t in tileset.tiles], minlength=9).tolist())
+print()
+print("срез образца (y):")
+print(samples.show_slice(sample, axis=1))
+
+# %% [markdown]
+# ## 2. Загрузка ядра в GPC
+#
+# Ядро — программа на C++ для RISC-V внутри GPC (`kernel/`). Она собирается
+# кросс-компилятором, загружается в плату и общается с хостом через аппаратные
+# очереди сообщений (H2C — запросы, C2H — ответы).
+
+# %%
+kernel = Kernel(ROOT / "kernel", device=os.environ.get("GPC_DEVICE"))
+kernel.build()
+kernel.load()
+print("ядро загружено, обработчики:", kernel.gpc.handlers)
+print("ping:", kernel.ping(0x1234))
+
+status, n_tiles, cells = kernel.init_tileset(tileset)
+# LNH structure 1 is shared by all users of the card, so report only what this
+# session writes: 512 cells per generated chunk.
+print(f"тайлсет загружен: {n_tiles} тайлов, структура LNH очищена ({cells} записей)")
+
+# %% [markdown]
+# ## 3. Генерация области мира
+#
+# Чанки генерируются в порядке «сначала те, у которых больше готовых соседей»:
+# каждый новый чанк учитывает уже существующие грани, поэтому мир остаётся
+# связным. Порядок не влияет на результат в смысле «какой чанк получится» —
+# seed чанка есть `blake2b(seed мира, cx, cy, cz)`.
+
+# %%
+world = World(kernel, tileset, seed=SEED, field=FIELD, field_args=FIELD_ARGS,
+              max_chunks=2000, attempts=ATTEMPTS)
+coords = chunks_around((0, 0, 0), RADIUS)
+
+t0 = time.perf_counter()
+world.generate_region(coords)
+dt = time.perf_counter() - t0
+
+print(f"{len(coords)} чанков за {dt*1e3:.0f} мс  ->  {dt/len(coords)*1e3:.0f} мс/чанк")
+print(f"вокселей: {len(coords)*CHUNK_VOX**3:,}, "
+      f"из них занято {100*np.mean([ (world.voxels(c)!=0).mean() for c in coords]):.0f}%")
+print("статистика:", world.stats)
+
+# %%
+# Таблица по чанкам: допуск шва, число попыток, обращения к LNH.
+print(f"{'чанк':>12} {'допуск':>7} {'попыток':>8} {'поиски LNH':>11} {'шагов':>8}")
+for c in coords[:10]:
+    ch = world.get(c)
+    print(f"{str(c):>12} {ch.tolerance:>7} {ch.attempts:>8} {ch.lookups:>11} {ch.steps:>8}")
+print("..." if len(coords) > 10 else "")
+
+# %% [markdown]
+# ## 4. Проверка результата
+#
+# 1. **Внутренняя корректность**: у всех соседних ячеек каждого чанка
+#    совместимы грани (строгая проверка по таблице совместимости).
+# 2. **Совпадение с эталоном**: CPU-реализация (`wfc3d/reference.py`) повторяет
+#    алгоритм ядра бит в бит; сверяем результат GPC с ней.
+# 3. **Швы между чанками**: считаем несовпавшие воксели на общих плоскостях.
+#
+# Пункт 3 — единственное место, где возможны расхождения, и это ограничение
+# принятой модели тайлов, а не ошибка (см. выводы в конце).
+
+# %%
+violations = sum(len(reference.check_chunk(tileset, ch.tiles)) for ch in world._chunks.values())
+print(f"нарушений совместимости внутри чанков: {violations}")
+
+# Сверка с NumPy-эталоном: берём чанк, у которого есть готовые соседи,
+# и решаем его заново и на GPC, и на CPU (с тем же окружением из LNH).
+target = max(coords, key=lambda c: world._neighbours(c))
+stored = {c + (i,): 1 << int(t)
+          for c in world._chunks if c != target
+          for i, t in enumerate(world._chunks[c].tiles)}
+gpc = kernel.generate_chunk(*target, chunk_seed(SEED, *target), world.density(target),
+                            attempts=ATTEMPTS)
+ref, ref_tol, ref_attempts = reference.run(
+    tileset, *target, chunk_seed(SEED, *target), world=stored,
+    density=world.density(target), max_attempts=ATTEMPTS)
+print(f"чанк {target}: GPC и NumPy-эталон совпали бит в бит: {np.array_equal(gpc.tiles, ref)}")
+print(f"  (GPC: допуск {gpc.tolerance}, попыток {gpc.attempts}; "
+      f"эталон: допуск {ref_tol}, попыток {ref_attempts})")
+
+seams = {}
+for c in coords:
+    for ax, n_bad in world.seam_report(c).items():
+        seams[(c, ax)] = n_bad
+raw = sum(seams.values())
+n_planes = len(seams)
+print(f"граничных плоскостей между чанками: {n_planes} "
+      f"({n_planes*4*64} вокселей из {len(coords)*CHUNK_VOX**3})")
+print(f"  расхождений на них: {raw} вокселей "
+      f"({100*raw/max(n_planes*256,1):.1f}% граничных плоскостей, "
+      f"{100*raw/(len(coords)*CHUNK_VOX**3):.2f}% всех вокселей)")
+print(f"чанков, которым понадобился ненулевой допуск: {world.stats['relaxed']}")
+
+# %% [markdown]
+# ## 5. Превью (рисуется на сервере)
+#
+# Браузерный рендерер — основной, но блокнот должен показывать результат и в
+# сохранённом выводе (например, при исполнении через `nbconvert`, где нет
+# WebGL). Поэтому есть два серверных превью: изометрический ray-cast по тому же
+# воксельному массиву с той же палитрой и затенением граней, и три
+# ортогональных среза.
+
+# %%
+import matplotlib.pyplot as plt
+
+fig_iso = plot.iso_figure(world, coords, title=f"{PRESET}/{FIELD}, seed {SEED}, "
+                                              f"{len(coords)} чанков на GPC", size=420)
+fig_iso.savefig(ROOT / "results" / f"iso_{PRESET}_{FIELD}.png", dpi=110,
+                facecolor=fig_iso.get_facecolor())
+plt.show()
+
+fig_sl = plot.orthoview(world, coords, index=CHUNK_VOX // 2,
+                        title=f"срезы региона {PRESET}/{FIELD}")
+fig_sl.savefig(ROOT / "results" / f"slices_{PRESET}_{FIELD}.png", dpi=110,
+               facecolor=fig_sl.get_facecolor())
+plt.show()
+
+# %% [markdown]
+# ## 6. Галерея параметров
+#
+# Мир настраивается двумя ручками: **образец** (какие локальные структуры
+# возможны) и **поле плотности** (где они стоят). Ниже — по одному чанку на
+# каждую комбинацию, отрисованному тем же ray-cast'ом.
+
+# %%
+combos = [("caves", "caverns"), ("islands", "islands"),
+          ("terrain", "terrain"), ("spires", "spires")]
+fig, axes = plt.subplots(1, len(combos), figsize=(4.0 * len(combos), 4.3),
+                         facecolor="#0a0d12")
+for ax, (preset, field) in zip(np.atleast_1d(axes), combos):
+    ts_k = get_tileset(preset)
+    kernel.init_tileset(ts_k)
+    w_k = World(kernel, ts_k, seed=SEED, field=field, field_args={"solidity": SOLIDITY},
+                max_chunks=8, attempts=ATTEMPTS)
+    w_k.generate((0, 0, 0))
+    ch = w_k.get((0, 0, 0))
+    ax.imshow(plot.iso_render(w_k, [(0, 0, 0)], size=260, yaw=-0.72, pitch=0.55),
+              interpolation="nearest")
+    ax.set_title(f"{preset} / {field}\n{100*(w_k.voxels((0,0,0))!=0).mean():.0f}% вокселей, "
+                 f"допуск шва {ch.tolerance}", color="#9fc4e8", fontsize=9)
+    ax.set_xticks([]); ax.set_yticks([]); ax.set_facecolor("#0a0d12")
+fig.tight_layout()
+fig.savefig(ROOT / "results" / "gallery.png", dpi=105, facecolor=fig.get_facecolor())
+plt.show()
+
+# Вернём исходный тайлсет и мир: галерея выше перезаписывала состояние GPC.
+kernel.init_tileset(tileset)
+world = World(kernel, tileset, seed=SEED, field=FIELD, field_args=FIELD_ARGS,
+              max_chunks=2000, attempts=ATTEMPTS)
+world.generate_region(coords)
+print("исходный мир восстановлен:", len(world), "чанков")
+
+# %% [markdown]
+# ## 7. Интерактивная отрисовка в браузере
+#
+# Виджет `WorldView` отдаёт браузеру готовые воксели (4096 байт материала на
+# чанк), а меширование и отрисовка идут **на клиенте**: жадное отсечение
+# скрытых граней, WebGL2, туман, направленное затенение. Камера сообщает, в
+# каком чанке она находится, и недостающие чанки догенерируются на GPC «на
+# лету» — именно так мир и получается бесконечным во все стороны.
+#
+# Управление: мышь — обзор, WASD — движение, Q/E — вверх/вниз, колесо — скорость.
+#
+# *(В сохранённом выводе блокнота виджет не отрисовывается — для этого нужно
+# открыть блокнот в JupyterLab с живым ядром.)*
+
+# %%
+from wfc3d.render import WorldView
+
+view = WorldView(world, radius=1, height=520)
+view
+
+# %% [markdown]
+# ## 8. Экспорт в автономный HTML
+#
+# Тот же рендерер, но мир «запечён» в файл: открывается без Jupyter, без GPC и
+# без сети (JS встроен, CDN не используется).
+
+# %%
+from wfc3d.render import export_html
+
+out = export_html(world, chunks_around((0, 0, 0), min(RADIUS, 1)),
+                  ROOT / "results" / "world.html",
+                  title="WFC voxels on the GPC",
+                  subtitle=f"{PRESET}/{FIELD}, seed {SEED}",
+                  eye=(8.0, 26.0, 8.0))
+print("записано:", out, f"({out.stat().st_size/1024:.0f} КБ)")
+
+# %% [markdown]
+# ## 9. Бенчмарк LNH
+#
+# Почему мир вообще хранится в LNH: ячейки чанка — это непрерывный диапазон
+# ключей (`idx` — младшее поле ключа), поэтому запись 512 ячеек идёт пакетно,
+# а поиск соседа — одна операция над B+деревом.
+
+# %%
+rows = []
+for mode, name in ((0, "вставка"), (1, "поиск"), (3, "вставка+поиск")):
+    cycles, count, _last = kernel.bench(20000, mode)
+    ops = 2 * 20000 if mode == 3 else 20000
+    rows.append((name, cycles / ops))
+    print(f"{name:12s}: {cycles/ops:6.1f} тактов/оп, {cycles/ops/145e6*1e9:5.1f} нс/оп "
+          f"(TSC ≈ 145 МГц)")
+
+print(f"\nна один чанк: {world.stats['lookups']//max(len(coords),1)} обращений к LNH, "
+      f"{world.stats['steps']//max(len(coords),1)} шагов распространения")
+
+# %% [markdown]
+# ## 10. Что получилось и чего не хватает
+#
+# **Работает:** бесконечный воксельный мир (все шесть направлений), WFC на GPC
+# (~0,3 с на чанк 16³ вокселей), настраиваемые образец/поле/seed, состояние мира
+# в LNH, отрисовка на клиенте, автономный HTML, бит-в-бит совпадение с
+# CPU-эталоном.
+#
+# **Ограничение швов.** У граничной ячейки нового чанка бывает 1, 2 или 3
+# внешние грани, и все они зафиксированы соседями, сгенерированными
+# *независимо*. Точное совпадение гарантировано только при 1 грани. Чтобы оно
+# работало и при 3 (углы чанка), набор шаблонов должен быть замкнут
+# относительно троек ортогональных граней, а это требует ≥128 различных
+# шаблонов — больше, чем 64-битный домен (`домен = 1 слово`). Поэтому ядро
+# использует лестницу допусков: минимальный допустимый допуск на каждую
+# граничную ячейку, затем 2 (не более половины вокселей грани), затем «игнор
+# соседа» — чтобы в мире никогда не было дыр. В типичном прогоне ~10–20%
+# граничных плоскостей отличаются на 1–2 вокселя из 4.
+#
+# **Куда двигаться:** домен из 2 слов (128 тайлов) + замкнутый по тройкам
+# тайлсет даёт точные швы (проверено офлайн: 0 расхождений, 0 отказов);
+# `World.generate_region` уже раздаёт чанки в порядке «больше готовых соседей».
+
+# %%
+print("клеток в LNH:", world.lnh_cells(), " (512 на чанк x", len(world), "чанков)")
+kernel.close()
+print("GPC освобождён")

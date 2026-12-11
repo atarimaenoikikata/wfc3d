@@ -39,10 +39,11 @@ def chunk_seed(world_seed: int, cx: int, cy: int, cz: int) -> int:
 class Chunk:
     coords: tuple[int, int, int]
     tiles: np.ndarray            # (512,) uint8 tile ids
-    tolerance: int = 0           # seam tolerance the kernel had to use
+    tolerance: int = 0           # worst seam tolerance the kernel had to use
     attempts: int = 1
     lookups: int = 0
     steps: int = 0
+    vox: np.ndarray | None = None   # cached (16,16,16) materials, unstitched
 
     def __len__(self):
         return len(self.tiles)
@@ -140,19 +141,32 @@ class World:
                    if c in self._chunks)
 
     # -- derived data -------------------------------------------------------
-    def voxels(self, coords) -> np.ndarray:
-        """(16,16,16) material ids of a generated chunk."""
+    def _raw_voxels(self, coords) -> np.ndarray:
+        """(16,16,16) material ids of one chunk, exactly as the GPC stored it."""
         chunk = self._chunks[tuple(int(v) for v in coords)]
-        mats = self._materials[chunk.tiles]                     # (512, 8)
-        return mats.reshape(CH, CH, CH, VOX, VOX, VOX) \
-                   .transpose(0, 3, 1, 4, 2, 5).reshape(CHUNK_VOX, CHUNK_VOX, CHUNK_VOX)
+        if chunk.vox is None:
+            mats = self._materials[chunk.tiles]                  # (512, 8)
+            chunk.vox = mats.reshape(CH, CH, CH, VOX, VOX, VOX) \
+                            .transpose(0, 3, 1, 4, 2, 5) \
+                            .reshape(CHUNK_VOX, CHUNK_VOX, CHUNK_VOX)
+        return chunk.vox
+
+    def voxels(self, coords) -> np.ndarray:
+        """(16,16,16) material ids of one chunk, exactly as the GPC solved it."""
+        return self._raw_voxels(tuple(int(v) for v in coords))
 
     def payload(self, coords) -> bytes:
         """4096 material bytes for the client-side renderer."""
         return np.ascontiguousarray(self.voxels(coords).reshape(-1)).tobytes()
 
     def seam_report(self, coords) -> dict:
-        """Voxel mismatches on the faces shared with stored neighbours."""
+        """Mismatching face voxels with the +axis neighbours (per axis).
+
+        Chunks are solved independently, so a shared plane can differ in a
+        voxel or two: this counts those voxels.  It is a structural limit of a
+        64-tile domain (see ``kernel/src/wfc.hxx``), not an error, and it only
+        ever shows up as a slightly discontinuous surface, never as a hole.
+        """
         from .reference import check_seam
         coords = tuple(int(v) for v in coords)
         out = {}
