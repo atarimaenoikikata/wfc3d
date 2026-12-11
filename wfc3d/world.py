@@ -7,7 +7,9 @@ infinite in all six directions.
 
 Chunks that already have a generated neighbour are constrained by it, which
 keeps the seams consistent; a density field keeps the overall shape (terrain,
-caves, floating islands, ...).
+caves, floating islands, ...).  Independently solved neighbours cannot match
+every face exactly (see ``kernel/src/wfc.hxx``), so a shared plane may differ in
+a voxel or two; ``World.seam_report`` measures that.
 """
 from __future__ import annotations
 
@@ -43,7 +45,7 @@ class Chunk:
     attempts: int = 1
     lookups: int = 0
     steps: int = 0
-    vox: np.ndarray | None = None   # cached (16,16,16) materials, unstitched
+    vox: np.ndarray | None = None   # cached (16,16,16) materials
 
     def __len__(self):
         return len(self.tiles)
