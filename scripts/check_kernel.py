@@ -38,19 +38,23 @@ def main():
 
         # 1. strict adjacency inside every chunk
         bad = sum(len(reference.check_chunk(ts, c.tiles)) for c in world._chunks.values())
-        # 2. seams: mismatching voxels on shared faces
+        # 2. seams: mismatching voxels on shared faces (informational: a 64-tile
+        #    set cannot be triple-closed, so a few seam voxels may differ)
         seams = sum(sum(world.seam_report(c.coords).values()) for c in world._chunks.values())
         print(f"violations inside chunks: {bad}, mismatched seam voxels: {seams}", flush=True)
         # 3. bit-exact agreement with the CPU reference for one fresh chunk
         c = coords[0]
+        stored = {k2: v for k2, v in _world_cells(world) if k2[:3] != c}
         res = k.generate_chunk(*c, chunk_seed(seed, *c), world.density(c), attempts=3)
-        ref, tol, ok = reference.run(ts, *c, chunk_seed(seed, *c),
-                                     world={k2: v for k2, v in _world_cells(world)},
-                                     density=world.density(c), max_attempts=3)
+        ref, tol, attempt = reference.run(ts, *c, chunk_seed(seed, *c),
+                                          world=stored, density=world.density(c),
+                                          max_attempts=3)
         same = bool(np.array_equal(res.tiles, ref))
         print(f"GPC vs NumPy reference for chunk {c}: identical={same} "
-              f"(tol={res.tolerance}, reference tol={tol})", flush=True)
+              f"(GPC tol={res.tolerance}/{res.attempts} attempts, "
+              f"reference tol={tol}/{attempt})", flush=True)
         print("lnh cells:", world.lnh_cells(), flush=True)
+        print(f"stats: {world.stats}", flush=True)
         return 0 if (bad == 0 and same) else 1
     finally:
         k.close()

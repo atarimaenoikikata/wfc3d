@@ -40,10 +40,13 @@ static const int DZ[6] = {0, 0, 0, 0, 1, -1};
 
 // --- tileset -------------------------------------------------------------
 static uint64_t compat[6][MAX_TILES];          // compat[d][t]: tiles allowed at d from t
+static uint64_t compat_all[6];                 // OR over all tiles (fast path)
 static uint8_t  sockets[6][MAX_TILES];         // 4-bit face socket of tile t at d
 // socket_ok[tol][d][s]: tiles whose socket at d differs from s in <= tol bits.
-// tol > 0 is only used for *seam* constraints (see apply_world_constraints).
-static uint64_t socket_ok[3][6][16];
+// tol > 0 is only used for *seam* constraints (see apply_world_constraints):
+// tol 4 means "any socket matches", i.e. the neighbour is ignored.
+static const int MAX_TOL = 4;
+static uint64_t socket_ok[MAX_TOL + 1][6][16];
 static uint64_t prior[MAX_BUCKETS][MAX_TILES]; // density-bucket weights
 static uint32_t n_tiles = 0;
 static uint32_t n_buckets = 1;
@@ -51,6 +54,7 @@ static uint64_t full_mask = 0;
 
 // --- working state -------------------------------------------------------
 static uint64_t dom[NC];       // domains of the chunk being solved
+static uint8_t  pcache[NC];    // cached popcount of dom[] (MRV needs it often)
 static uint64_t dirty[NW];     // cells to propagate in this wave
 static uint64_t next_dirty[NW];
 static uint64_t density[NDW];  // 4-bit target density per cell
@@ -86,6 +90,9 @@ static inline uint64_t popcount(uint64_t v) { return (uint64_t)__builtin_popcoun
 
 // OR of the sockets of every tile still present in the domain.
 static inline uint64_t allowed_mask(uint64_t d, int dir) {
+    // Most domains start out full: skip the loop for that case (this is the
+    // hot path of the first propagation wave).
+    if (d == full_mask) return compat_all[dir];
     uint64_t m = 0;
     while (d) {
         const int t = __builtin_ctzll(d);
@@ -122,7 +129,12 @@ static inline bool bitmap_empty(const uint64_t *bm) {
 
 // Rebuild socket_ok from the sockets table (called once, on tileset upload).
 static void build_socket_table() {
-    for (int tol = 0; tol < 3; ++tol)
+    for (int d = 0; d < 6; ++d) {
+        uint64_t m = 0;
+        for (uint32_t t = 0; t < n_tiles; ++t) m |= compat[d][t];
+        compat_all[d] = m;
+    }
+    for (int tol = 0; tol <= MAX_TOL; ++tol)
         for (int d = 0; d < 6; ++d)
             for (int s = 0; s < 16; ++s) {
                 uint64_t m = 0;
@@ -139,12 +151,49 @@ static void build_socket_table() {
 // world is infinite, so nothing exists beyond it, and the *later* chunk will be
 // constrained by this one.  That is what makes seams consistent.
 //
-// Neighbouring chunks were solved independently, so a tileset can occasionally
-// admit no fill that satisfies all of them at once.  ``tol`` relaxes the seam
-// comparison to "the shared face may differ in at most tol of its 4 voxels",
-// which turns an unsatisfiable corner into a slightly ragged edge instead of a
-// hole in the world.
+// Neighbouring chunks were solved independently, so a 64-tile tileset cannot
+// always match all of its neighbours at once.  Exact face matching needs the
+// pattern set to be closed under *pairs* of orthogonal faces (chunk edges) and
+// under *triples* (chunk corners); triple closure needs at least 128 patterns,
+// so a 64-bit domain cannot achieve it.  Instead every boundary cell picks the
+// smallest tolerance (0..2) at which its neighbour constraints are satisfiable:
+// in practice only the 8 corner and the edge cells of a chunk relax, and a face
+// that differs in 1-2 of its 4 voxels is patched on the host (see world.py) so
+// the rendered world has no cracks.
+static uint32_t min_tol_used = 0;
+
+static inline int imax(int a, int b) { return a > b ? a : b; }
+
+static uint64_t seam_domain(int64_t cx, int64_t cy, int64_t cz, int x, int y, int z,
+                            int tol) {
+    uint64_t d = full_mask;
+    for (int dir = 0; dir < 6; ++dir) {
+        const int nx = x + DX[dir], ny = y + DY[dir], nz = z + DZ[dir];
+        if (nx >= 0 && nx < CH && ny >= 0 && ny < CH && nz >= 0 && nz < CH)
+            continue;   // the neighbour is inside this chunk
+        int64_t qx = cx, qy = cy, qz = cz;
+        if (nx < 0) qx -= 1;
+        if (nx >= CH) qx += 1;
+        if (ny < 0) qy -= 1;
+        if (ny >= CH) qy += 1;
+        if (nz < 0) qz -= 1;
+        if (nz >= CH) qz += 1;
+        uint64_t ndom = 0;
+        if (read_cell(qx, qy, qz, idx_of((nx + CH) % CH, (ny + CH) % CH, (nz + CH) % CH),
+                      ndom)) {
+            uint64_t allowed = 0;
+            for (uint64_t bits = ndom; bits; bits &= bits - 1) {
+                const int t = __builtin_ctzll(bits);
+                allowed |= socket_ok[tol][dir][sockets[dir ^ 1][t]];
+            }
+            d &= allowed;
+        }
+    }
+    return d;
+}
+
 static void apply_world_constraints(int64_t cx, int64_t cy, int64_t cz, int tol) {
+    min_tol_used = 0;
     for (int x = 0; x < CH; ++x) {
         for (int y = 0; y < CH; ++y) {
             for (int z = 0; z < CH; ++z) {
@@ -152,29 +201,18 @@ static void apply_world_constraints(int64_t cx, int64_t cy, int64_t cz, int tol)
                     z != 0 && z != CH - 1)
                     continue;
                 const uint32_t idx = idx_of(x, y, z);
-                uint64_t d = dom[idx];
-                for (int dir = 0; dir < 6; ++dir) {
-                    const int nx = x + DX[dir], ny = y + DY[dir], nz = z + DZ[dir];
-                    if (nx >= 0 && nx < CH && ny >= 0 && ny < CH && nz >= 0 && nz < CH)
-                        continue;   // the neighbour is inside this chunk
-                    int64_t qx = cx, qy = cy, qz = cz;
-                    if (nx < 0) qx -= 1;
-                    if (nx >= CH) qx += 1;
-                    if (ny < 0) qy -= 1;
-                    if (ny >= CH) qy += 1;
-                    if (nz < 0) qz -= 1;
-                    if (nz >= CH) qz += 1;
-                    uint64_t ndom = 0;
-                    if (read_cell(qx, qy, qz, idx_of((nx + CH) % CH, (ny + CH) % CH,
-                                                     (nz + CH) % CH), ndom)) {
-                        uint64_t allowed = 0;
-                        for (uint64_t bits = ndom; bits; bits &= bits - 1)
-                            allowed |= socket_ok[tol][dir][sockets[dir ^ 1][__builtin_ctzll(bits)]];
-                        d &= allowed;
-                        if (!d) { dom[idx] = 0; return; }
+                if (tol >= 0) {                 // uniform tolerance
+                    dom[idx] = seam_domain(cx, cy, cz, x, y, z, tol);
+                    min_tol_used = (uint32_t)imax((int)min_tol_used, tol);
+                } else {                        // smallest satisfiable tolerance
+                    uint64_t d = 0;
+                    for (int t = 0; t <= MAX_TOL && !d; ++t) {
+                        d = seam_domain(cx, cy, cz, x, y, z, t);
+                        if (d) min_tol_used = (uint32_t)imax((int)min_tol_used, t);
                     }
+                    dom[idx] = d;
                 }
-                dom[idx] = d;
+                if (!dom[idx]) return;
             }
         }
     }
@@ -202,6 +240,7 @@ static bool propagate() {
                     if (nd != dom[nc]) {
                         if (!nd) return false;
                         dom[nc] = nd;
+                        pcache[nc] = (uint8_t)popcount(nd);
                         next_dirty[nc >> 6] |= 1ull << (nc & 63);
                     }
                 }
@@ -227,15 +266,18 @@ static int pick_tile(uint64_t d, uint32_t cell) {
     return __builtin_ctzll(d);
 }
 
-// One full WFC run over the chunk.  false means contradiction.
+// One full WFC run over the chunk.  ``tol`` = -1 means "smallest satisfiable
+// tolerance per boundary cell", 0..MAX_TOL force a uniform tolerance.
+// false means contradiction.
 static bool run_wfc(int64_t cx, int64_t cy, int64_t cz, int tol) {
-    for (int i = 0; i < NC; ++i) dom[i] = full_mask;
+    for (int i = 0; i < NC; ++i) { dom[i] = full_mask; pcache[i] = (uint8_t)n_tiles; }
     clear_bitmap(dirty);
     clear_bitmap(next_dirty);
     apply_world_constraints(cx, cy, cz, tol);
     for (int i = 0; i < NC; ++i) {
         if (!dom[i]) return false;
-        if (popcount(dom[i]) < popcount(full_mask)) mark_dirty((uint32_t)i);
+        pcache[i] = (uint8_t)popcount(dom[i]);
+        if (pcache[i] < n_tiles) mark_dirty((uint32_t)i);
     }
     if (!propagate()) return false;
 
@@ -244,9 +286,10 @@ static bool run_wfc(int64_t cx, int64_t cy, int64_t cz, int tol) {
         // candidate: collapsing in raster order would make neighbouring slices
         // repeat the same pattern, which is the classic WFC artefact.
         uint32_t best = NC;
-        uint64_t best_pc = 65, best_draw = 0;
+        uint8_t best_pc = 65;
+        uint64_t best_draw = 0;
         for (uint32_t i = 0; i < NC; ++i) {
-            const uint64_t pc = popcount(dom[i]);
+            const uint8_t pc = pcache[i];
             if (pc <= 1 || pc > best_pc) continue;
             const uint64_t draw = rng_next();
             if (pc < best_pc || draw < best_draw) { best_pc = pc; best = i; best_draw = draw; }
@@ -255,6 +298,7 @@ static bool run_wfc(int64_t cx, int64_t cy, int64_t cz, int tol) {
 
         const int t = pick_tile(dom[best], best);
         dom[best] = 1ull << t;
+        pcache[best] = 1;
         clear_bitmap(dirty);
         mark_dirty(best);
         if (!propagate()) return false;

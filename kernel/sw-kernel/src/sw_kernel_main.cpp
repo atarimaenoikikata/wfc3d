@@ -65,8 +65,11 @@ void init_tileset() {
     // the small scratch buffer used for headers.
     for (uint32_t d = 0; d < 6; ++d)
         for (uint32_t t = 0; t < n_tiles; ++t) wfc::compat[d][t] = mq_receive();
-    for (uint32_t d = 0; d < 6; ++d)
-        for (uint32_t t = 0; t < n_tiles; ++t) wfc::sockets[d][t] = (uint8_t)mq_receive();
+    // The host sends sockets tile-major (6 sockets per tile), so they must be
+    // read in that order too (the previous direction-major read transposed the
+    // whole table, which silently broke every seam constraint).
+    for (uint32_t t = 0; t < n_tiles; ++t)
+        for (uint32_t d = 0; d < 6; ++d) wfc::sockets[d][t] = (uint8_t)mq_receive();
     for (uint32_t b = 0; b < n_buckets; ++b)
         for (uint32_t t = 0; t < n_tiles; ++t) wfc::prior[b][t] = mq_receive();
 
@@ -83,7 +86,7 @@ void init_tileset() {
 }
 
 // Generate one chunk, store it in LNH, return its 512 tile ids.
-// Input: header (6 words) + 8 words of packed 4-bit target densities.
+// Input: header (6 words) + 32 words of packed 4-bit target densities.
 void generate_chunk() {
     wire::read(6);
     if (wire::words[0] != MAGIC) { mq_send(3); return; }
@@ -99,17 +102,21 @@ void generate_chunk() {
     wfc::stat_lookups = 0;
     wfc::stat_steps = 0;
 
-    // Retry ladder: exact seams first, then progressively relaxed ones, so a
-    // chunk always exists (the world must never have holes).
+    // Retry ladder, so a chunk always exists (the world must never have holes):
+    //   1. every boundary cell at the smallest tolerance its neighbours allow;
+    //   2. every boundary cell at tol 2 (at most half of a face plane differs);
+    //   3. ignore the neighbours altogether (tol 4), a fresh chunk as in an
+    //      empty world.  Only reached if the tileset itself is inconsistent.
+    static const int ladder[3] = {-1, 2, 4};
     uint32_t attempt = 0, tol_used = 0;
     bool ok = false;
-    for (uint32_t tol = 0; tol < 3 && !ok; ++tol) {
+    for (uint32_t level = 0; level < 3 && !ok; ++level) {
         for (uint32_t a = 0; a < max_attempts && !ok; ++a) {
             wfc::rng_state = (seed + a * 0x9E3779B97F4A7C15ull) * 6364136223846793005ull
                              + 1442695040888963407ull;
-            ok = wfc::run_wfc(cx, cy, cz, (int)tol);
+            ok = wfc::run_wfc(cx, cy, cz, ladder[level]);
             ++attempt;
-            tol_used = tol;
+            tol_used = wfc::min_tol_used;
         }
     }
 
@@ -162,29 +169,48 @@ void world_stats() {
     mq_send(wfc::n_buckets);
 }
 
+// Debug: the initial (seam-constrained) domains of one chunk, without solving.
+// Request: MAGIC, cx, cy, cz, tol (-1 = smallest satisfiable per cell).
+// Reply: status, worst tolerance, 512 domain words.
+void seam_domains() {
+    wire::read(5);
+    if (wire::words[0] != MAGIC) { mq_send(3); return; }
+    const int64_t cx = wire::i32(1), cy = wire::i32(2), cz = wire::i32(3);
+    const int tol = (int)wire::i32(4);
+    wfc::min_tol_used = 0;
+    for (int i = 0; i < wfc::NC; ++i) wfc::dom[i] = wfc::full_mask;
+    wfc::apply_world_constraints(cx, cy, cz, tol);
+    mq_send(0);
+    mq_send(wfc::min_tol_used);
+    for (int i = 0; i < wfc::NC; ++i) mq_send(wfc::dom[i]);
+}
+
 // Micro-benchmark of the LNH operations used by the propagation.
+// Uses structure 7 so the world in structure 1 is left untouched.
 void bench_lnh() {
+    static const uint32_t BS = 7;
     const uint64_t n = mq_receive();
     const uint64_t mode = mq_receive();
-    lnh_del_str_sync(1);
+    lnh_del_str_sync(BS);
     uint64_t t0 = TSC;
     if (mode == 0) {
-        for (uint64_t i = 0; i < n; ++i) lnh_ins_sync(1, (uint128_t)i, i);
+        for (uint64_t i = 0; i < n; ++i) lnh_ins_sync(BS, (uint128_t)i, i);
     } else if (mode == 1) {
-        for (uint64_t i = 0; i < n; ++i) lnh_search(1, (uint128_t)((i * 2654435761u) % n));
+        for (uint64_t i = 0; i < n; ++i) lnh_search(BS, (uint128_t)((i * 2654435761u) % n));
     } else if (mode == 2) {
         for (uint64_t i = 0; i < n; ++i)
-            lnh_ins_sync(1, (uint128_t)((i * 2654435761u) % n), i + 7);
+            lnh_ins_sync(BS, (uint128_t)((i * 2654435761u) % n), i + 7);
     } else if (mode == 3) {
-        for (uint64_t i = 0; i < n; ++i) lnh_ins_sync(1, (uint128_t)i, i);
+        for (uint64_t i = 0; i < n; ++i) lnh_ins_sync(BS, (uint128_t)i, i);
         t0 = TSC;
-        for (uint64_t i = 0; i < n; ++i) lnh_search(1, (uint128_t)i);
+        for (uint64_t i = 0; i < n; ++i) lnh_search(BS, (uint128_t)i);
     }
     const uint64_t t1 = TSC;
     mq_send(t1 - t0);
-    mq_send(lnh_get_num(1));
-    const bool found = lnh_search(1, (uint128_t)(n - 1));
+    mq_send(lnh_get_num(BS));
+    const bool found = lnh_search(BS, (uint128_t)(n - 1));
     mq_send(found ? lnh_core.result.value : 0xFFFFFFFFFFFFFFFFull);
+    lnh_del_str_sync(BS);
 }
 
 int main() {
@@ -198,6 +224,7 @@ int main() {
         if (event_source == __event__(get_chunk)) get_chunk();
         if (event_source == __event__(delete_chunk)) delete_chunk();
         if (event_source == __event__(world_stats)) world_stats();
+        if (event_source == __event__(seam_domains)) seam_domains();
         if (event_source == __event__(bench_lnh)) bench_lnh();
         set_gpc_state(READY);
     }

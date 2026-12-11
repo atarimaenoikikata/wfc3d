@@ -206,7 +206,9 @@ const WFC = (() => {
               const F = FACES[f];
               const nb = voxel(cx, cy, cz, x + F.d[0], y + F.d[1], z + F.d[2]);
               if (nb !== 0 && nb !== SOLID_UNKNOWN) continue;   // hidden face
-              if (nb === SOLID_UNKNOWN) continue;               // frontier: no face
+              // A frontier face (neighbour chunk missing) *is* drawn, so the
+              // border of the loaded world looks like a solid wall instead of
+              // letting the camera see through the terrain.
               const s = SHADE[f];
               const col = [c[0] * s | 0, c[1] * s | 0, c[2] * s | 0];
               for (let v = 0; v < 6; v++) {

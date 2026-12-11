@@ -22,7 +22,7 @@ DIRS = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
 M64 = (1 << 64) - 1
 FAILED = np.full(NC, 255, dtype=np.uint8)     # "no consistent fill" marker
 UNSET = 255
-MAX_TOL = 3                                   # seam tolerance ladder: 0, 1, 2
+MAX_TOL = 4                                   # seam tolerance ladder cap (4 = ignore)
 
 COORDS = [(i >> 6, (i >> 3) & 7, i & 7) for i in range(NC)]
 NEIGHBOUR = [
@@ -110,15 +110,20 @@ def _seam_mask(ts, table, ndom: int, direction: int) -> int:
 
 def generate_chunk(ts: Tileset, cx: int, cy: int, cz: int, seed: int, *,
                    world: dict | None = None, density: np.ndarray | None = None,
-                   tolerance: int = 0, max_attempts: int = 3) -> tuple[np.ndarray, int]:
-    """One attempt.  Returns ``(tiles, tolerance)``; all-255 when unsatisfiable."""
+                   tolerance: int = 0) -> tuple[np.ndarray, int]:
+    """One attempt.  Returns ``(tiles, tolerance)``; all-255 when unsatisfiable.
+
+    ``tolerance`` = -1 selects, per boundary cell, the smallest tolerance
+    (0..MAX_TOL) at which that cell's neighbour constraints are satisfiable.
+    """
     world = world or {}
     buckets = buckets_from_words(density_words(
         np.full(NC, 0.5) if density is None else density))
-    table = socket_table(ts, tolerance)
+    tables = {t: socket_table(ts, t) for t in range(MAX_TOL + 1) if t >= tolerance or tolerance < 0}
     full = ts.full_mask()
     compat = ts.compat
     rng = Rng(seed)
+    used = 0
 
     # 1) constraints of the chunks that already exist; open borders are free
     dom = [full] * NC
@@ -126,7 +131,7 @@ def generate_chunk(ts: Tileset, cx: int, cy: int, cz: int, seed: int, *,
         x, y, z = COORDS[cell]
         if 1 <= x <= CH - 2 and 1 <= y <= CH - 2 and 1 <= z <= CH - 2:
             continue
-        d = dom[cell]
+        hits = []
         for direction, (dx, dy, dz) in enumerate(DIRS):
             nx, ny, nz = x + dx, y + dy, z + dz
             if 0 <= nx < CH and 0 <= ny < CH and 0 <= nz < CH:
@@ -135,15 +140,35 @@ def generate_chunk(ts: Tileset, cx: int, cy: int, cz: int, seed: int, *,
             qy = cy + (1 if ny >= CH else -1 if ny < 0 else 0)
             qz = cz + (1 if nz >= CH else -1 if nz < 0 else 0)
             ndom = world.get((qx, qy, qz, idx_of(nx % CH, ny % CH, nz % CH)))
-            if ndom is None:
-                continue
-            d &= _seam_mask(ts, table, ndom, direction)
-            if not d:
-                return FAILED.copy(), tolerance
+            if ndom is not None:
+                hits.append((direction, ndom))
+        if not hits:
+            continue
+        if tolerance >= 0:
+            d = full
+            for direction, ndom in hits:
+                d &= _seam_mask(ts, tables[tolerance], ndom, direction)
+                if not d:
+                    return FAILED.copy(), tolerance
+            dom[cell] = d
+            used = max(used, tolerance)
+            continue
+        d = 0
+        for tol in range(MAX_TOL + 1):
+            d = full
+            for direction, ndom in hits:
+                d &= _seam_mask(ts, tables[tol], ndom, direction)
+                if not d:
+                    break
+            if d:
+                used = max(used, tol)
+                break
+        if not d:
+            return FAILED.copy(), MAX_TOL
         dom[cell] = d
     dirty = {i for i in range(NC) if dom[i] != full}
     if not _propagate(dom, dirty, compat):
-        return FAILED.copy(), tolerance
+        return FAILED.copy(), used
 
     # 2) collapse the minimum-entropy cell until the chunk is complete
     for _ in range(NC):
@@ -158,27 +183,34 @@ def generate_chunk(ts: Tileset, cx: int, cy: int, cz: int, seed: int, *,
             if pc < best_pc or draw < best_draw:
                 best, best_pc, best_draw = i, pc, draw
         if best < 0:
-            return np.array([dom[i].bit_length() - 1 for i in range(NC)], np.uint8), tolerance
+            return np.array([dom[i].bit_length() - 1 for i in range(NC)], np.uint8), used
         t = _pick(rng, dom[best], ts.priors[buckets[best]])
         dom[best] = 1 << t
         if not _propagate(dom, {best}, compat):
-            return FAILED.copy(), tolerance
-    return np.array([dom[i].bit_length() - 1 for i in range(NC)], np.uint8), tolerance
+            return FAILED.copy(), used
+    return np.array([dom[i].bit_length() - 1 for i in range(NC)], np.uint8), used
+
+
+# The kernel's retry ladder (see sw_kernel_main.cpp).
+LADDER = (-1, 2, 4)
 
 
 def run(ts: Tileset, cx: int, cy: int, cz: int, seed: int, *,
         world: dict | None = None, density: np.ndarray | None = None,
         max_attempts: int = 3) -> tuple[np.ndarray, int, int]:
-    """The kernel's retry ladder.  Returns ``(tiles, tolerance, ok)``."""
-    for tolerance in range(MAX_TOL):
-        for attempt in range(max_attempts):
-            tiles, _tol = generate_chunk(
-                ts, cx, cy, cz, seed + attempt * 0x9E3779B97F4A7C15,
-                world=world, density=density, tolerance=tolerance,
-                max_attempts=max_attempts)
+    """The kernel's retry ladder.  Returns ``(tiles, tolerance, attempt)``."""
+    attempt = 0
+    last = 0
+    for level in LADDER:
+        for a in range(max_attempts):
+            tiles, used = generate_chunk(
+                ts, cx, cy, cz, seed + a * 0x9E3779B97F4A7C15,
+                world=world, density=density, tolerance=level)
+            attempt += 1
+            last = used
             if not (tiles == UNSET).any():
-                return tiles, tolerance, True
-    return FAILED.copy(), MAX_TOL - 1, False
+                return tiles, used, attempt
+    return FAILED.copy(), last, attempt
 
 
 def _propagate(dom: list[int], dirty: set[int], compat: np.ndarray) -> bool:

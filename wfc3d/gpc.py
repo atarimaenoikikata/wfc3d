@@ -176,6 +176,17 @@ class Kernel:
         cells, tiles, bands = (int(v) for v in self._recv_words(3))
         return cells, tiles, bands
 
+    def seam_domains(self, cx: int, cy: int, cz: int,
+                     tol: int = -1) -> tuple[int, np.ndarray]:
+        """Debug: initial (seam-constrained) domains of a chunk. Returns (tol, domains)."""
+        self._start("seam_domains")
+        self._send_words([MAGIC, cx, cy, cz, tol])
+        self._finish()
+        status, used = (int(v) for v in self._recv_words(2))
+        if status != 0:
+            raise KernelError(f"seam_domains failed with status {status}")
+        return used, self._recv_words(N_CELLS)
+
 
 CHUNK_CELLS = 8          # cells per chunk side
 N_CELLS = CHUNK_CELLS ** 3
