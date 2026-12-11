@@ -121,21 +121,41 @@ const WFC = (() => {
 
   // ------------------------------------------------------------------ viewer
   function createViewer(container, options = {}) {
-    const opts = Object.assign({
+    // NOTE: Object.assign copies `undefined` too, so pass only defined keys.
+    const opts = {
       palette: [[0, 0, 0], [110, 110, 120]],
       sky: [0.05, 0.06, 0.08],
       fogNear: 90,
       fogFar: 260,
       moveSpeed: 26,
       fov: 1.15,
-    }, options);
+    };
+    for (const [k, v] of Object.entries(options || {})) {
+      if (v !== undefined && v !== null) opts[k] = v;
+    }
+    // A palette that does not cover the material ids would paint everything
+    // magenta; an empty/absent one must fall back to the default.
+    if (!Array.isArray(opts.palette) || opts.palette.length === 0)
+      opts.palette = [[0, 0, 0], [110, 110, 120]];
+    if (!Array.isArray(opts.sky) || opts.sky.length !== 3) opts.sky = [0.05, 0.06, 0.08];
+    const num = (v, d) => (Number.isFinite(v) ? v : d);
+    opts.fogNear = num(opts.fogNear, 90);
+    opts.fogFar = num(opts.fogFar, 260);
+    opts.moveSpeed = num(opts.moveSpeed, 26);
+    opts.fov = num(opts.fov, 1.15);
+    opts.drawDistance = num(opts.drawDistance, 8);
+    opts.height = num(opts.height, 520);
 
     const canvas = document.createElement('canvas');
     canvas.tabIndex = 0;
     canvas.style.cssText = 'width:100%;height:100%;display:block;outline:none;cursor:grab;border-radius:6px';
+    // NOTE: `height:100%` only resolves against a *definite* height, so the
+    // container gets an explicit one (min-height alone leaves the canvas at its
+    // 150px intrinsic height in JupyterLab).
     container.style.position = 'relative';
     container.style.overflow = 'hidden';
-    container.style.minHeight = (options.height || 520) + 'px';
+    container.style.height = opts.height + 'px';
+    container.style.minHeight = opts.height + 'px';
     container.appendChild(canvas);
 
     const hud = document.createElement('div');
@@ -170,6 +190,7 @@ const WFC = (() => {
     let palette = opts.palette;
     const paletteBytes = new Uint8Array(3 * 256);
     function setPalette(pal) {
+      if (!Array.isArray(pal) || pal.length === 0) return;
       palette = pal;
       for (let i = 0; i < 256; i++) {
         const c = pal[Math.min(i, pal.length - 1)] || [255, 0, 255];
@@ -428,12 +449,18 @@ const WFC = (() => {
     }
 
     let lastFaces = 0;
+    let statusLine = '';
+    let lastHud = '';
+    const fmt = (v, digits) => (Number.isFinite(v) ? v : 0).toFixed(digits);
     function updateHud() {
       const c = cameraChunk();
-      hud.textContent =
-        `chunk ${c.join(',')}   pos ${eye.map(v => v.toFixed(0)).join(',')}\n` +
-        `chunks ${chunks.size}  faces ${(lastFaces / 1000).toFixed(1)}k  ` +
-        `fps ${fpsAvg.toFixed(0)}  speed ${cam.speed.toFixed(0)}`;
+      const pos = eye.map((v) => fmt(v, 0)).join(',');
+      const text =
+        `chunk ${c.join(',')}   pos ${pos}\n` +
+        `chunks ${chunks.size}  faces ${fmt(lastFaces / 1000, 1)}k  ` +
+        `fps ${fmt(fpsAvg, 0)}  speed ${fmt(cam.speed, 0)}` +
+        (statusLine ? '\n' + statusLine : '');
+      if (text !== lastHud) { hud.textContent = text; lastHud = text; }
     }
 
     raf = requestAnimationFrame(frame);
@@ -446,16 +473,31 @@ const WFC = (() => {
       clear,
       cameraChunk,
       setCameraChunkListener(fn) { onCameraChunk = fn; },
-      setEye(p) { eye[0] = p[0]; eye[1] = p[1]; eye[2] = p[2]; dirtyView = true; },
-      eye: () => eye.slice(),
-      setEnvironment(env) {
-        if (env.sky) opts.sky = env.sky;
-        if (env.fogNear !== undefined) opts.fogNear = env.fogNear;
-        if (env.fogFar !== undefined) opts.fogFar = env.fogFar;
-        if (env.drawDistance !== undefined) opts.drawDistance = env.drawDistance;
+      setEye(p) {
+        // Defensive: a malformed payload (empty list, null, ...) must not put
+        // NaN/undefined into the camera, the HUD would then throw every frame.
+        if (!p || typeof p.length !== 'number' || p.length !== 3) return;
+        const q = [Number(p[0]), Number(p[1]), Number(p[2])];
+        if (!q.every(Number.isFinite)) return;
+        eye[0] = q[0]; eye[1] = q[1]; eye[2] = q[2];
         dirtyView = true;
       },
-      setStatus(text) { hud.textContent = text; },
+      eye: () => eye.slice(),
+      setEnvironment(env) {
+        if (!env) return;
+        if (Array.isArray(env.sky) && env.sky.length === 3) opts.sky = env.sky;
+        if (Number.isFinite(env.fogNear)) opts.fogNear = env.fogNear;
+        if (Number.isFinite(env.fogFar)) opts.fogFar = env.fogFar;
+        if (Number.isFinite(env.drawDistance)) opts.drawDistance = env.drawDistance;
+        dirtyView = true;
+      },
+      setStatus(text) {
+        // Kernel-side status (generated/reused/...) must survive the HUD
+        // refresh, so it is kept separately and appended to the live line.
+        statusLine = text || '';
+        lastHud = '';
+        updateHud();
+      },
       stats: () => ({ chunks: chunks.size, faces: lastFaces, fps: fpsAvg }),
       dispose() {
         cancelAnimationFrame(raf);
