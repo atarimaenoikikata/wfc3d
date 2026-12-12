@@ -1,9 +1,1 @@
-__pycache__/
-*.pyc
-obj/
-*.rawbinary
-*.dump
-*.elf
-*.map
-kernel/sw-kernel-lib/lib/
-kernel/include/common_struct_autogen.h
+__pycache__
