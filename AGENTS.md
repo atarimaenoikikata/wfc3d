@@ -38,7 +38,9 @@ notebook/wfc3d.ipynb        executed notebook with outputs
 scripts/                    deploy.sh, checks, benchmarks, previews
 results/                    generated images + results/world.html
 local-notes/                historical agent notes (PLAN/PROGRESS/ORIGINAL_PROMPT)
-gpc-doc/                    GPC documentation dump (to be populated)
+gpc-doc/                    GPC documentation dump (gitignored)
+  raw/                      scraped HTML + assets from the site
+  markdown/                 converted Markdown (preferred for reading)
 ```
 
 ## Data model and algorithm
@@ -110,11 +112,11 @@ gpc-doc/                    GPC documentation dump (to be populated)
   reference-based exploration, and node headless tests if node is installed.
   Anything using `Kernel` (check_kernel, check_world, bench_lnh,
   check_widget_stream) needs the GPC machine.
-- GPC documentation: original site is behind a SOCKS5 proxy
-  `socks5://localhost:1080`; fetch with
-  `curl -sLx socks5://localhost:1080 <URL> | html2text --ignore-images`.
-  Docs are being scraped into `./gpc-doc/` (currently empty); prefer that dump
-  when available and avoid relying on live docs.
+- GPC documentation: read the converted Markdown in
+  `./gpc-doc/markdown/` (entry point: `gpc-doc/markdown/hackathon2026/index.md`;
+  docs section: `gpc-doc/markdown/hackathon2026/docs/index.md`). The scraped
+  source HTML/assets are in `./gpc-doc/raw/`. The local dump is complete; no
+  live docs server is needed.
 - `local-notes/` is historical context (original prompt, plan, progress).
 - `local-notes/` and `gpc-doc/` are gitignored.
 
