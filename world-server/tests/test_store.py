@@ -1,4 +1,6 @@
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -49,6 +51,39 @@ class StoreTests(unittest.TestCase):
                 store.put_tiles((-3, i - 5, -100), bytes([i]) * 512)
             self.assertEqual(store.stats()["chunks"], 10)
             self.assertEqual(store.get_tiles((-3, -5, -100)), bytes([0]) * 512)
+            # Batched reads (more than one SQL parameter batch).
+            for i in range(260):
+                store.put_tiles((i, 1, 1), bytes([i % 256]) * 512)
+            coords = [(-3, -5, -100), (0, 1, 1), (259, 1, 1), (999, 0, 0)]
+            got = store.get_tiles_many(coords)
+            self.assertEqual(set(got), {(-3, -5, -100), (0, 1, 1), (259, 1, 1)})
+            self.assertEqual(got[(259, 1, 1)], bytes([259 % 256]) * 512)
+            store.close()
+
+    def test_stats_snapshot_does_not_block_on_writer_lock(self):
+        with tempfile.TemporaryDirectory() as td:
+            store = ChunkStore(Path(td) / "w.sqlite3", {"seed": 1})
+            store.put_tiles((0, 0, 0), bytes([1]) * 512)
+            holding = threading.Event()
+            release = threading.Event()
+
+            def hold_lock():
+                with store._lock:
+                    holding.set()
+                    release.wait(2.0)
+
+            worker = threading.Thread(target=hold_lock)
+            worker.start()
+            self.assertTrue(holding.wait(1.0))
+            try:
+                t0 = time.perf_counter()
+                stats = store.stats()
+                elapsed = time.perf_counter() - t0
+            finally:
+                release.set()
+                worker.join(2.0)
+            self.assertLess(elapsed, 0.05)
+            self.assertEqual(stats["chunks"], 1)
             store.close()
 
     def test_admin_password_must_differ_and_settings_validate(self):

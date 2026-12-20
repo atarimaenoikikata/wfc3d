@@ -101,6 +101,15 @@ class MemoryStore:
         with self._lock:
             return self._chunks.get(tuple(int(c) for c in coords))
 
+    def get_tiles_many(self, coords) -> dict[tuple[int, int, int], bytes]:
+        with self._lock:
+            out = {}
+            for coord in dict.fromkeys(tuple(int(v) for v in c) for c in coords):
+                data = self._chunks.get(coord)
+                if data is not None:
+                    out[coord] = data
+            return out
+
     def has_tiles(self, coords) -> bool:
         with self._lock:
             return tuple(int(c) for c in coords) in self._chunks
@@ -151,6 +160,12 @@ class ChunkStore:
         self._identity = _dumps(world_identity)
         self._settings = _dumps(settings) if settings is not None else None
         self._conn: sqlite3.Connection | None = None
+        # Cached statistics: the event loop reads these without touching the
+        # SQLite connection (or its lock), which can be held by the worker
+        # thread during a slow commit on network filesystems.
+        self._stats_count = 0
+        self._file_bytes = 0
+        self._wal_bytes = 0
         self._connect()
         self._check_identity()
 
@@ -207,6 +222,7 @@ class ChunkStore:
                     self._set_meta("chunk_count", "0")
                     if self._settings is not None:
                         self._set_meta("settings", self._settings)
+                    self._stats_count = 0
                 else:
                     if existing != self._identity:
                         raise StoreError(
@@ -221,12 +237,15 @@ class ChunkStore:
                     if count is None:
                         n = self._conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
                         self._set_meta("chunk_count", str(int(n)))
+                        count = str(int(n))
                     if self._settings is not None:
                         self._set_meta("settings", self._settings)
+                    self._stats_count = int(count or 0)
                 self._conn.execute("COMMIT")
             except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
+            self._refresh_file_stats()
 
     # -- chunk access -------------------------------------------------------
     def get_tiles(self, coords) -> bytes | None:
@@ -237,6 +256,31 @@ class ChunkStore:
                 (int(cx), int(cy), int(cz)),
             ).fetchone()
             return None if row is None else bytes(row["tiles"])
+
+    def get_tiles_many(self, coords) -> dict[tuple[int, int, int], bytes]:
+        """Read several chunks in a few batched queries.
+
+        Used by the server's disk-loading executor so a camera move does not
+        issue one SQLite round-trip per chunk (which is very slow on FUSE).
+        """
+        wanted = list(dict.fromkeys(tuple(int(v) for v in c) for c in coords))
+        if not wanted:
+            return {}
+        out: dict[tuple[int, int, int], bytes] = {}
+        with self._lock:
+            for start in range(0, len(wanted), 250):
+                batch = wanted[start:start + 250]
+                placeholders = ",".join("(?,?,?)" for _ in batch)
+                params = [v for coord in batch for v in coord]
+                rows = self._conn.execute(
+                    "WITH wanted(cx,cy,cz) AS (VALUES " + placeholders + ") "
+                    "SELECT c.cx,c.cy,c.cz,c.tiles FROM chunks c "
+                    "JOIN wanted w ON c.cx=w.cx AND c.cy=w.cy AND c.cz=w.cz",
+                    params,
+                ).fetchall()
+                for row in rows:
+                    out[(int(row[0]), int(row[1]), int(row[2]))] = bytes(row[3])
+        return out
 
     def has_tiles(self, coords) -> bool:
         cx, cy, cz = coords
@@ -270,9 +314,11 @@ class ChunkStore:
                     "VALUES(?, ?, ?, ?, ?, ?, ?)",
                     (cx, cy, cz, data, int(tolerance), int(attempts), time.time()),
                 )
-                count = int(self._get_meta("chunk_count") or 0)
-                self._set_meta("chunk_count", str(count + 1))
+                count = self._stats_count + 1
+                self._set_meta("chunk_count", str(count))
                 self._conn.execute("COMMIT")
+                self._stats_count = count
+                self._refresh_file_stats()
                 return data
             except BaseException:
                 self._conn.execute("ROLLBACK")
@@ -287,6 +333,7 @@ class ChunkStore:
                 self._settings = data
                 self._set_meta("settings", data)
                 self._conn.execute("COMMIT")
+                self._refresh_file_stats()
             except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
@@ -310,19 +357,24 @@ class ChunkStore:
             self._check_identity()
 
     # -- stats / lifecycle --------------------------------------------------
-    def stats(self) -> dict:
-        """Cheap storage stats: one metadata read and two file stats."""
-        with self._lock:
-            count = int(self._get_meta("chunk_count") or 0)
-        wal_path = Path(str(self.path) + "-wal")
-        try:
-            wal_bytes = wal_path.stat().st_size
-        except OSError:
-            wal_bytes = 0
+    def _refresh_file_stats(self) -> None:
+        """Update cached file sizes (called from the writer thread, never the loop)."""
         try:
             file_bytes = self.path.stat().st_size
         except OSError:
             file_bytes = 0
+        try:
+            wal_bytes = Path(str(self.path) + "-wal").stat().st_size
+        except OSError:
+            wal_bytes = 0
+        self._file_bytes = file_bytes
+        self._wal_bytes = wal_bytes
+
+    def stats(self) -> dict:
+        """Cheap storage stats from an in-memory snapshot (no I/O, no lock)."""
+        count = self._stats_count
+        file_bytes = self._file_bytes
+        wal_bytes = self._wal_bytes
         return {
             "chunks": count,
             "payload_bytes": count * TILE_COUNT,

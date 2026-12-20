@@ -1,5 +1,6 @@
 import asyncio
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -230,6 +231,42 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
                 await a.close()
                 await b.close()
+
+    async def test_disk_view_refresh_does_not_block_event_loop(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, view_radius=1.75, memory_chunks=30)
+            gen = FakeGenerator()
+            region = chunks_in_view((0, 0, 0), 1.75)
+            async with run_server(cfg, gen) as (http, ws_url, app):
+                service = app[SERVICE_KEY]
+                # Pre-populate the canonical store so the view comes from disk.
+                for i, c in enumerate(region):
+                    service.store.put_tiles(c, bytes([i % 2 + 1]) * 512)
+                original = service.store.get_tiles_many
+
+                def slow_load(coords):
+                    time.sleep(0.4)
+                    return original(coords)
+
+                service.store.get_tiles_many = slow_load
+                user = await connect(ws_url)
+                await user.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                await user.send({"type": "camera", "chunk": [0, 0, 0]})
+                # The slow disk load must not block HTTP/WebSocket handling.
+                t0 = time.perf_counter()
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(http + "/healthz", timeout=0.25) as r:
+                        self.assertEqual(r.status, 200)
+                        await r.json()
+                self.assertLess(time.perf_counter() - t0, 0.25)
+                chunks, _ = await user.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == len(region)
+                    and statuses and statuses[-1]["pending"] == 0
+                    and statuses[-1]["busy"] is False)
+                self.assertEqual({c[0] for c in chunks}, set(region))
+                self.assertEqual(gen.calls, [])
+                await user.close()
 
     async def test_round_robin_fairness_and_failure_cooldown(self):
         with tempfile.TemporaryDirectory() as td:

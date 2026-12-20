@@ -93,15 +93,37 @@ class ChunkService:
         coords = tuple(int(c) for c in coords)
         self._cache_put(coords, payload)
 
-    def get_payload(self, coords) -> bytes | None:
-        """Payload from RAM, else disk; ``None`` if the chunk was never made."""
+    def get_cached_payload(self, coords) -> bytes | None:
+        """Payload from RAM only (never touches disk); counts a cache hit."""
         coords = tuple(int(c) for c in coords)
         payload = self._cache.get(coords)
         if payload is not None:
             self._cache.move_to_end(coords)
             self.memory["hits"] += 1
+        return payload
+
+    def note_misses(self, count: int) -> None:
+        if count > 0:
+            self.memory["misses"] += int(count)
+
+    def load_payloads_blocking(self, coords) -> dict[tuple[int, int, int], bytes]:
+        """Load and convert several chunks from disk (worker/reader thread).
+
+        Runs off the asyncio event loop.  Missing coordinates are simply absent
+        from the returned mapping.
+        """
+        wanted = [tuple(int(v) for v in c) for c in coords]
+        tiles_by_coord = self.store.get_tiles_many(wanted)
+        return {c: self.payload_from_tiles(tiles, c)
+                for c, tiles in tiles_by_coord.items()}
+
+    def get_payload(self, coords) -> bytes | None:
+        """Payload from RAM, else disk; ``None`` if the chunk was never made."""
+        coords = tuple(int(c) for c in coords)
+        payload = self.get_cached_payload(coords)
+        if payload is not None:
             return payload
-        self.memory["misses"] += 1
+        self.note_misses(1)
         tiles = self.store.get_tiles(coords)
         if tiles is None:
             return None
