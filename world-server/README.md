@@ -231,8 +231,9 @@ Server -> client:
   live runtime-settings change (no view reset; the server sends chunk
   additions/removals as needed).
 - JSON `{"type":"server_shutdown","message":"..."}`
-- JSON `{"type":"status","busy":true,"current":[cx,cy,cz],"started":<unix>,"pending":N,"queue":M,"generated":G,"failed":F}`
-  — `pending` is how many chunks this user's view still waits for; sent on
+- JSON `{"type":"status","busy":true,"current":[cx,cy,cz],"started":<unix>,"pending":N,"pending_chunks":[[cx,cy,cz],...],"queue":M,"generated":G,"failed":F}`
+  — `pending` is how many chunks this user's view still waits for and
+  `pending_chunks` lists them (excluding recently failed chunks); sent on
   camera changes and job start/finish.
 - JSON `{"type":"remove","chunks":[[cx,cy,cz],...]}`
 - JSON `{"type":"stats", ...}` (see above)
@@ -241,8 +242,11 @@ Server -> client:
   coordinates, then 4096 material ids in `x*256 + y*16 + z` order.
 
 The loading indicator is shown while `pending > 0` and names the chunk the
-GPC is currently solving (`current`) plus the remaining count.  The statistics
-panel also shows GPC activity when this user is fully loaded.
+GPC is currently solving (`current`) plus the remaining count.  Empty chunks
+that are still pending are drawn as semitransparent gray boxes in the view:
+the chunk currently being generated on the GPC gets a stronger shade, while
+chunks queued for generation are dimmer.  The statistics panel also shows GPC
+activity when this user is fully loaded.
 
 ## Tests
 

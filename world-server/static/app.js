@@ -156,6 +156,8 @@
         return;
       }
       lastLoading = null;
+      lastStatus = null;
+      applyPending();
       call('showLoading', '');
       call('setConnection', 'reconnecting', 'Connection lost — reconnecting…');
       scheduleReconnect();
@@ -173,7 +175,7 @@
           }
           break;
         }
-        case 'status': lastStatus = msg; updateLoading(); break;
+        case 'status': lastStatus = msg; updateLoading(); applyPending(); break;
         case 'stats': lastStats = msg; call('renderStats', msg); break;
         case 'remove': {
           if (!viewer) break;
@@ -252,6 +254,7 @@
       call('hideLogin');
       call('setConnection', 'online', 'Connected');
       updateLoading();
+      applyPending();
       sendCamera(true);
     }
 
@@ -265,6 +268,7 @@
       const k = keyOf(c);
       loaded.add(k);
       errors.delete(k);
+      applyPending();
     }
 
     function sendCamera(force) {
@@ -304,6 +308,23 @@
       if (text === lastLoading) return;
       lastLoading = text;
       call('showLoading', text);
+    }
+
+    // Gray placeholder boxes for chunks in this view that the server has not
+    // sent yet: the chunk on the GPC gets a stronger shade than queued ones.
+    function applyPending() {
+      if (!viewer || typeof viewer.setPendingChunks !== 'function') return;
+      if (!authenticated || !lastStatus) {
+        viewer.setPendingChunks([], null);
+        return;
+      }
+      const list = Array.isArray(lastStatus.pending_chunks)
+        ? lastStatus.pending_chunks.filter(
+          (c) => validChunk(c) && !loaded.has(keyOf(c)))
+        : [];
+      const current = lastStatus.busy && validChunk(lastStatus.current)
+        ? lastStatus.current : null;
+      viewer.setPendingChunks(list, current);
     }
 
     function start(pw) {

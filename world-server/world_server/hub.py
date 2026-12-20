@@ -405,11 +405,14 @@ class WorldHub:
         session.send_bytes(pack_chunk(coords[0], coords[1], coords[2], payload))
 
     # -- scheduler ----------------------------------------------------------
-    def _pending(self, session: Session, now: float) -> int:
-        return sum(
-            1 for c in session.desired
+    def _pending_coords(self, session: Session, now: float) -> list[tuple[int, int, int]]:
+        return [
+            c for c in session.desired
             if c not in session.loaded and not self.service.failed_recent(c, now)
-        )
+        ]
+
+    def _pending(self, session: Session, now: float) -> int:
+        return len(self._pending_coords(session, now))
 
     def _queue_coords(self, now: float) -> set[tuple[int, int, int]]:
         out: set[tuple[int, int, int]] = set()
@@ -426,12 +429,14 @@ class WorldHub:
 
     def status_payload(self, session: Session, now: float | None = None) -> dict:
         now = time.time() if now is None else now
+        pending = self._pending_coords(session, now)
         return {
             "type": "status",
             "busy": self.inflight is not None,
             "current": list(self.inflight) if self.inflight is not None else None,
             "started": self.inflight_started,
-            "pending": self._pending(session, now),
+            "pending": len(pending),
+            "pending_chunks": [list(c) for c in pending],
             "queue": len(self._queue_coords(now)),
             "generated": self.generated,
             "failed": self.failed,

@@ -134,6 +134,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(busy)
                 self.assertEqual(busy[0]["current"], [0, 0, 0])
                 self.assertGreater(busy[0]["pending"], 0)
+                self.assertEqual(len(busy[0]["pending_chunks"]), busy[0]["pending"])
+                self.assertIn([0, 0, 0], busy[0]["pending_chunks"])
                 self.assertEqual(len(gen.calls), 27)
                 self.assertEqual(set(gen.calls), region)
 
@@ -263,6 +265,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(errs[0]["chunk"], [5, 0, 0])
                 st = [d for k, d in seen if k == "json" and d.get("type") == "status"][-1]
                 self.assertEqual(st["pending"], 0)
+                self.assertEqual(st["pending_chunks"], [])
                 await asyncio.sleep(0.1)
                 self.assertEqual(gen.calls.count((5, 0, 0)), 1)
                 await c.close()
