@@ -1,9 +1,10 @@
 # world-server
 
 Standalone multi-user web server for the WFC voxel world.  One server process
-owns the GPC and one fixed world; users log in with a shared password and each
-gets an independent WebGL2 view (the existing `wfc3d/static/viewer.js`) with
-their own camera.  No notebook or Jupyter is needed.
+owns the GPC and one world at a time; users log in with a shared password and
+each gets an independent WebGL2 view (the existing `wfc3d/static/viewer.js`)
+with their own camera.  A separate admin password unlocks world reset, world
+settings and server shutdown.  No notebook or Jupyter is needed.
 
 ```
 browser (viewer.js + static/app.js + static/main.js)
@@ -24,18 +25,21 @@ Only one process may own the GPC: stop Jupyter kernels / other servers first.
 
 ```bash
 # Local / trusted LAN: password and chunks are NOT encrypted.
-WFC_SERVER_PASSWORD=secret \
+WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   python3 world-server/server.py --allow-insecure --host 0.0.0.0 --port 8765
 
 # Behind a TLS reverse proxy (recommended for anything non-local):
-WFC_SERVER_PASSWORD=secret \
+WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   python3 world-server/server.py --trusted-proxy --host 127.0.0.1 --port 8765
 ```
 
-Open `http://localhost:8765/` (or the proxy URL).  The password can come from
+Open `http://localhost:8765/` (or the proxy URL).  The user password comes from
 `WFC_SERVER_PASSWORD`, `--password-file FILE`, or `--password` (visible in the
-process list; for tests only).  The canonical store defaults to
-`world-server/data/world.sqlite3`.
+process list; for tests only).  The separate admin password comes from
+`WFC_ADMIN_PASSWORD`, `--admin-password-file FILE`, or `--admin-password`.
+If no admin password is configured, admin actions are disabled and a warning
+is logged; if both passwords are equal the server refuses to start.  The
+canonical store defaults to `world-server/data/world.sqlite3`.
 
 ### TLS and reverse proxy
 
@@ -77,6 +81,28 @@ rate-limited per IP (5 failures / 60 s -> 60 s lockout by default).  Browser
 WebSocket connections with an `Origin` header must be same-origin.  The page
 and static assets are public; chunks, statistics and generation are only sent
 after successful auth.  Reloading the page asks for the password again.
+
+## Admin
+
+Logging in with the admin password gives the same world view plus an **Admin**
+panel (the role is sent in the `welcome` message; the server enforces every
+admin action, so hiding the panel is not the security boundary).  Admin can:
+
+- **Reset world** — delete every chunk from SQLite, clear the GPC LNH/tileset
+  state and all caches, then tell every connected client to clear its view and
+  resubscribe.  Settings stay the same.  A chunk already being solved on the
+  GPC is allowed to finish first, then everything is cleared.
+- **Change world settings** — `preset`, `field`, `seed`, `solidity`,
+  `attempts`, `view_radius`, `memory_chunks`, `lnh_chunks`.  Applying settings
+  resets the world (the database identity changes; `preset`/`field` reload the
+  tileset).  Invalid values are rejected without touching the current world.
+- **Shut down server** — notify all clients, stop accepting new work and send
+  SIGTERM to the server process so aiohttp shuts down gracefully and releases
+  the GPC.
+
+While an admin reset/settings change is running, new generation jobs pause;
+connected users automatically reconnect/resync after the reset.  A shutdown
+stops clients from reconnecting.
 
 ## World configuration and limits
 
@@ -152,11 +178,18 @@ Client -> server JSON:
 - `{"type":"camera","chunk":[cx,cy,cz],"eye":[x,y,z]}` — camera moved to a new
   chunk (the eye is informational).  Coordinates are int32 chunk indices in
   the kernel's ±32767 range.
+- `{"type":"admin","action":"reset_world"}` — admin only.
+- `{"type":"admin","action":"set_settings","settings":{"seed":99,...}}` — admin
+  only; partial patches are allowed.
+- `{"type":"admin","action":"shutdown"}` — admin only.
 - `{"type":"ping"}` -> `{"type":"pong"}`.
 
 Server -> client:
 
-- JSON `{"type":"welcome","protocol":1,"world":{...},"palette":[...],"env":{...}}`
+- JSON `{"type":"welcome","protocol":1,"role":"user|admin","admin":false,"world":{...},"palette":[...],"env":{...}}`
+  — also re-sent to every session after an admin reset/settings change.
+- JSON `{"type":"admin_result","action":"...","ok":true|false,"message":"...","error":"..."}`
+- JSON `{"type":"server_shutdown","message":"..."}`
 - JSON `{"type":"status","busy":true,"current":[cx,cy,cz],"started":<unix>,"pending":N,"queue":M,"generated":G,"failed":F}`
   — `pending` is how many chunks this user's view still waits for; sent on
   camera changes and job start/finish.
@@ -180,7 +213,9 @@ node tests/check_client.js
 
 The Python tests use a fake generator/tileset (no GPC) and cover auth/TLS gate,
 rate limiting, per-user loading, dedup, RAM cache eviction, disk stats,
-round-robin fairness, failure cooldown and restart persistence.  The Node test
-covers the browser controller (auth, binary chunks, loading text, reconnect).
+round-robin fairness, failure cooldown, restart persistence, admin reset,
+settings validation/apply and shutdown.  The Node test covers the browser
+controller (auth, admin role/actions, binary chunks, loading text, reconnect,
+shutdown).
 For the real GPC run the server on the GPC machine and check with a browser;
 `scripts/deploy.sh` includes this directory when syncing to `teracloud1`.

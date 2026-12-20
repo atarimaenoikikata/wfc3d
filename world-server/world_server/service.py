@@ -99,6 +99,31 @@ class ChunkService:
             "evictions": self.memory["evictions"],
         }
 
+    # -- admin reset (worker thread) ---------------------------------------
+    def reset_blocking(self, config, tileset_factory):
+        """Apply ``config`` to the GPC + store and drop all cached state.
+
+        Runs in the single worker thread, with no generation job in flight.
+        The tileset is built first so a bad preset fails before anything is
+        cleared.  Returns the new tileset.
+        """
+        tileset = tileset_factory(config.preset)
+        self.generator.reconfigure(
+            tileset, seed=config.seed, field=config.field,
+            field_args=config.field_args, attempts=config.attempts,
+            lnh_chunks=config.lnh_chunks,
+        )
+        self.store.reset(config.world_identity())
+        self.tileset = tileset
+        self._materials = np.asarray(tileset.tile_materials(), dtype=np.uint8)
+        self.memory_limit = int(config.memory_chunks)
+        self._cache.clear()
+        self.memory = {"hits": 0, "misses": 0, "evictions": 0}
+        self._failed.clear()
+        self._last_error = None
+        self._lnh_snapshot = self._safe_lnh_stats()
+        return tileset
+
     # -- failure bookkeeping ------------------------------------------------
     def mark_failed(self, coords, message: str) -> None:
         coords = tuple(int(c) for c in coords)

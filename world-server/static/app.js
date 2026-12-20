@@ -76,6 +76,7 @@
 
     let viewer = null;
     let world = null;
+    let isAdmin = false;
     const loaded = new Set();
     const errors = new Map();
     let lastStatus = null;
@@ -188,6 +189,25 @@
         case 'auth_error':
           authError = String(msg.message || 'Authentication failed.');
           break;
+        case 'admin_result':
+          call('showAdminResult', msg);
+          break;
+        case 'server_shutdown': {
+          const message = String(msg.message || 'The server has shut down.');
+          stopped = true;
+          password = null;
+          isAdmin = false;
+          closeSocket();
+          if (viewer) { try { viewer.clear(); } catch (_) {} }
+          loaded.clear(); errors.clear();
+          lastStatus = null; lastStats = null; lastLoading = null;
+          call('showLoading', '');
+          call('renderStats', null);
+          call('setAdmin', false, null);
+          call('setConnection', 'offline', 'Server stopped');
+          call('showLogin', message);
+          break;
+        }
         case 'error':
           call('showToast', String(msg.message || 'Server error'));
           break;
@@ -205,6 +225,7 @@
       errors.clear();
       lastSentCamera = null;
       world = msg.world || {};
+      isAdmin = msg.admin === true;
       const env = msg.env || {};
       let eye;
       if (viewer) {
@@ -219,6 +240,7 @@
       }
       viewer.setEye(eye);
       call('setWorld', world);
+      call('setAdmin', isAdmin, world);
       call('hideLogin');
       call('setConnection', 'online', 'Connected');
       updateLoading();
@@ -310,7 +332,9 @@
       if (viewer) { try { viewer.clear(); } catch (_) {} }
       loaded.clear(); errors.clear();
       lastStatus = null; lastStats = null; lastSentCamera = null; lastLoading = null;
+      isAdmin = false;
       call('showLoading', '');
+      call('setAdmin', false, null);
       call('renderStats', null);
       call('setConnection', 'offline', 'Disconnected');
       call('showLogin', '');
@@ -322,12 +346,21 @@
       closeSocket();
     }
 
+    function admin(action, settings) {
+      if (!socket || socket.readyState !== 1 || !authenticated || !isAdmin) return false;
+      const msg = { type: 'admin', action };
+      if (settings !== undefined) msg.settings = settings;
+      try { socket.send(JSON.stringify(msg)); }
+      catch (_) { return false; }
+      return true;
+    }
+
     return {
-      start, stop, dispose, loadingText,
+      start, stop, dispose, loadingText, admin,
       refreshLoading: updateLoading,
       getState: () => ({
         authenticated, stopped, loaded: loaded.size, errors: errors.size,
-        world, lastStatus, lastStats, hasViewer: !!viewer,
+        world, lastStatus, lastStats, hasViewer: !!viewer, admin: isAdmin,
       }),
     };
   }

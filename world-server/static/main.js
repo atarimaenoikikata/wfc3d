@@ -11,6 +11,9 @@
   const passwordEl = $('password');
   const submitBtn = $('login-submit');
   const disconnectBtn = $('disconnect');
+  const adminPanel = $('admin-panel');
+  const adminForm = $('admin-form');
+  const adminStatus = $('admin-status');
   const connBadge = $('conn-badge');
   const worldTitle = $('world-title');
   const worldSub = $('world-sub');
@@ -92,6 +95,29 @@
       if (toastTimer) clearTimeout(toastTimer);
       toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 5000);
     },
+    setAdmin(isAdmin, world) {
+      adminPanel.classList.toggle('hidden', !isAdmin);
+      if (!isAdmin) {
+        adminStatus.textContent = '';
+        return;
+      }
+      if (!world) return;
+      const setVal = (id, v) => { if (v !== undefined && v !== null) $(id).value = String(v); };
+      setVal('admin-preset', world.preset);
+      setVal('admin-field', world.field);
+      setVal('admin-seed', world.seed);
+      setVal('admin-solidity', world.solidity);
+      setVal('admin-attempts', world.attempts);
+      setVal('admin-view-radius', world.view_radius);
+      setVal('admin-memory', world.memory_chunks);
+      setVal('admin-lnh', world.lnh_chunks);
+    },
+    showAdminResult(msg) {
+      if (!msg) return;
+      adminStatus.textContent = msg.ok
+        ? (msg.message || 'Done.')
+        : ('Error: ' + (msg.error || 'request failed'));
+    },
     renderStats(st) {
       const set = (id, v) => { $(id).textContent = v; };
       if (!st) {
@@ -143,6 +169,38 @@
   disconnectBtn.addEventListener('click', () => {
     controller.stop();
     passwordEl.focus();
+  });
+
+  function readAdminSettings() {
+    const num = (id) => Number($(id).value);
+    return {
+      preset: $('admin-preset').value,
+      field: $('admin-field').value,
+      seed: num('admin-seed'),
+      solidity: num('admin-solidity'),
+      attempts: num('admin-attempts'),
+      view_radius: num('admin-view-radius'),
+      memory_chunks: num('admin-memory'),
+      lnh_chunks: num('admin-lnh'),
+    };
+  }
+  function adminFailed() {
+    adminStatus.textContent = 'Not connected as admin.';
+  }
+  adminForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (!controller.admin('set_settings', readAdminSettings())) { adminFailed(); return; }
+    adminStatus.textContent = 'Applying settings and resetting the world…';
+  });
+  $('admin-reset').addEventListener('click', () => {
+    if (!window.confirm('Reset the world for all users? Every generated chunk will be deleted.')) return;
+    if (!controller.admin('reset_world')) { adminFailed(); return; }
+    adminStatus.textContent = 'Resetting the world…';
+  });
+  $('admin-shutdown').addEventListener('click', () => {
+    if (!window.confirm('Shut down the server process? All users will be disconnected.')) return;
+    if (!controller.admin('shutdown')) { adminFailed(); return; }
+    adminStatus.textContent = 'Shutting down…';
   });
   // Refresh the elapsed seconds in the loading indicator without waiting for
   // the next server status message.

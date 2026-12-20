@@ -14,12 +14,13 @@ import secrets
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from wfc3d.world import chunks_around
 
 from .config import Config
-from .protocol import pack_chunk, valid_coord
+from .protocol import pack_chunk, palette_list, valid_coord
+from .settings import apply_patch
 
 log = logging.getLogger("world_server.hub")
 
@@ -28,6 +29,7 @@ log = logging.getLogger("world_server.hub")
 class Session:
     id: str
     ws: object
+    role: str = "user"
     outbox: "asyncio.Queue[bytes | str | None]" = field(default_factory=asyncio.Queue)
     writer: asyncio.Task | None = None
     camera: tuple[int, int, int] | None = None
@@ -81,10 +83,15 @@ class Session:
 
 
 class WorldHub:
-    def __init__(self, service, config: Config, *, world_palette: list):
+    def __init__(self, service, config: Config, *, world_palette: list,
+                 tileset_factory=None, shutdown_callback=None):
         self.service = service
         self.config = config
         self.world_palette = world_palette
+        self.tileset_factory = tileset_factory
+        self.shutdown_callback = shutdown_callback
+        self._maintenance = False
+        self._admin_busy = False
         self.sessions: "OrderedDict[str, Session]" = OrderedDict()
         self.started_at = time.time()
         self.inflight: tuple[int, int, int] | None = None
@@ -126,9 +133,9 @@ class WorldHub:
         self.executor.shutdown(wait=True, cancel_futures=True)
 
     # -- sessions -----------------------------------------------------------
-    def add_session(self, ws) -> Session:
+    def add_session(self, ws, role: str = "user") -> Session:
         sid = secrets.token_urlsafe(12)
-        s = Session(sid, ws)
+        s = Session(sid, ws, role=role)
         self.sessions[sid] = s
         s.writer = asyncio.create_task(s.writer_loop())
         return s
@@ -142,10 +149,12 @@ class WorldHub:
         if not self._closed:
             self.broadcast_status()
 
-    def welcome_payload(self) -> dict:
+    def welcome_payload(self, session: Session) -> dict:
         return {
             "type": "welcome",
             "protocol": 1,
+            "role": session.role,
+            "admin": session.role == "admin",
             "world": self.config.public_world(),
             "palette": self.world_palette,
             "env": {"sky": [0.16, 0.21, 0.29], "fogNear": 70.0,
@@ -153,7 +162,7 @@ class WorldHub:
         }
 
     def send_welcome(self, session: Session) -> None:
-        session.send_json(self.welcome_payload())
+        session.send_json(self.welcome_payload(session))
         session.send_json(self.stats_payload())
 
     # -- client messages ----------------------------------------------------
@@ -179,14 +188,131 @@ class WorldHub:
             ):
                 session.eye = [float(v) for v in eye]
             self.on_camera(session, tuple(int(v) for v in chunk))
+        elif kind == "admin":
+            self._handle_admin(session, msg)
         elif kind == "ping":
             session.send_json({"type": "pong"})
         else:
             session.send_json({"type": "error", "message": f"unknown message type {kind!r}"})
 
+    # -- admin actions ------------------------------------------------------
+    def _admin_result(self, session: Session, action, ok: bool, *,
+                      message: str | None = None, error: str | None = None) -> None:
+        payload = {"type": "admin_result", "action": action, "ok": ok}
+        if message is not None:
+            payload["message"] = message
+        if error is not None:
+            payload["error"] = error
+        session.send_json(payload)
+
+    def _handle_admin(self, session: Session, msg: dict) -> None:
+        action = msg.get("action")
+        if session.role != "admin":
+            self._admin_result(session, action, False, error="admin password required")
+            return
+        if self._closed:
+            return
+        if action == "shutdown":
+            if self._admin_busy:
+                self._admin_result(session, action, False,
+                                   error="another admin operation is in progress")
+                return
+            self._admin_busy = True
+            self._maintenance = True
+            self._admin_result(session, action, True, message="Shutting down.")
+            for s in self.sessions.values():
+                if not s.closed:
+                    s.send_json({"type": "server_shutdown",
+                                 "message": "The server is shutting down."})
+            loop = asyncio.get_running_loop()
+            loop.call_later(0.3, self._call_shutdown)
+            return
+        if action not in ("reset_world", "set_settings"):
+            self._admin_result(session, action, False, error="unknown admin action")
+            return
+        if self._admin_busy:
+            self._admin_result(session, action, False,
+                               error="another admin operation is in progress")
+            return
+        try:
+            if action == "set_settings":
+                new_config = apply_patch(self.config, msg.get("settings"))
+            else:
+                new_config = replace(self.config)
+        except ValueError as exc:
+            self._admin_result(session, action, False, error=str(exc))
+            return
+        self._admin_busy = True
+        self._maintenance = True
+        self.broadcast_status()
+        asyncio.create_task(self._apply_world_reset(session, action, new_config))
+
+    def _call_shutdown(self) -> None:
+        if self.shutdown_callback is None:
+            log.warning("shutdown requested but no shutdown callback is configured")
+            return
+        try:
+            self.shutdown_callback()
+        except Exception:
+            log.exception("shutdown callback failed")
+
+    async def _apply_world_reset(self, session: Session, action: str,
+                                 new_config: Config) -> None:
+        loop = asyncio.get_running_loop()
+        try:
+            # A chunk already on the GPC cannot be cancelled; let it finish
+            # (and be stored in the old world) before clearing everything.
+            if self._job_task is not None:
+                try:
+                    await self._job_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+            await loop.run_in_executor(
+                self.executor, self.service.reset_blocking,
+                new_config, self.tileset_factory,
+            )
+        except Exception as exc:
+            log.exception("admin %s failed", action)
+            self._admin_busy = False
+            self._maintenance = False
+            self._admin_result(session, action, False,
+                               error=str(exc) or exc.__class__.__name__)
+            self.broadcast_status()
+            self.schedule()
+            return
+
+        self.config = new_config
+        self.world_palette = palette_list(self.service.tileset.palette)
+        self.generated = 0
+        self.failed = 0
+        self.last_ms = None
+        self._last_sid = None
+        self.inflight = None
+        self.inflight_started = None
+        self._job_task = None
+        # Every client clears its view and resubscribes on the new welcome.
+        for s in self.sessions.values():
+            if s.closed:
+                continue
+            s.loaded.clear()
+            s.desired = []
+            s.camera = None
+        self._admin_busy = False
+        self._maintenance = False
+        if action == "set_settings":
+            message = "Settings applied; world reset."
+        else:
+            message = "World reset."
+        self._admin_result(session, action, True, message=message)
+        for s in self.sessions.values():
+            if not s.closed:
+                s.send_json(self.welcome_payload(s))
+        self.broadcast_status()
+        self.broadcast_stats()
+
     # -- per-user view ------------------------------------------------------
     def on_camera(self, session: Session, chunk: tuple[int, int, int]) -> None:
-        if session.closed:
+        if session.closed or self._maintenance:
             return
         if chunk != session.camera:
             desired = chunks_around(chunk, self.config.view_radius)
@@ -319,7 +445,8 @@ class WorldHub:
         return None
 
     def schedule(self) -> None:
-        if self._closed or self.inflight is not None or self._job_task is not None:
+        if (self._closed or self._maintenance or self.inflight is not None
+                or self._job_task is not None):
             return
         pick = self._pick_job(time.time())
         if pick is None:

@@ -35,6 +35,17 @@ class GpcGenerator:
         return tiles, {"tolerance": int(chunk.tolerance),
                        "attempts": int(chunk.attempts)}
 
+    def reconfigure(self, tileset, *, seed: int, field: str, field_args: dict,
+                    attempts: int, lnh_chunks: int) -> None:
+        """Apply new world settings: reload the tileset and clear LNH."""
+        self.kernel.init_tileset(tileset, clear=True)
+        self.tileset = tileset
+        self.world = World(
+            self.kernel, tileset, seed=seed, field=field, field_args=field_args,
+            max_chunks=int(lnh_chunks), attempts=int(attempts),
+        )
+        self.lnh_limit = int(lnh_chunks)
+
     def lnh_stats(self) -> dict:
         n = len(self.world)
         return {"chunks": n, "limit": self.lnh_limit, "cells": n * 512}

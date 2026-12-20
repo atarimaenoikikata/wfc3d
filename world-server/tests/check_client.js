@@ -64,13 +64,16 @@ class FakeViewer {
 }
 
 function makeUI() {
-  const calls = { login: [], hideLogin: 0, conn: [], world: [], loading: [], stats: [], toast: [] };
+  const calls = { login: [], hideLogin: 0, conn: [], world: [], loading: [], stats: [],
+    toast: [], admin: [], adminResult: [] };
   return {
     calls,
     showLogin(m) { calls.login.push(m || ''); },
     hideLogin() { calls.hideLogin++; },
     setConnection(s, t) { calls.conn.push([s, t]); },
     setWorld(w) { calls.world.push(w); },
+    setAdmin(a, w) { calls.admin.push([a, w]); },
+    showAdminResult(m) { calls.adminResult.push(m); },
     showLoading(t) { calls.loading.push(t); },
     renderStats(s) { calls.stats.push(s); },
     showToast(m) { calls.toast.push(m); },
@@ -199,6 +202,47 @@ check('unexpected disconnect reconnects, re-authenticates and resyncs the view',
   assert.strictEqual(viewers[0].chunks.size, 0);
   assert.deepStrictEqual(second.sent[second.sent.length - 1].chunk, [0, 1, 0]);
   assert.strictEqual(controller.getState().loaded, 0);
+});
+
+check('admin role enables admin actions; reset welcome resyncs; shutdown stops', () => {
+  const { controller, ui, viewers, timers, ws } = setup();
+  const adminWelcome = JSON.stringify(Object.assign(JSON.parse(WELCOME),
+    { admin: true, role: 'admin' }));
+  controller.start('adminpw'); ws().open(); ws().receive(adminWelcome);
+  assert.strictEqual(controller.getState().admin, true);
+  const setAdmin = ui.calls.admin[ui.calls.admin.length - 1];
+  assert.strictEqual(setAdmin[0], true);
+  assert.strictEqual(setAdmin[1].preset, 'caves');
+  ws().receive(makeFrame(0, 1, 0));
+  assert.strictEqual(controller.admin('set_settings', { seed: 5 }), true);
+  assert.deepStrictEqual(ws().sent[ws().sent.length - 1],
+    { type: 'admin', action: 'set_settings', settings: { seed: 5 } });
+  ws().receive(JSON.stringify({ type: 'admin_result', action: 'set_settings',
+    ok: true, message: 'Settings applied; world reset.' }));
+  assert.strictEqual(ui.calls.adminResult[ui.calls.adminResult.length - 1].ok, true);
+  ws().receive(JSON.stringify(Object.assign(JSON.parse(WELCOME),
+    { admin: true, world: Object.assign(JSON.parse(WELCOME).world, { seed: 5 }) })));
+  assert.strictEqual(viewers[0].chunks.size, 0, 'reset must clear old chunks');
+  assert.deepStrictEqual(ws().sent[ws().sent.length - 1].chunk, [0, 1, 0]);
+  assert.strictEqual(controller.admin('reset_world'), true);
+  ws().receive(JSON.stringify({ type: 'admin_result', action: 'shutdown',
+    ok: true, message: 'Shutting down.' }));
+  ws().receive(JSON.stringify({ type: 'server_shutdown', message: 'The server is shutting down.' }));
+  assert.strictEqual(ui.calls.login[ui.calls.login.length - 1], 'The server is shutting down.');
+  assert.strictEqual(controller.getState().stopped, true);
+  assert.strictEqual(controller.getState().admin, false);
+  assert.strictEqual(controller.admin('reset_world'), false);
+  assert.strictEqual(timers.pending(), 0, 'shutdown must not reconnect');
+  assert.strictEqual(viewers[0].chunks.size, 0);
+});
+
+check('normal users cannot call admin actions', () => {
+  const { controller, ws } = setup();
+  controller.start('pw'); ws().open(); ws().receive(WELCOME);
+  assert.strictEqual(controller.getState().admin, false);
+  const sent = ws().sent.length;
+  assert.strictEqual(controller.admin('shutdown'), false);
+  assert.strictEqual(ws().sent.length, sent);
 });
 
 check('stop disconnects, clears the view and shows login', () => {

@@ -28,6 +28,18 @@ class FakeGenerator:
         self.lnh_limit = int(lnh_chunks)
         self.delay = float(delay)
         self.fail = {tuple(c) for c in fail}
+        self.seed = 1
+        self.reconfigures: list[dict] = []
+
+    def reconfigure(self, tileset, *, seed, field, field_args, attempts, lnh_chunks):
+        self.lnh.clear()
+        self.seed = int(seed)
+        self.lnh_limit = int(lnh_chunks)
+        self.reconfigures.append({
+            "tileset": tileset, "seed": seed, "field": field,
+            "field_args": dict(field_args), "attempts": attempts,
+            "lnh_chunks": lnh_chunks,
+        })
 
     def generate(self, coords):
         coords = tuple(int(c) for c in coords)
@@ -36,7 +48,7 @@ class FakeGenerator:
             time.sleep(self.delay)
         if coords in self.fail:
             raise RuntimeError("fake WFC failure")
-        h = hashlib.blake2b(repr(coords).encode(), digest_size=8).digest()
+        h = hashlib.blake2b(repr((coords, self.seed)).encode(), digest_size=8).digest()
         rng = np.random.default_rng(int.from_bytes(h, "little"))
         tiles = rng.integers(0, 3, size=512, dtype=np.uint8).tobytes()
         self.lnh[coords] = None
@@ -54,8 +66,12 @@ class FakeGenerator:
 
 
 @asynccontextmanager
-async def run_server(config, generator):
-    app = create_app(config, generator=generator, tileset=FakeTileset())
+async def run_server(config, generator, *, tileset_factory=None, shutdown=None):
+    if hasattr(generator, "seed"):
+        generator.seed = int(config.seed)
+    app = create_app(config, generator=generator, tileset=FakeTileset(),
+                     tileset_factory=tileset_factory or (lambda name: FakeTileset()),
+                     shutdown=shutdown)
     runner = web.AppRunner(app, access_log=None, shutdown_timeout=2.0)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)

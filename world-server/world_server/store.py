@@ -156,6 +156,31 @@ class ChunkStore:
                 self._conn.execute("ROLLBACK")
                 raise
 
+    def reset(self, world_identity: dict) -> None:
+        """Delete every chunk, point the DB at a new world and reclaim space."""
+        identity = json.dumps(world_identity, sort_keys=True, separators=(",", ":"))
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.execute("DELETE FROM chunks")
+                self._set_meta("world", identity)
+                self._set_meta("schema_version", str(SCHEMA_VERSION))
+                self._set_meta("chunk_count", "0")
+                self._conn.execute("COMMIT")
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            self._identity = identity
+            # Make the on-disk size reflect the empty store again.
+            try:
+                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                pass
+            try:
+                self._conn.execute("VACUUM")
+            except sqlite3.Error:
+                pass
+
     # -- stats / lifecycle --------------------------------------------------
     def stats(self) -> dict:
         """Cheap storage stats: one metadata read, two stats and one PRAGMA."""

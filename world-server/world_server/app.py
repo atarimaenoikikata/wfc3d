@@ -15,7 +15,7 @@ from aiohttp import WSMsgType, web
 from .config import Config
 from .hub import WorldHub
 from .protocol import (CLOSE_AUTH_FAILED, CLOSE_AUTH_TIMEOUT, CLOSE_BAD_REQUEST,
-                       CLOSE_RATE_LIMITED)
+                       CLOSE_RATE_LIMITED, palette_list)
 from .service import ChunkService
 from .store import ChunkStore
 
@@ -30,13 +30,6 @@ STATIC_FILES = {"app.js", "main.js", "style.css"}
 CONFIG_KEY = web.AppKey("config", Config)
 SERVICE_KEY = web.AppKey("service", ChunkService)
 HUB_KEY = web.AppKey("hub", WorldHub)
-
-
-def palette_list(palette: dict[int, tuple[int, int, int]]) -> list[list[int]]:
-    out = [[0, 0, 0] for _ in range(256)]
-    for idx, rgb in palette.items():
-        out[int(idx)] = list(rgb)
-    return out
 
 
 class AuthRateLimiter:
@@ -126,14 +119,24 @@ async def security_headers(request: web.Request, handler):
     return resp
 
 
-def create_app(config: Config, *, generator=None, tileset=None) -> web.Application:
+def _default_shutdown() -> None:
+    """Stop ``web.run_app`` gracefully (its SIGTERM handler raises GracefulExit)."""
+    import os
+    import signal
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def create_app(config: Config, *, generator=None, tileset=None,
+               tileset_factory=None, shutdown=None) -> web.Application:
     """Build the application.  Tests pass a fake generator and tileset."""
-    if generator is None:
+    if tileset_factory is None:
         from wfc3d.tileset import get as get_tileset
+        tileset_factory = get_tileset
+    if generator is None:
         from .generator import GpcGenerator
 
         if tileset is None:
-            tileset = get_tileset(config.preset)
+            tileset = tileset_factory(config.preset)
         generator = GpcGenerator(
             tileset,
             kernel_dir=config.kernel_dir,
@@ -160,7 +163,9 @@ def create_app(config: Config, *, generator=None, tileset=None) -> web.Applicati
         raise
 
     palette = palette_list(tileset.palette)
-    hub = WorldHub(service, config, world_palette=palette)
+    hub = WorldHub(service, config, world_palette=palette,
+                   tileset_factory=tileset_factory,
+                   shutdown_callback=shutdown or _default_shutdown)
     limiter = AuthRateLimiter(config.auth_max_failures, config.auth_window,
                               config.auth_lockout)
     app = web.Application(middlewares=[security_headers])
@@ -246,14 +251,18 @@ def create_app(config: Config, *, generator=None, tileset=None) -> web.Applicati
 
         supplied = msg["password"].encode("utf-8")
         expected = config.password.encode("utf-8")
-        if not hmac.compare_digest(supplied, expected):
+        admin_expected = config.admin_password.encode("utf-8")
+        is_admin = bool(config.admin_password) and hmac.compare_digest(supplied, admin_expected)
+        is_user = hmac.compare_digest(supplied, expected)
+        if not is_admin and not is_user:
             limiter.fail(ip)
             log.warning("failed login from %s", ip)
             await reject(CLOSE_AUTH_FAILED, "Incorrect password.")
             return ws
 
         limiter.success(ip)
-        session = hub.add_session(ws)
+        role = "admin" if is_admin else "user"
+        session = hub.add_session(ws, role=role)
         hub.send_welcome(session)
         try:
             async for incoming in ws:

@@ -8,6 +8,7 @@ from aiohttp import WSMsgType, WSServerHandshakeError
 
 from tests.fakes import FakeGenerator, WSClient, run_server
 from wfc3d.world import chunks_around
+from world_server.app import HUB_KEY, SERVICE_KEY
 from world_server.config import Config
 from world_server.protocol import (CLOSE_AUTH_FAILED, CLOSE_AUTH_TIMEOUT,
                                    CLOSE_BAD_REQUEST, CLOSE_RATE_LIMITED)
@@ -15,7 +16,8 @@ from world_server.protocol import (CLOSE_AUTH_FAILED, CLOSE_AUTH_TIMEOUT,
 
 def make_config(tmpdir, **kw):
     base = dict(
-        password="secret", allow_insecure=True, db_path=Path(tmpdir) / "world.sqlite3",
+        password="secret", admin_password="admin", allow_insecure=True,
+        db_path=Path(tmpdir) / "world.sqlite3",
         view_radius=0, stats_interval=0.05, failure_cooldown=30.0,
         memory_chunks=2000, lnh_chunks=2000,
     )
@@ -265,6 +267,133 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 await c.close()
                 await a.close()
                 await b.close()
+
+    async def test_admin_reset_settings_and_shutdown(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, view_radius=0, stats_interval=0.05)
+            gen = FakeGenerator()
+            shutdown_calls = []
+            async with run_server(cfg, gen, shutdown=lambda: shutdown_calls.append(True)) as (
+                    _http, ws_url, app):
+                user = await connect(ws_url, "secret")
+                seen = await user.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertFalse(seen[-1][1]["admin"])
+                self.assertEqual(seen[-1][1]["role"], "user")
+                await user.send({"type": "camera", "chunk": [0, 0, 0]})
+                chunks, _ = await user.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 1 and statuses
+                    and statuses[-1]["pending"] == 0)
+                first_payload = chunks[0][1]
+                self.assertEqual(len(gen.calls), 1)
+
+                # A normal user cannot use admin actions.
+                await user.send({"type": "admin", "action": "reset_world"})
+                seen = await user.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertFalse(seen[-1][1]["ok"])
+                self.assertIn("admin", seen[-1][1]["error"])
+                self.assertEqual(len(gen.calls), 1)
+
+                admin = await connect(ws_url, "admin")
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertTrue(seen[-1][1]["admin"])
+                self.assertEqual(seen[-1][1]["role"], "admin")
+
+                # Reset world: store and LNH are cleared, everyone resubscribes.
+                await admin.send({"type": "admin", "action": "reset_world"})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertTrue(seen[-1][1]["ok"])
+                self.assertEqual(seen[-1][1]["action"], "reset_world")
+                await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                seen_u = await user.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertFalse(seen_u[-1][1]["admin"])
+                hub = app[HUB_KEY]
+                service = app[SERVICE_KEY]
+                self.assertEqual(service.store.stats()["chunks"], 0)
+                self.assertEqual(gen.reconfigures[-1]["seed"], cfg.seed)
+                self.assertEqual(len(hub.sessions), 2)
+
+                await user.send({"type": "camera", "chunk": [0, 0, 0]})
+                chunks, _ = await user.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 1 and statuses
+                    and statuses[-1]["pending"] == 0)
+                self.assertEqual(len(gen.calls), 2)
+                self.assertEqual(chunks[0][1], first_payload)
+
+                # Invalid settings are rejected without touching the world.
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": {"field": "nope"}})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertFalse(seen[-1][1]["ok"])
+                self.assertEqual(service.store.stats()["chunks"], 1)
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": {"seed": 99, "unknown": 1}})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertFalse(seen[-1][1]["ok"])
+                self.assertEqual(service.store.stats()["chunks"], 1)
+
+                new_settings = {
+                    "preset": "islands", "field": "terrain", "seed": 99,
+                    "solidity": 0.4, "attempts": 2, "view_radius": 0,
+                    "memory_chunks": 7, "lnh_chunks": 3,
+                }
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": new_settings})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertTrue(seen[-1][1]["ok"])
+                self.assertIn("Settings applied", seen[-1][1]["message"])
+                seen_a = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                world = seen_a[-1][1]["world"]
+                self.assertEqual(world["preset"], "islands")
+                self.assertEqual(world["field"], "terrain")
+                self.assertEqual(world["seed"], 99)
+                self.assertEqual(world["solidity"], 0.4)
+                self.assertEqual(world["attempts"], 2)
+                self.assertEqual(world["memory_chunks"], 7)
+                self.assertEqual(world["lnh_chunks"], 3)
+                seen_u = await user.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertEqual(seen_u[-1][1]["world"]["preset"], "islands")
+                self.assertEqual(hub.config.seed, 99)
+                self.assertEqual(hub.config.memory_chunks, 7)
+                self.assertEqual(service.store.stats()["chunks"], 0)
+                self.assertEqual(service.memory_limit, 7)
+                rec = gen.reconfigures[-1]
+                self.assertEqual(rec["seed"], 99)
+                self.assertEqual(rec["field"], "terrain")
+                self.assertEqual(rec["field_args"], {"solidity": 0.4})
+                self.assertEqual(rec["attempts"], 2)
+                self.assertEqual(rec["lnh_chunks"], 3)
+
+                await user.send({"type": "camera", "chunk": [0, 0, 0]})
+                chunks, _ = await user.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 1 and statuses
+                    and statuses[-1]["pending"] == 0)
+                self.assertEqual(len(gen.calls), 3)
+                self.assertNotEqual(chunks[0][1], first_payload)
+
+                # Admin shutdown notifies everyone and invokes the shutdown hook.
+                await admin.send({"type": "admin", "action": "shutdown"})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertTrue(seen[-1][1]["ok"])
+                await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "server_shutdown")
+                await user.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "server_shutdown")
+                await asyncio.sleep(0.5)
+                self.assertEqual(shutdown_calls, [True])
+                await admin.close()
+                await user.close()
 
     async def test_persistence_across_restart(self):
         with tempfile.TemporaryDirectory() as td:
