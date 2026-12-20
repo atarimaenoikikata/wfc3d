@@ -111,6 +111,14 @@ class WorldHub:
         self.last_ms: float | None = None
         self.gen_times_ms: deque[float] = deque(maxlen=100)
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gpc-worker")
+        # Disk payload loading runs off the event loop: SQLite on a FUSE mount
+        # can take tens of milliseconds per query, which would otherwise freeze
+        # HTTP/WebSocket handling for seconds on a camera move.
+        self._disk_executor = ThreadPoolExecutor(max_workers=1,
+                                                 thread_name_prefix="store-reader")
+        self._disk_tasks: set[asyncio.Task] = set()
+        self._loading: dict[tuple[int, int, int], int] = {}
+        self._epoch = 0
 
     # -- lifecycle ----------------------------------------------------------
     def start(self) -> None:
@@ -135,7 +143,13 @@ class WorldHub:
             except (asyncio.CancelledError, Exception):
                 pass
             self._job_task = None
+        for task in list(self._disk_tasks):
+            task.cancel()
+        if self._disk_tasks:
+            await asyncio.gather(*self._disk_tasks, return_exceptions=True)
+        self._disk_tasks.clear()
         self.executor.shutdown(wait=True, cancel_futures=True)
+        self._disk_executor.shutdown(wait=True, cancel_futures=True)
 
     # -- sessions -----------------------------------------------------------
     def add_session(self, ws, role: str = "user") -> Session:
@@ -323,6 +337,9 @@ class WorldHub:
                     await self._job_task
                 except (asyncio.CancelledError, Exception):
                     pass
+            # Any disk load still in flight belongs to the old world.
+            self._epoch += 1
+            self._loading.clear()
             await loop.run_in_executor(
                 self.executor, self.service.reset_blocking,
                 new_config, self.tileset_factory,
@@ -372,7 +389,13 @@ class WorldHub:
 
     # -- per-user view ------------------------------------------------------
     def _refresh_view(self, session: Session) -> None:
-        """Recompute the desired view around the session's current camera."""
+        """Recompute the desired view around the session's current camera.
+
+        RAM-cache hits are sent immediately; cache misses are loaded from disk
+        in a background executor (batched) so the event loop never blocks on
+        SQLite.  Chunks absent from disk stay in ``desired`` and are generated
+        by the normal scheduler once the disk lookup finishes.
+        """
         if session.camera is None:
             return
         desired = chunks_in_view(session.camera, self.config.view_radius)
@@ -384,12 +407,57 @@ class WorldHub:
             session.send_json({"type": "remove",
                                "chunks": [list(c) for c in sorted(removed)]})
         session.desired = desired
+        to_load = []
         for c in desired:
             if c in session.loaded:
                 continue
-            payload = self.service.get_payload(c)
+            payload = self.service.get_cached_payload(c)
             if payload is not None:
                 self._send_chunk(session, c, payload)
+            elif c not in self._loading:
+                to_load.append(c)
+        if to_load:
+            self.service.note_misses(len(to_load))
+            self._schedule_disk_load(to_load)
+
+    def _schedule_disk_load(self, coords) -> None:
+        epoch = self._epoch
+        to_load = []
+        for c in coords:
+            if self._loading.get(c) == epoch:
+                continue
+            self._loading[c] = epoch
+            to_load.append(c)
+        if not to_load:
+            return
+        task = asyncio.create_task(self._load_disk(to_load, epoch))
+        self._disk_tasks.add(task)
+        task.add_done_callback(self._disk_tasks.discard)
+
+    async def _load_disk(self, coords, epoch: int) -> None:
+        loop = asyncio.get_running_loop()
+        found: dict[tuple[int, int, int], bytes] = {}
+        try:
+            found = await loop.run_in_executor(
+                self._disk_executor, self.service.load_payloads_blocking, coords
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("disk load failed for %d chunk(s)", len(coords))
+        finally:
+            for c in coords:
+                if self._loading.get(c) == epoch:
+                    self._loading.pop(c, None)
+        if self._closed or epoch != self._epoch:
+            return
+        for c, payload in found.items():
+            self.service.cache_put(c, payload)
+            for s in self.sessions.values():
+                if not s.closed and c in s.desired and c not in s.loaded:
+                    self._send_chunk(s, c, payload)
+        self.broadcast_status()
+        self.schedule()
 
     def on_camera(self, session: Session, chunk: tuple[int, int, int]) -> None:
         if session.closed or self._maintenance:
@@ -410,7 +478,8 @@ class WorldHub:
     def _pending_coords(self, session: Session, now: float) -> list[tuple[int, int, int]]:
         return [
             c for c in session.desired
-            if c not in session.loaded and not self.service.failed_recent(c, now)
+            if c not in session.loaded and c not in self._loading
+            and not self.service.failed_recent(c, now)
         ]
 
     def _pending(self, session: Session, now: float) -> int:
@@ -422,7 +491,7 @@ class WorldHub:
             if s.closed:
                 continue
             for c in s.desired:
-                if c in s.loaded or c == self.inflight:
+                if c in s.loaded or c == self.inflight or c in self._loading:
                     continue
                 if self.service.failed_recent(c, now):
                     continue
@@ -517,7 +586,7 @@ class WorldHub:
             idx = (start + off) % n
             s = self.sessions[ids[idx]]
             for c in s.desired:
-                if c in s.loaded or c == self.inflight:
+                if c in s.loaded or c == self.inflight or c in self._loading:
                     continue
                 if self.service.failed_recent(c, now):
                     continue
