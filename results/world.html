@@ -162,7 +162,7 @@ const WFC = (() => {
     hud.style.cssText = 'position:absolute;left:8px;bottom:6px;font:11px/1.45 ui-monospace,monospace;' +
       'color:#cfe3ff;background:rgba(8,12,20,.55);padding:6px 8px;border-radius:6px;' +
       'pointer-events:none;white-space:pre';
-    hud.textContent = 'drag: look   WASD: move   Q/E: up/down   wheel: speed   shift: faster';
+    hud.textContent = 'click: capture keys   drag: look   WASD: move   Q/E: up/down   wheel: speed   shift: faster   Esc: release';
     container.appendChild(hud);
 
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
@@ -344,14 +344,17 @@ const WFC = (() => {
     let onCameraChunk = null;
 
     canvas.addEventListener('pointerdown', (e) => {
+      if (e.preventDefault) e.preventDefault();
+      if (e.stopPropagation) e.stopPropagation();
       canvas.focus();
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       canvas.style.cursor = 'grabbing';
       last = [e.clientX, e.clientY];
     });
     let last = null;
     canvas.addEventListener('pointermove', (e) => {
       if (!last) return;
+      if (e.stopPropagation) e.stopPropagation();
       yaw -= (e.clientX - last[0]) * 0.005;
       pitch += (e.clientY - last[1]) * 0.005;
       pitch = Math.max(-1.5, Math.min(1.5, pitch));
@@ -367,11 +370,47 @@ const WFC = (() => {
     canvas.addEventListener('pointercancel', endDrag);
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
+      if (e.stopPropagation) e.stopPropagation();
       cam.speed = Math.max(4, Math.min(180, cam.speed * (e.deltaY > 0 ? 0.9 : 1.1)));
       dirtyView = true;
     }, { passive: false });
-    canvas.addEventListener('keydown', (e) => { keys.add(e.key.toLowerCase()); dirtyView = true; });
-    canvas.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+
+    // Keyboard capture: while the canvas has focus, swallow plain keys in the
+    // capture phase before JupyterLab's global shortcuts see them (otherwise
+    // WASD -- especially 'd' -- deletes the notebook cell).  Modifier combos
+    // (Ctrl/Meta/Alt) are left alone so browser/OS shortcuts still work, and
+    // Escape releases focus back to the notebook.
+    const hasFocus = () =>
+      typeof document !== 'undefined' && document.activeElement === canvas;
+    const stopKey = (e) => {
+      if (e.preventDefault) e.preventDefault();
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+      else if (e.stopPropagation) e.stopPropagation();
+    };
+    const onKeyDown = (e) => {
+      if (!hasFocus()) return;
+      const k = String(e.key || '').toLowerCase();
+      if (k === 'escape') { canvas.blur(); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      stopKey(e);
+      keys.add(k);
+      dirtyView = true;
+    };
+    const onKeyUp = (e) => {
+      const k = String(e.key || '').toLowerCase();
+      if (!hasFocus() && !keys.has(k)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (hasFocus() || keys.has(k)) stopKey(e);
+      keys.delete(k);
+    };
+    const onWindowBlur = () => keys.clear();
+    const keyTarget = (typeof window !== 'undefined' && window.addEventListener)
+      ? window : canvas;
+    const captureKeys = keyTarget === window;
+    keyTarget.addEventListener('keydown', onKeyDown, captureKeys);
+    keyTarget.addEventListener('keyup', onKeyUp, captureKeys);
+    if (typeof window !== 'undefined' && window.addEventListener)
+      window.addEventListener('blur', onWindowBlur);
     canvas.addEventListener('blur', () => keys.clear());
 
     function stepCamera(dt) {
@@ -507,6 +546,10 @@ const WFC = (() => {
       stats: () => ({ chunks: chunks.size, faces: lastFaces, fps: fpsAvg }),
       dispose() {
         cancelAnimationFrame(raf);
+        keyTarget.removeEventListener('keydown', onKeyDown, captureKeys);
+        keyTarget.removeEventListener('keyup', onKeyUp, captureKeys);
+        if (typeof window !== 'undefined' && window.removeEventListener)
+          window.removeEventListener('blur', onWindowBlur);
         clear();
         canvas.remove();
         hud.remove();
