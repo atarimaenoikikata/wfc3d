@@ -181,11 +181,15 @@ def create_app(config: Config, *, generator=None, tileset=None,
     async def on_startup(_app):
         hub.start()
 
+    async def on_shutdown(_app):
+        log.info("shutting down gracefully...")
+
     async def on_cleanup(_app):
         await hub.close()
         service.close()
 
     app.on_startup.append(on_startup)
+    app.on_shutdown.append(on_shutdown)
     app.on_cleanup.append(on_cleanup)
 
     async def index(_request):
