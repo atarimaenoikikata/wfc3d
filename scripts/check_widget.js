@@ -197,6 +197,17 @@ check('status / env / palette updates are applied', () => {
   cleanup();
 });
 
+check('fresh view announces view_ready and reports its eye', () => {
+  const { model, viewer, cleanup } = mount();
+  assert.strictEqual(model.get('view_ready'), 1, 'view_ready ' + model.get('view_ready'));
+  viewer.setEye([40, 20, 8]);
+  pump(3);
+  flushTimers();
+  assert.strictEqual(model.get('camera').join(','), '2,1,0', 'camera ' + model.get('camera'));
+  assert.deepStrictEqual(model.get('eye'), [40, 20, 8]);
+  cleanup();
+});
+
 check('cleanup disposes the viewer', () => {
   const { el, cleanup } = mount();
   cleanup();
