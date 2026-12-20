@@ -125,8 +125,8 @@
       const set = (id, v) => { $(id).textContent = v; };
       if (!st) {
         for (const id of ['stat-sessions', 'stat-gpc', 'stat-queue', 'stat-generated',
-          'stat-mem', 'stat-cache', 'stat-storage', 'stat-disk', 'stat-lnh',
-          'stat-uptime']) set(id, '—');
+          'stat-gen-avg', 'stat-mem', 'stat-cache', 'stat-storage', 'stat-disk',
+          'stat-lnh', 'stat-uptime']) set(id, '—');
         return;
       }
       const mem = st.memory || {};
@@ -140,6 +140,9 @@
       set('stat-queue', String(gen.queue ?? '—'));
       set('stat-generated', (gen.generated ?? 0) + ' ok · ' + (gen.failed ?? 0) + ' failed' +
         (Number.isFinite(gen.last_ms) ? ' · last ' + Math.round(gen.last_ms) + ' ms' : ''));
+      const avg = gen.avg_ms || {};
+      const avgMs = (n) => Number.isFinite(avg[n]) ? Math.round(avg[n]) + ' ms' : '—';
+      set('stat-gen-avg', '10: ' + avgMs(10) + ' · 25: ' + avgMs(25) + ' · 100: ' + avgMs(100));
       set('stat-mem', (mem.chunks ?? '—') + ' / ' + (mem.limit ?? '—') +
         ' · ' + WFCApp.formatBytes(mem.bytes));
       set('stat-cache', (mem.hits ?? 0) + ' hit · ' + (mem.misses ?? 0) + ' miss · ' +

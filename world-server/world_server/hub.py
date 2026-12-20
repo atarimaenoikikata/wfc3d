@@ -12,7 +12,7 @@ import json
 import logging
 import secrets
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 
@@ -109,6 +109,7 @@ class WorldHub:
         self.generated = 0
         self.failed = 0
         self.last_ms: float | None = None
+        self.gen_times_ms: deque[float] = deque(maxlen=100)
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gpc-worker")
 
     # -- lifecycle ----------------------------------------------------------
@@ -344,6 +345,7 @@ class WorldHub:
         self.generated = 0
         self.failed = 0
         self.last_ms = None
+        self.gen_times_ms.clear()
         self._last_sid = None
         self.inflight = None
         self.inflight_started = None
@@ -454,6 +456,14 @@ class WorldHub:
             payload["queue"] = queue
             s.send_json(payload)
 
+    def generation_averages_ms(self) -> dict[str, float | None]:
+        """Running average generation time over the last 10/25/100 chunks."""
+        out: dict[str, float | None] = {}
+        for window in (10, 25, 100):
+            values = list(self.gen_times_ms)[-window:]
+            out[str(window)] = sum(values) / len(values) if values else None
+        return out
+
     def stats_payload(self) -> dict:
         now = time.time()
         return {
@@ -474,6 +484,7 @@ class WorldHub:
                 "generated": self.generated,
                 "failed": self.failed,
                 "last_ms": self.last_ms,
+                "avg_ms": self.generation_averages_ms(),
                 "last_error": self.service.last_error,
             },
         }
@@ -554,6 +565,7 @@ class WorldHub:
         self.service.cache_put(coords, payload)
         self.service.clear_failed(coords)
         self.last_ms = (time.perf_counter() - t0) * 1000.0
+        self.gen_times_ms.append(self.last_ms)
         self.generated += 1
         self.inflight = None
         self.inflight_started = None
