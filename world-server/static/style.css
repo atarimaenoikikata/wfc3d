@@ -1,0 +1,101 @@
+:root {
+  --bg: #0a0d12;
+  --panel: rgba(10, 14, 22, 0.78);
+  --border: #1e2a3a;
+  --text: #dbe6f5;
+  --muted: #8fa3bb;
+  --accent: #8fd3ff;
+  --error: #ff8f8f;
+  --warn: #ffcf7a;
+  --ok: #8fe0a8;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.hidden { display: none !important; }
+#view { position: fixed; inset: 0; }
+
+.panel {
+  position: fixed; z-index: 5; background: var(--panel); border: 1px solid var(--border);
+  border-radius: 8px; padding: 9px 11px; backdrop-filter: blur(6px);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+}
+#world-info { top: 10px; left: 10px; max-width: min(460px, calc(100vw - 310px)); }
+.world-line { display: flex; align-items: center; gap: 8px; }
+#world-title { color: var(--accent); font-size: 14px; }
+.muted { color: var(--muted); }
+.warn { color: var(--warn); margin-top: 4px; font-size: 11px; }
+.badge {
+  font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border);
+  color: var(--muted); white-space: nowrap;
+}
+.badge[data-state="online"] { color: var(--ok); border-color: #2c5a3f; }
+.badge[data-state="connecting"], .badge[data-state="reconnecting"] { color: var(--warn); border-color: #5c4b2a; }
+.badge[data-state="offline"] { color: var(--muted); }
+
+#stats-panel { top: 10px; right: 10px; width: 282px; max-height: calc(100vh - 20px); overflow: auto; }
+.panel-title { font-weight: 600; color: var(--accent); margin-bottom: 6px; }
+#stats-panel dl {
+  display: grid; grid-template-columns: 92px 1fr; gap: 2px 8px; margin: 0;
+}
+#stats-panel dt { color: var(--muted); }
+#stats-panel dd { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; overflow-wrap: anywhere; }
+.link-button {
+  margin-top: 8px; width: 100%; background: transparent; color: var(--muted);
+  border: 1px solid var(--border); border-radius: 5px; padding: 4px 8px; cursor: pointer;
+  font: inherit; font-size: 11px;
+}
+.link-button:hover { color: var(--text); border-color: #3a506b; }
+
+.loading {
+  position: fixed; z-index: 8; top: 12px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 9px; max-width: calc(100vw - 620px);
+  background: rgba(8, 12, 20, 0.9); border: 1px solid #2a405a; border-radius: 999px;
+  padding: 7px 14px; color: var(--text); font-size: 12px; white-space: nowrap;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
+}
+.spinner {
+  width: 14px; height: 14px; flex: 0 0 14px; border-radius: 50%;
+  border: 2px solid #2a405a; border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.toast {
+  position: fixed; z-index: 9; bottom: 70px; left: 50%; transform: translateX(-50%);
+  max-width: min(560px, calc(100vw - 40px)); background: rgba(40, 14, 14, 0.94);
+  border: 1px solid #6b3030; color: #ffd7d7; border-radius: 8px; padding: 8px 12px;
+}
+
+.overlay {
+  position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 35%, rgba(25, 39, 58, 0.88), rgba(6, 9, 14, 0.96));
+  padding: 18px;
+}
+.card {
+  width: min(380px, 100%); background: #0d131c; border: 1px solid var(--border);
+  border-radius: 12px; padding: 22px 22px 18px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+.card h1 { margin: 0 0 6px; font-size: 20px; color: var(--accent); }
+.card p { margin: 0 0 14px; }
+.card label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.card input {
+  width: 100%; padding: 9px 10px; border-radius: 7px; border: 1px solid #2a3a50;
+  background: #080c12; color: var(--text); font: inherit; font-size: 14px; outline: none;
+}
+.card input:focus { border-color: var(--accent); }
+.card button[type="submit"] {
+  margin-top: 12px; width: 100%; padding: 9px 10px; border-radius: 7px; border: 1px solid #3b6a8c;
+  background: #17324a; color: #dff2ff; font: inherit; font-weight: 600; cursor: pointer;
+}
+.card button[type="submit"]:hover:not(:disabled) { background: #1d4160; }
+.card button:disabled { opacity: 0.6; cursor: wait; }
+.error { color: var(--error); min-height: 1.45em; margin: 8px 0 0 !important; font-size: 12px; }
+
+@media (max-width: 760px) {
+  #stats-panel { width: 220px; }
+  #world-info { max-width: calc(100vw - 250px); }
+  .loading { max-width: calc(100vw - 20px); top: auto; bottom: 54px; white-space: normal; }
+}

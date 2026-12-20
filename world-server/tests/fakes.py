@@ -1,0 +1,134 @@
+"""CPU-only fakes for server tests (no GPC, no real tileset samples)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from collections import OrderedDict
+from contextlib import asynccontextmanager
+
+import numpy as np
+from aiohttp import WSMsgType, web
+
+from world_server.app import create_app
+from world_server.protocol import unpack_chunk
+
+
+class FakeTileset:
+    palette = {0: (0, 0, 0), 1: (190, 90, 60), 2: (70, 160, 90)}
+
+    def tile_materials(self):
+        return np.array([[0] * 8, [1] * 8, [2] * 8], dtype=np.uint8)
+
+
+class FakeGenerator:
+    def __init__(self, lnh_chunks=2000, delay=0.0, fail=()):
+        self.calls: list[tuple[int, int, int]] = []
+        self.lnh: "OrderedDict[tuple[int,int,int], None]" = OrderedDict()
+        self.lnh_limit = int(lnh_chunks)
+        self.delay = float(delay)
+        self.fail = {tuple(c) for c in fail}
+
+    def generate(self, coords):
+        coords = tuple(int(c) for c in coords)
+        self.calls.append(coords)
+        if self.delay:
+            time.sleep(self.delay)
+        if coords in self.fail:
+            raise RuntimeError("fake WFC failure")
+        h = hashlib.blake2b(repr(coords).encode(), digest_size=8).digest()
+        rng = np.random.default_rng(int.from_bytes(h, "little"))
+        tiles = rng.integers(0, 3, size=512, dtype=np.uint8).tobytes()
+        self.lnh[coords] = None
+        self.lnh.move_to_end(coords)
+        while len(self.lnh) > self.lnh_limit:
+            self.lnh.popitem(last=False)
+        return tiles, {"tolerance": 0, "attempts": 1}
+
+    def lnh_stats(self):
+        return {"chunks": len(self.lnh), "limit": self.lnh_limit,
+                "cells": len(self.lnh) * 512}
+
+    def close(self):
+        pass
+
+
+@asynccontextmanager
+async def run_server(config, generator):
+    app = create_app(config, generator=generator, tileset=FakeTileset())
+    runner = web.AppRunner(app, access_log=None, shutdown_timeout=2.0)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}", f"ws://127.0.0.1:{port}/ws", app
+    finally:
+        await runner.cleanup()
+
+
+class WSClient:
+    def __init__(self, ws):
+        self.ws = ws
+        self.messages: list[tuple[str, object]] = []
+
+    async def send(self, obj):
+        await self.ws.send_str(json.dumps(obj))
+
+    async def auth(self, password="secret"):
+        await self.send({"type": "auth", "password": password})
+
+    async def receive(self, timeout=5.0):
+        msg = await self.ws.receive(timeout=timeout)
+        if msg.type == WSMsgType.TEXT:
+            item = ("json", json.loads(msg.data))
+        elif msg.type == WSMsgType.BINARY:
+            item = ("chunk", unpack_chunk(bytes(msg.data)))
+        elif msg.type == WSMsgType.CLOSE:
+            item = ("close", (msg.data, msg.extra))
+        else:
+            item = ("other", msg.type)
+        self.messages.append(item)
+        return item
+
+    async def wait_for(self, predicate, timeout=8.0):
+        """Read until predicate(item) is true; return all read items."""
+        import asyncio
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        seen = []
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise AssertionError(f"timeout waiting; last messages: {seen[-5:]}")
+            item = await self.receive(timeout=remaining)
+            seen.append(item)
+            if predicate(item):
+                return seen
+
+    async def collect_until(self, predicate, *, chunks=None, statuses=None,
+                            timeout=10.0):
+        """Read until predicate(chunks, statuses, last_item); record chunks/statuses."""
+        import asyncio
+        chunks = [] if chunks is None else chunks
+        statuses = [] if statuses is None else statuses
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise AssertionError(
+                    f"timeout: {len(chunks)} chunks, last statuses {statuses[-3:]}")
+            kind, data = await self.receive(timeout=remaining)
+            if kind == "chunk":
+                chunks.append(data)
+            elif kind == "json" and isinstance(data, dict) and data.get("type") == "status":
+                statuses.append(data)
+            if predicate(chunks, statuses, (kind, data)):
+                return chunks, statuses
+
+    async def close(self):
+        await self.ws.close()
+        if getattr(self, "session", None) is not None:
+            await self.session.close()
+            self.session = None

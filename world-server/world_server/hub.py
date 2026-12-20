@@ -1,0 +1,368 @@
+"""Sessions, per-user views, round-robin scheduling and progress/stat messages.
+
+Everything in this module runs on the asyncio event loop, except the single
+``generate_blocking`` call inside the worker thread pool.  Outgoing WebSocket
+messages go through a per-session queue so that state changes and the frames
+they produce stay in the same order even when ``send`` yields to the loop.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import secrets
+import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+
+from wfc3d.world import chunks_around
+
+from .config import Config
+from .protocol import pack_chunk, valid_coord
+
+log = logging.getLogger("world_server.hub")
+
+
+@dataclass(eq=False)
+class Session:
+    id: str
+    ws: object
+    outbox: "asyncio.Queue[bytes | str | None]" = field(default_factory=asyncio.Queue)
+    writer: asyncio.Task | None = None
+    camera: tuple[int, int, int] | None = None
+    eye: list[float] | None = None
+    desired: list[tuple[int, int, int]] = field(default_factory=list)
+    loaded: set[tuple[int, int, int]] = field(default_factory=set)
+    closed: bool = False
+
+    def send_json(self, obj: dict) -> None:
+        if not self.closed:
+            self.outbox.put_nowait(json.dumps(obj, separators=(",", ":")))
+
+    def send_bytes(self, data: bytes) -> None:
+        if not self.closed:
+            self.outbox.put_nowait(data)
+
+    async def writer_loop(self) -> None:
+        try:
+            while True:
+                msg = await self.outbox.get()
+                if msg is None:
+                    return
+                if isinstance(msg, bytes):
+                    await self.ws.send_bytes(msg)
+                else:
+                    await self.ws.send_str(msg)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # disconnect or protocol error
+            log.debug("session %s writer stopped: %s", self.id[:6], exc)
+            self.closed = True
+            try:
+                await self.ws.close()
+            except Exception:
+                pass
+
+    async def close(self) -> None:
+        self.closed = True
+        if self.writer is not None:
+            self.writer.cancel()
+            try:
+                await self.writer
+            except (asyncio.CancelledError, Exception):
+                pass
+            self.writer = None
+        try:
+            if not self.ws.closed:
+                await self.ws.close(code=1001, message=b"server shutting down")
+        except Exception:
+            pass
+
+
+class WorldHub:
+    def __init__(self, service, config: Config, *, world_palette: list):
+        self.service = service
+        self.config = config
+        self.world_palette = world_palette
+        self.sessions: "OrderedDict[str, Session]" = OrderedDict()
+        self.started_at = time.time()
+        self.inflight: tuple[int, int, int] | None = None
+        self.inflight_started: float | None = None
+        self._job_task: asyncio.Task | None = None
+        self._stats_task: asyncio.Task | None = None
+        self._closed = False
+        # Round-robin cursor: the session served last.  Using an id (not a
+        # list index) keeps fairness when sessions join or leave.
+        self._last_sid: str | None = None
+        self.generated = 0
+        self.failed = 0
+        self.last_ms: float | None = None
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gpc-worker")
+
+    # -- lifecycle ----------------------------------------------------------
+    def start(self) -> None:
+        if self._stats_task is None:
+            self._stats_task = asyncio.create_task(self._stats_loop())
+
+    async def close(self) -> None:
+        self._closed = True
+        if self._stats_task is not None:
+            self._stats_task.cancel()
+            try:
+                await self._stats_task
+            except (asyncio.CancelledError, Exception):
+                pass
+            self._stats_task = None
+        for s in list(self.sessions.values()):
+            await s.close()
+        self.sessions.clear()
+        if self._job_task is not None:
+            try:
+                await self._job_task
+            except (asyncio.CancelledError, Exception):
+                pass
+            self._job_task = None
+        self.executor.shutdown(wait=True, cancel_futures=True)
+
+    # -- sessions -----------------------------------------------------------
+    def add_session(self, ws) -> Session:
+        sid = secrets.token_urlsafe(12)
+        s = Session(sid, ws)
+        self.sessions[sid] = s
+        s.writer = asyncio.create_task(s.writer_loop())
+        return s
+
+    def remove_session(self, session: Session) -> None:
+        self.sessions.pop(session.id, None)
+        session.closed = True
+        if session.writer is not None:
+            session.writer.cancel()
+            session.writer = None
+        if not self._closed:
+            self.broadcast_status()
+
+    def welcome_payload(self) -> dict:
+        return {
+            "type": "welcome",
+            "protocol": 1,
+            "world": self.config.public_world(),
+            "palette": self.world_palette,
+            "env": {"sky": [0.16, 0.21, 0.29], "fogNear": 70.0,
+                    "fogFar": 240.0, "drawDistance": 7},
+        }
+
+    def send_welcome(self, session: Session) -> None:
+        session.send_json(self.welcome_payload())
+        session.send_json(self.stats_payload())
+
+    # -- client messages ----------------------------------------------------
+    def handle_message(self, session: Session, raw: str) -> None:
+        try:
+            msg = json.loads(raw)
+        except (TypeError, ValueError):
+            session.send_json({"type": "error", "message": "invalid JSON message"})
+            return
+        if not isinstance(msg, dict):
+            session.send_json({"type": "error", "message": "message must be an object"})
+            return
+        kind = msg.get("type")
+        if kind == "camera":
+            chunk = msg.get("chunk")
+            if not valid_coord(chunk):
+                session.send_json({"type": "error", "message": "invalid camera chunk"})
+                return
+            eye = msg.get("eye")
+            if isinstance(eye, list) and len(eye) == 3 and all(
+                isinstance(v, (int, float)) and not isinstance(v, bool)
+                and v == v and abs(v) != float("inf") for v in eye
+            ):
+                session.eye = [float(v) for v in eye]
+            self.on_camera(session, tuple(int(v) for v in chunk))
+        elif kind == "ping":
+            session.send_json({"type": "pong"})
+        else:
+            session.send_json({"type": "error", "message": f"unknown message type {kind!r}"})
+
+    # -- per-user view ------------------------------------------------------
+    def on_camera(self, session: Session, chunk: tuple[int, int, int]) -> None:
+        if session.closed:
+            return
+        if chunk != session.camera:
+            desired = chunks_around(chunk, self.config.view_radius)
+            desired_set = set(desired)
+            removed = [c for c in session.loaded if c not in desired_set]
+            for c in removed:
+                session.loaded.discard(c)
+            if removed:
+                session.send_json({"type": "remove",
+                                   "chunks": [list(c) for c in sorted(removed)]})
+            session.camera = chunk
+            session.desired = desired
+            for c in desired:
+                if c in session.loaded:
+                    continue
+                payload = self.service.get_payload(c)
+                if payload is not None:
+                    self._send_chunk(session, c, payload)
+        self.broadcast_status()
+        self.schedule()
+
+    def _send_chunk(self, session: Session, coords, payload: bytes) -> None:
+        if session.closed or coords in session.loaded:
+            return
+        session.loaded.add(coords)
+        session.send_bytes(pack_chunk(coords[0], coords[1], coords[2], payload))
+
+    # -- scheduler ----------------------------------------------------------
+    def _pending(self, session: Session, now: float) -> int:
+        return sum(
+            1 for c in session.desired
+            if c not in session.loaded and not self.service.failed_recent(c, now)
+        )
+
+    def _queue_coords(self, now: float) -> set[tuple[int, int, int]]:
+        out: set[tuple[int, int, int]] = set()
+        for s in self.sessions.values():
+            if s.closed:
+                continue
+            for c in s.desired:
+                if c in s.loaded or c == self.inflight:
+                    continue
+                if self.service.failed_recent(c, now):
+                    continue
+                out.add(c)
+        return out
+
+    def status_payload(self, session: Session, now: float | None = None) -> dict:
+        now = time.time() if now is None else now
+        return {
+            "type": "status",
+            "busy": self.inflight is not None,
+            "current": list(self.inflight) if self.inflight is not None else None,
+            "started": self.inflight_started,
+            "pending": self._pending(session, now),
+            "queue": len(self._queue_coords(now)),
+            "generated": self.generated,
+            "failed": self.failed,
+        }
+
+    def broadcast_status(self) -> None:
+        if self._closed:
+            return
+        now = time.time()
+        queue = len(self._queue_coords(now))
+        for s in self.sessions.values():
+            if s.closed:
+                continue
+            payload = self.status_payload(s, now)
+            payload["queue"] = queue
+            s.send_json(payload)
+
+    def stats_payload(self) -> dict:
+        now = time.time()
+        return {
+            "type": "stats",
+            "server": {
+                "uptime": max(0.0, now - self.started_at),
+                "sessions": sum(1 for s in self.sessions.values() if not s.closed),
+            },
+            "memory": self.service.memory_stats(),
+            "disk": self.service.store.stats(),
+            "lnh": self.service.lnh_stats(),
+            "generation": {
+                "busy": self.inflight is not None,
+                "current": list(self.inflight) if self.inflight is not None else None,
+                "started": self.inflight_started,
+                "queue": len(self._queue_coords(now)),
+                "generated": self.generated,
+                "failed": self.failed,
+                "last_ms": self.last_ms,
+                "last_error": self.service.last_error,
+            },
+        }
+
+    def broadcast_stats(self) -> None:
+        if self._closed or not self.sessions:
+            return
+        payload = self.stats_payload()
+        for s in self.sessions.values():
+            if not s.closed:
+                s.send_json(payload)
+
+    async def _stats_loop(self) -> None:
+        interval = max(0.05, float(self.config.stats_interval))
+        try:
+            while not self._closed:
+                await asyncio.sleep(interval)
+                self.broadcast_stats()
+        except asyncio.CancelledError:
+            raise
+
+    def _pick_job(self, now: float):
+        """Pick the next missing chunk, one job per session per round."""
+        ids = [sid for sid, s in self.sessions.items() if not s.closed]
+        n = len(ids)
+        if n == 0:
+            return None
+        start = (ids.index(self._last_sid) + 1) % n if self._last_sid in ids else 0
+        for off in range(n):
+            idx = (start + off) % n
+            s = self.sessions[ids[idx]]
+            for c in s.desired:
+                if c in s.loaded or c == self.inflight:
+                    continue
+                if self.service.failed_recent(c, now):
+                    continue
+                self._last_sid = s.id
+                return s, c
+        return None
+
+    def schedule(self) -> None:
+        if self._closed or self.inflight is not None or self._job_task is not None:
+            return
+        pick = self._pick_job(time.time())
+        if pick is None:
+            return
+        _session, coords = pick
+        self.inflight = coords
+        self.inflight_started = time.time()
+        self.broadcast_status()
+        self._job_task = asyncio.create_task(self._run_job(coords))
+
+    async def _run_job(self, coords: tuple[int, int, int]) -> None:
+        loop = asyncio.get_running_loop()
+        t0 = time.perf_counter()
+        try:
+            tiles = await loop.run_in_executor(
+                self.executor, self.service.generate_blocking, coords
+            )
+        except Exception as exc:
+            self.inflight = None
+            self.inflight_started = None
+            self._job_task = None
+            self.failed += 1
+            message = str(exc) or exc.__class__.__name__
+            log.warning("chunk %s failed: %s", coords, message)
+            self.service.mark_failed(coords, message)
+            for s in self.sessions.values():
+                if not s.closed and coords in s.desired:
+                    s.send_json({"type": "chunk_error", "chunk": list(coords),
+                                 "message": message})
+            self.broadcast_status()
+            self.schedule()
+            return
+
+        payload = self.service.payload_from_tiles(tiles)
+        self.service.cache_put(coords, payload)
+        self.service.clear_failed(coords)
+        self.last_ms = (time.perf_counter() - t0) * 1000.0
+        self.generated += 1
+        self.inflight = None
+        self.inflight_started = None
+        self._job_task = None
+        for s in self.sessions.values():
+            if not s.closed and coords in s.desired and coords not in s.loaded:
+                self._send_chunk(s, coords, payload)
+        self.broadcast_status()
+        self.schedule()

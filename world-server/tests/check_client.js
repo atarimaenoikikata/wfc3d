@@ -1,0 +1,220 @@
+// Headless test of world-server/static/app.js (controller + binary framing).
+//   node world-server/tests/check_client.js
+'use strict';
+
+const path = require('path');
+const assert = require('assert');
+const App = require(path.join(__dirname, '..', 'static', 'app.js'));
+
+let failures = 0;
+function check(name, fn) {
+  try { fn(); console.log('  ok   ' + name); }
+  catch (e) { failures++; console.log('  FAIL ' + name + ': ' + e.message); }
+}
+
+function makeFrame(cx, cy, cz, fill) {
+  const buf = new ArrayBuffer(16 + 4096);
+  const u8 = new Uint8Array(buf);
+  u8.set([0x57, 0x43, 0x48, 0x31], 0);
+  const dv = new DataView(buf);
+  dv.setInt32(4, cx, true); dv.setInt32(8, cy, true); dv.setInt32(12, cz, true);
+  for (let i = 0; i < 4096; i++) u8[16 + i] = fill === undefined ? i % 3 : fill;
+  return buf;
+}
+
+function makeTimers() {
+  const list = [];
+  return {
+    list,
+    setTimeout(fn, ms) { const t = { fn, ms, cancelled: false }; list.push(t); return t; },
+    clearTimeout(t) { if (t) t.cancelled = true; },
+    run() { const t = list.shift(); if (t && !t.cancelled) t.fn(); },
+    pending() { return list.filter((t) => !t.cancelled).length; },
+  };
+}
+
+class FakeWS {
+  constructor(url) {
+    this.url = url; this.readyState = 0; this.sent = [];
+    FakeWS.instances.push(this);
+  }
+  open() { this.readyState = 1; if (this.onopen) this.onopen({}); }
+  send(s) { this.sent.push(JSON.parse(s)); }
+  receive(data) { if (this.onmessage) this.onmessage({ data }); }
+  close() { this.readyState = 3; if (this.onclose) this.onclose({ code: 1000 }); }
+  serverClose(code) { this.readyState = 3; if (this.onclose) this.onclose({ code: code || 1006 }); }
+}
+FakeWS.instances = [];
+
+class FakeViewer {
+  constructor(palette, env) {
+    this.palette = palette; this.env = env; this.chunks = new Map();
+    this.eyePos = [16, 20, 16]; this.listener = null; this.clears = 0;
+  }
+  setPalette(p) { this.palette = p; }
+  setEnvironment(e) { this.env = e; }
+  setChunk(cx, cy, cz, data) { this.chunks.set([cx, cy, cz].join(','), data); }
+  removeChunk(cx, cy, cz) { this.chunks.delete([cx, cy, cz].join(',')); }
+  clear() { this.chunks.clear(); this.clears++; }
+  cameraChunk() { return this.eyePos.map((v) => Math.floor(v / 16)); }
+  setCameraChunkListener(fn) { this.listener = fn; }
+  fireCamera() { if (this.listener) this.listener(this.cameraChunk()); }
+  setEye(p) { this.eyePos = p.slice(); }
+  eye() { return this.eyePos.slice(); }
+}
+
+function makeUI() {
+  const calls = { login: [], hideLogin: 0, conn: [], world: [], loading: [], stats: [], toast: [] };
+  return {
+    calls,
+    showLogin(m) { calls.login.push(m || ''); },
+    hideLogin() { calls.hideLogin++; },
+    setConnection(s, t) { calls.conn.push([s, t]); },
+    setWorld(w) { calls.world.push(w); },
+    showLoading(t) { calls.loading.push(t); },
+    renderStats(s) { calls.stats.push(s); },
+    showToast(m) { calls.toast.push(m); },
+  };
+}
+
+function setup() {
+  FakeWS.instances = [];
+  const timers = makeTimers();
+  const ui = makeUI();
+  const viewers = [];
+  const controller = App.createController({
+    WebSocketImpl: FakeWS, url: 'ws://test/ws', ui, setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout, reconnectDelayMs: 100, maxReconnectDelayMs: 400,
+    viewerFactory: (palette, env) => { const v = new FakeViewer(palette, env); viewers.push(v); return v; },
+    initialEye: () => [8, 26, 8],
+  });
+  return { controller, timers, ui, viewers, ws: () => FakeWS.instances[FakeWS.instances.length - 1] };
+}
+
+const WELCOME = JSON.stringify({
+  type: 'welcome', protocol: 1,
+  world: { preset: 'caves', field: 'caverns', seed: 7, solidity: 0.3, attempts: 4,
+           view_radius: 1, chunk_size: 16 },
+  palette: [[0, 0, 0], [1, 2, 3]],
+  env: { sky: [0.1, 0.2, 0.3], fogNear: 70, fogFar: 240, drawDistance: 7 },
+});
+
+check('decodeChunk parses header and payload', () => {
+  const f = App.decodeChunk(makeFrame(-3, 2, 9, 7));
+  assert.deepStrictEqual(f.coords, [-3, 2, 9]);
+  assert.strictEqual(f.data.length, 4096);
+  assert.strictEqual(f.data[0], 7);
+  assert.strictEqual(f.data[4095], 7);
+  assert.throws(() => App.decodeChunk(new ArrayBuffer(10)), /short/);
+  const bad = new Uint8Array(makeFrame(0, 0, 0)); bad[0] = 0;
+  assert.throws(() => App.decodeChunk(bad), /magic/);
+});
+
+check('formatBytes / formatDuration', () => {
+  assert.strictEqual(App.formatBytes(512), '512 B');
+  assert.strictEqual(App.formatBytes(1536), '1.50 KB');
+  assert.strictEqual(App.formatDuration(65), '1m 5s');
+  assert.strictEqual(App.formatDuration(3720), '1h 2m');
+});
+
+check('auth is the first WebSocket message; welcome creates the viewer', () => {
+  const { controller, ui, viewers, ws } = setup();
+  controller.start('secret');
+  assert.strictEqual(ws().sent.length, 0, 'sent before open');
+  ws().open();
+  assert.deepStrictEqual(ws().sent[0], { type: 'auth', password: 'secret' });
+  assert.strictEqual(viewers.length, 0, 'viewer created before auth');
+  ws().receive(WELCOME);
+  assert.strictEqual(viewers.length, 1);
+  assert.strictEqual(ui.calls.hideLogin, 1);
+  assert.strictEqual(ui.calls.world[0].seed, 7);
+  assert.strictEqual(viewers[0].eye().join(','), '8,26,8');
+  const cam = ws().sent[ws().sent.length - 1];
+  assert.deepStrictEqual(cam, { type: 'camera', chunk: [0, 1, 0], eye: [8, 26, 8] });
+  assert.strictEqual(controller.getState().authenticated, true);
+});
+
+check('status drives loading indicator with current GPC chunk', () => {
+  const { controller, ui, ws } = setup();
+  controller.start('pw'); ws().open(); ws().receive(WELCOME);
+  const now = Date.now() / 1000;
+  ws().receive(JSON.stringify({ type: 'status', busy: true, current: [2, -1, 0],
+    started: now - 2, pending: 5, queue: 7, generated: 3, failed: 0 }));
+  const text = ui.calls.loading[ui.calls.loading.length - 1];
+  assert(/GPC generating chunk \(2, -1, 0\)/.test(text), text);
+  assert(/5 chunks left/.test(text), text);
+  assert(/\(\d+s\)/.test(text), 'no elapsed seconds: ' + text);
+  ws().receive(JSON.stringify({ type: 'status', busy: false, current: null,
+    started: null, pending: 0, queue: 0, generated: 4, failed: 0 }));
+  assert.strictEqual(ui.calls.loading[ui.calls.loading.length - 1], '');
+  assert.strictEqual(controller.loadingText(), '');
+});
+
+check('binary chunks, stats, removal, camera changes and errors', () => {
+  const { controller, ui, viewers, ws } = setup();
+  controller.start('pw'); ws().open(); ws().receive(WELCOME);
+  const viewer = viewers[0];
+  ws().receive(makeFrame(0, 1, 0));
+  assert(viewer.chunks.has('0,1,0'), 'chunk not applied');
+  assert.strictEqual(controller.getState().loaded, 1);
+  ws().receive(JSON.stringify({ type: 'stats', server: { sessions: 2 } }));
+  assert.strictEqual(ui.calls.stats[ui.calls.stats.length - 1].server.sessions, 2);
+  ws().receive(JSON.stringify({ type: 'remove', chunks: [[0, 1, 0]] }));
+  assert(!viewer.chunks.has('0,1,0'), 'chunk not removed');
+  assert.strictEqual(controller.getState().loaded, 0);
+  viewer.setEye([40, 26, 8]);
+  viewer.fireCamera();
+  const cam = ws().sent[ws().sent.length - 1];
+  assert.deepStrictEqual(cam.chunk, [2, 1, 0]);
+  ws().receive(JSON.stringify({ type: 'chunk_error', chunk: [2, 1, 0], message: 'boom' }));
+  assert(ui.calls.toast[ui.calls.toast.length - 1].includes('boom'));
+  assert.strictEqual(controller.getState().errors, 1);
+});
+
+check('auth failure stops and returns to login without reconnecting', () => {
+  const { controller, ui, timers, ws } = setup();
+  controller.start('wrong'); ws().open();
+  ws().receive(JSON.stringify({ type: 'auth_error', message: 'Incorrect password.' }));
+  ws().serverClose(4401);
+  assert.strictEqual(ui.calls.login[ui.calls.login.length - 1], 'Incorrect password.');
+  assert.strictEqual(timers.pending(), 0);
+  assert.strictEqual(controller.getState().stopped, true);
+});
+
+check('unexpected disconnect reconnects, re-authenticates and resyncs the view', () => {
+  const { controller, ui, viewers, timers, ws } = setup();
+  controller.start('pw'); const first = ws(); first.open(); first.receive(WELCOME);
+  first.receive(makeFrame(0, 1, 0));
+  first.serverClose(1006);
+  assert.strictEqual(ui.calls.conn[ui.calls.conn.length - 1][0], 'reconnecting');
+  assert.strictEqual(timers.pending(), 1);
+  timers.run();
+  const second = ws();
+  assert.notStrictEqual(second, first);
+  second.open();
+  assert.deepStrictEqual(second.sent[0], { type: 'auth', password: 'pw' });
+  second.receive(WELCOME);
+  assert.strictEqual(viewers.length, 1, 'viewer must be reused');
+  assert.strictEqual(viewers[0].clears, 1, 'old chunks must be cleared');
+  assert.strictEqual(viewers[0].chunks.size, 0);
+  assert.deepStrictEqual(second.sent[second.sent.length - 1].chunk, [0, 1, 0]);
+  assert.strictEqual(controller.getState().loaded, 0);
+});
+
+check('stop disconnects, clears the view and shows login', () => {
+  const { controller, ui, viewers, timers, ws } = setup();
+  controller.start('pw'); ws().open(); ws().receive(WELCOME);
+  ws().receive(makeFrame(0, 1, 0));
+  controller.stop();
+  assert.strictEqual(viewers[0].chunks.size, 0);
+  assert.strictEqual(ui.calls.loading[ui.calls.loading.length - 1], '');
+  assert(ui.calls.login.length > 0);
+  assert.strictEqual(timers.pending(), 0);
+  assert.strictEqual(controller.getState().authenticated, false);
+});
+
+if (failures) {
+  console.error(failures + ' client check(s) failed');
+  process.exit(1);
+}
+console.log('all client checks passed');

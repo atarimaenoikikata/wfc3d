@@ -1,0 +1,186 @@
+# world-server
+
+Standalone multi-user web server for the WFC voxel world.  One server process
+owns the GPC and one fixed world; users log in with a shared password and each
+gets an independent WebGL2 view (the existing `wfc3d/static/viewer.js`) with
+their own camera.  No notebook or Jupyter is needed.
+
+```
+browser (viewer.js + static/app.js + static/main.js)
+   │  HTTP + WebSocket; first WS message = {"type":"auth","password":...}
+   ▼
+world-server (aiohttp)
+   ├─ sessions / per-user camera, view subscriptions, round-robin scheduler
+   ├─ RAM payload cache + SQLite canonical chunk store
+   └─ one GPC worker thread (wfc3d.world.World on the kernel)
+```
+
+## Run
+
+Dependencies: `aiohttp`, `numpy` (see `requirements.txt`), plus the existing
+project requirements for the GPC kernel (`gpc64io`, RISC-V toolchain, `cpp`).
+The kernel is rebuilt and loaded on startup unless `--no-build` is passed.
+Only one process may own the GPC: stop Jupyter kernels / other servers first.
+
+```bash
+# Local / trusted LAN: password and chunks are NOT encrypted.
+WFC_SERVER_PASSWORD=secret \
+  python3 world-server/server.py --allow-insecure --host 0.0.0.0 --port 8765
+
+# Behind a TLS reverse proxy (recommended for anything non-local):
+WFC_SERVER_PASSWORD=secret \
+  python3 world-server/server.py --trusted-proxy --host 127.0.0.1 --port 8765
+```
+
+Open `http://localhost:8765/` (or the proxy URL).  The password can come from
+`WFC_SERVER_PASSWORD`, `--password-file FILE`, or `--password` (visible in the
+process list; for tests only).  The canonical store defaults to
+`world-server/data/world.sqlite3`.
+
+### TLS and reverse proxy
+
+The server itself speaks plain HTTP/WS; TLS is left to a reverse proxy.  By
+default WebSocket authentication is refused unless the request looks like
+HTTPS.  Two ways to allow it:
+
+- `--allow-insecure`: accept plain HTTP/WS (local testing, trusted LAN).
+- `--trusted-proxy`: trust `X-Forwarded-Proto` and `X-Forwarded-For` from the
+  proxy.  Requests with `X-Forwarded-Proto: https` are accepted; plain ones
+  are still refused.  The proxy must preserve the public `Host` header.
+
+Example Caddy (`Caddyfile`):
+
+```
+world.example.com {
+    reverse_proxy 127.0.0.1:8765
+}
+```
+
+Caddy sets `X-Forwarded-Proto` and preserves `Host` automatically.  Example
+nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8765;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+}
+```
+
+The password is sent as the first WebSocket message, so it is only protected
+by TLS; with `--allow-insecure` it travels in clear text.  Failed logins are
+rate-limited per IP (5 failures / 60 s -> 60 s lockout by default).  Browser
+WebSocket connections with an `Origin` header must be same-origin.  The page
+and static assets are public; chunks, statistics and generation are only sent
+after successful auth.  Reloading the page asks for the password again.
+
+## World configuration and limits
+
+All flags are fixed for the lifetime of the server (clients cannot change the
+shared world):
+
+| flag | default | meaning |
+|---|---|---|
+| `--preset` | `caves` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`) |
+| `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`) |
+| `--seed` | `20260214` | world seed |
+| `--solidity` | `0.30` | density field solidity |
+| `--attempts` | `4` | attempts per seam-tolerance step |
+| `--view-radius` | `1` | chunk radius around each camera (1 = 27 chunks) |
+| `--memory-chunks` | `2000` | hot voxel payloads kept in server RAM |
+| `--lnh-chunks` | `2000` | chunks kept in GPC LNH as seam constraints (notebook value) |
+| `--db` | `world-server/data/world.sqlite3` | SQLite canonical store |
+| `--kernel-dir` | `kernel/` | kernel sources / image |
+| `--device` | `$GPC_DEVICE` | GPC device path |
+| `--stats-interval` | `1.0` | seconds between statistics broadcasts |
+| `--no-build` | off | do not rebuild the kernel before loading |
+
+`--lnh-chunks` mirrors the notebook's `World(max_chunks=2000)`: the most
+recently generated chunks stay in the kernel's LNH and constrain new
+neighbours.  Chunks loaded from disk are served without touching the kernel
+and do not become seam constraints (same as after a notebook restart).  The
+RAM cache and LNH retention are independent: evicting either never deletes the
+canonical chunk from disk.
+
+The SQLite database records the world identity (`preset`, `field`, `seed`,
+`solidity`, `attempts`).  Opening a DB with a different configuration is
+refused; use another `--db` or restore the matching flags.
+
+## Storage, determinism and scheduling
+
+- **Canonical store.**  A chunk is generated once; its 512 tile ids (voxels
+  are derived on read) are stored immutably in SQLite (WAL mode).  It is never
+  regenerated, so eviction, restarts and concurrent users cannot change a
+  chunk a client has already seen.
+- **RAM cache.**  LRU of 4096-byte voxel payloads, bounded by
+  `--memory-chunks`; hits/misses/evictions are reported.
+- **Per-user views.**  A camera message describes a chunk; the server keeps
+  the cube of radius `view-radius` around it, sends missing chunks and sends
+  `remove` for chunks that left the cube.  Chunks already in RAM/disk are
+  sent immediately.  Only missing chunks are scheduled.
+- **Round-robin scheduler.**  The single GPC worker handles one chunk at a
+  time.  At each step the next session (cyclically after the last served one)
+  contributes its nearest missing chunk.  Concurrent requests for the same
+  chunk produce one generation; every interested session receives it.  Failed
+  chunks are reported once and skipped for a cooldown instead of spinning.
+- **Stats.**  Every `--stats-interval` seconds (and right after login) clients
+  receive sessions, current GPC chunk, queue length, generation counters, RAM
+  cache usage/limit/bytes/hits/misses/evictions, disk chunks/bytes/WAL bytes
+  (collected with a metadata read and file stats; cheap), LNH chunks/limit/cells
+  and uptime.  The page renders these in the statistics panel.
+
+## Protocol (version 1)
+
+Endpoint: `/ws`.  The first client frame must be JSON text:
+
+```json
+{"type":"auth","password":"..."}
+```
+
+Before authentication the server sends nothing else and closes after
+`--auth-timeout` (10 s).  On success it sends `welcome` (world metadata,
+256-entry palette, viewer environment) and `stats`.  On failure it sends
+`{"type":"auth_error","message":"..."}` and closes with code 4401 (4400 bad
+first frame, 4408 timeout, 4429 rate-limited).
+
+Client -> server JSON:
+
+- `{"type":"camera","chunk":[cx,cy,cz],"eye":[x,y,z]}` — camera moved to a new
+  chunk (the eye is informational).  Coordinates are int32 chunk indices in
+  the kernel's ±32767 range.
+- `{"type":"ping"}` -> `{"type":"pong"}`.
+
+Server -> client:
+
+- JSON `{"type":"welcome","protocol":1,"world":{...},"palette":[...],"env":{...}}`
+- JSON `{"type":"status","busy":true,"current":[cx,cy,cz],"started":<unix>,"pending":N,"queue":M,"generated":G,"failed":F}`
+  — `pending` is how many chunks this user's view still waits for; sent on
+  camera changes and job start/finish.
+- JSON `{"type":"remove","chunks":[[cx,cy,cz],...]}`
+- JSON `{"type":"stats", ...}` (see above)
+- JSON `{"type":"chunk_error","chunk":[cx,cy,cz],"message":"..."}`
+- Binary chunk frame (4112 bytes): `"WCH1"` magic, three little-endian int32
+  coordinates, then 4096 material ids in `x*256 + y*16 + z` order.
+
+The loading indicator is shown while `pending > 0` and names the chunk the
+GPC is currently solving (`current`) plus the remaining count.  The statistics
+panel also shows GPC activity when this user is fully loaded.
+
+## Tests
+
+```bash
+# from world-server/, using a Python with aiohttp + numpy
+python3 -m unittest discover -s tests -t . -v
+node tests/check_client.js
+```
+
+The Python tests use a fake generator/tileset (no GPC) and cover auth/TLS gate,
+rate limiting, per-user loading, dedup, RAM cache eviction, disk stats,
+round-robin fairness, failure cooldown and restart persistence.  The Node test
+covers the browser controller (auth, binary chunks, loading text, reconnect).
+For the real GPC run the server on the GPC machine and check with a browser;
+`scripts/deploy.sh` includes this directory when syncing to `teracloud1`.
