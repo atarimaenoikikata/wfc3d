@@ -15,7 +15,20 @@ const assert = require('assert');
 let rafQueue = [];
 global.requestAnimationFrame = (cb) => { rafQueue.push(cb); return rafQueue.length; };
 global.cancelAnimationFrame = () => {};
-global.window = { devicePixelRatio: 1 };
+global.window = {
+  devicePixelRatio: 1,
+  __listeners: {},
+  addEventListener(t, f, capture) {
+    const key = t + (capture ? ':capture' : '');
+    (this.__listeners[key] = this.__listeners[key] || []).push(f);
+  },
+  removeEventListener(t, f, capture) {
+    const key = t + (capture ? ':capture' : '');
+    const a = this.__listeners[key] || [];
+    const i = a.indexOf(f);
+    if (i >= 0) a.splice(i, 1);
+  },
+};
 
 function makeCanvas() {
   return {
@@ -23,7 +36,9 @@ function makeCanvas() {
     listeners: {},
     addEventListener(t, f) { this.listeners[t] = f; },
     removeEventListener() {},
-    focus() {}, setPointerCapture() {}, releasePointerCapture() {}, remove() {},
+    focus() { global.document.activeElement = this; },
+    blur() { if (global.document.activeElement === this) global.document.activeElement = null; },
+    setPointerCapture() {}, releasePointerCapture() {}, remove() {},
   };
 }
 
@@ -81,6 +96,7 @@ function makeGL() {
 }
 
 global.document = {
+  activeElement: null,
   createElement(tag) {
     if (tag === 'canvas') { const c = makeCanvas(); c.getContext = () => makeGL(); return c; }
     const el = { style: {}, textContent: '', remove() {} };
@@ -178,6 +194,28 @@ check('initial palette colours the vertices', () => {
   for (let i = 0; i < bytes.length; i += 6)
     maxCol = Math.max(maxCol, bytes[i + 3], bytes[i + 4], bytes[i + 5]);
   assert(maxCol > 0, 'vertex colours are all zero (black blocks)');
+});
+
+// 4c. keys pressed while the canvas is focused must not reach JupyterLab
+check('focused canvas swallows notebook shortcut keys', () => {
+  const v = WFC.createViewer(makeContainer(), { height: 400 });
+  // focus the canvas the same way a click does
+  v.canvas.listeners.pointerdown({
+    preventDefault() {}, stopPropagation() {}, pointerId: 1, clientX: 0, clientY: 0,
+  });
+  assert(global.document.activeElement === v.canvas, 'canvas did not take focus');
+  let prevented = 0, stopped = 0;
+  const ev = {
+    key: 'd', ctrlKey: false, metaKey: false, altKey: false,
+    preventDefault() { prevented++; }, stopImmediatePropagation() { stopped++; },
+  };
+  for (const fn of global.window.__listeners['keydown:capture'] || []) fn(ev);
+  assert(prevented === 1 && stopped === 1, `key not swallowed: ${prevented}/${stopped}`);
+  // Escape releases focus so notebook shortcuts work again
+  const esc = { key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} };
+  for (const fn of global.window.__listeners['keydown:capture'] || []) fn(esc);
+  assert(global.document.activeElement !== v.canvas, 'Escape did not blur the canvas');
+  v.dispose();
 });
 
 // 5. neighbour chunk updates remesh the shared border
