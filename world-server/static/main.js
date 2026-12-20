@@ -163,11 +163,11 @@
     },
   };
 
-  const wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') +
-    location.host + '/ws';
+  const wsUrl = new URL('ws', location.href);
+  wsUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const controller = WFCApp.createController({
     WebSocketImpl: window.WebSocket,
-    url: wsUrl,
+    url: wsUrl.href,
     ui,
     viewerFactory(palette, env) {
       viewer = WFC.createViewer(viewEl,

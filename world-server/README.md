@@ -199,7 +199,9 @@ flags/defaults, or use another `--db`.
 
 ## Protocol (version 1)
 
-Endpoint: `/ws`.  The first client frame must be JSON text:
+Endpoint: `ws` relative to the page URL (so the client also works when the
+page is served under a subpath; at the domain root this is `/ws`).  The first
+client frame must be JSON text:
 
 ```json
 {"type":"auth","password":"..."}
