@@ -104,6 +104,9 @@ def parse_args(argv=None):
     ap.add_argument("--reset-db", action="store_true",
                     help="wipe the canonical store before starting and use the CLI "
                          "world settings (or defaults) instead of the stored ones")
+    ap.add_argument("--ephemeral", action="store_true",
+                    help="keep chunks in RAM only: no SQLite DB or other world files "
+                         "are read or written; settings come from CLI/defaults")
     ap.add_argument("--preset", default=None,
                     help="tileset preset: caves|islands|terrain|spires|arches "
                          "(default: stored world, else caves)")
@@ -141,11 +144,18 @@ def main(argv=None) -> int:
         log.warning("WFC_ADMIN_PASSWORD is not set: admin actions (reset/settings/"
                     "shutdown) are disabled")
     db_path = Path(args.db)
-    if args.reset_db:
-        _remove_db_files(db_path)
-        log.warning("--reset-db: wiped %s; starting a fresh world from CLI settings",
-                    db_path)
-    db_meta = None if args.reset_db else read_world_meta(db_path)
+    if args.ephemeral and args.reset_db:
+        log.error("--ephemeral and --reset-db cannot be combined")
+        return 1
+    if args.ephemeral:
+        db_meta = None
+        log.warning("--ephemeral: chunks live in RAM only; no database is read or written")
+    else:
+        if args.reset_db:
+            _remove_db_files(db_path)
+            log.warning("--reset-db: wiped %s; starting a fresh world from CLI settings",
+                        db_path)
+        db_meta = None if args.reset_db else read_world_meta(db_path)
     try:
         world = resolve_world_settings({
             "preset": args.preset, "field": args.field, "seed": args.seed,
@@ -168,7 +178,8 @@ def main(argv=None) -> int:
         preset=world["preset"], field=world["field"], seed=world["seed"],
         solidity=world["solidity"], attempts=world["attempts"],
         view_radius=world["view_radius"], memory_chunks=world["memory_chunks"],
-        lnh_chunks=world["lnh_chunks"], db_path=db_path,
+        lnh_chunks=world["lnh_chunks"], ephemeral=args.ephemeral,
+        db_path=db_path,
         kernel_dir=Path(args.kernel_dir), device=args.device,
         build_kernel=not args.no_build, stats_interval=args.stats_interval,
     )

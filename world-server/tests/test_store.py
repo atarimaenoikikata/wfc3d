@@ -7,7 +7,7 @@ import numpy as np
 from world_server.chunks import tiles_to_voxels
 from world_server.config import Config, resolve_world_settings
 from world_server.settings import apply_patch
-from world_server.store import ChunkStore, StoreError, read_world_meta
+from world_server.store import ChunkStore, MemoryStore, StoreError, read_world_meta
 from tests.fakes import FakeTileset
 
 
@@ -131,6 +131,21 @@ class StoreTests(unittest.TestCase):
             legacy_resolved = resolve_world_settings(empty_cli, legacy_meta)
             self.assertEqual((legacy_resolved["preset"], legacy_resolved["seed"],
                               legacy_resolved["solidity"]), ("spires", 3, 0.35))
+
+    def test_memory_store_roundtrip_and_reset(self):
+        store = MemoryStore()
+        self.assertEqual(store.mode, "memory")
+        self.assertEqual(store.stats(), {"chunks": 0, "payload_bytes": 0, "bytes": 0})
+        first = bytes([1]) * 512
+        self.assertEqual(store.put_tiles((0, 0, 0), first), first)
+        self.assertEqual(store.put_tiles((0, 0, 0), bytes([2]) * 512), first)
+        self.assertEqual(store.get_tiles((0, 0, 0)), first)
+        self.assertTrue(store.has_tiles((0, 0, 0)))
+        self.assertEqual(store.stats()["bytes"], 512)
+        store.reset({"ignored": True}, settings={"ignored": True})
+        self.assertIsNone(store.get_tiles((0, 0, 0)))
+        self.assertEqual(store.stats()["chunks"], 0)
+        store.close()
 
     def test_tiles_to_voxels_layout(self):
         ids = (np.arange(512) % 3).astype(np.uint8)

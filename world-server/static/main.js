@@ -79,7 +79,8 @@
     setWorld(world) {
       worldTitle.textContent = world.preset + ' / ' + world.field;
       worldSub.textContent = 'seed ' + world.seed + ' · view radius ' + world.view_radius +
-        ' · chunk ' + world.chunk_size + '³ voxels';
+        ' · chunk ' + world.chunk_size + '³ voxels' +
+        (world.ephemeral ? ' · ephemeral (RAM only)' : '');
     },
     showLoading(text) {
       if (text) {
@@ -122,11 +123,13 @@
       const set = (id, v) => { $(id).textContent = v; };
       if (!st) {
         for (const id of ['stat-sessions', 'stat-gpc', 'stat-queue', 'stat-generated',
-          'stat-mem', 'stat-cache', 'stat-disk', 'stat-lnh', 'stat-uptime']) set(id, '—');
+          'stat-mem', 'stat-cache', 'stat-storage', 'stat-disk', 'stat-lnh',
+          'stat-uptime']) set(id, '—');
         return;
       }
       const mem = st.memory || {};
       const disk = st.disk || {};
+      const storage = st.storage || {};
       const lnh = st.lnh || {};
       const gen = st.generation || {};
       set('stat-sessions', String((st.server || {}).sessions ?? '—'));
@@ -139,8 +142,16 @@
         ' · ' + WFCApp.formatBytes(mem.bytes));
       set('stat-cache', (mem.hits ?? 0) + ' hit · ' + (mem.misses ?? 0) + ' miss · ' +
         (mem.evictions ?? 0) + ' evict');
-      set('stat-disk', (disk.chunks ?? '—') + ' chunks · ' +
-        WFCApp.formatBytes(disk.total_bytes));
+      if (storage.mode === 'memory') {
+        set('stat-storage', 'memory · ' + (storage.chunks ?? 0) + ' chunks · ' +
+          WFCApp.formatBytes(storage.bytes));
+        set('stat-disk', 'disabled (ephemeral)');
+      } else {
+        set('stat-storage', (storage.mode || 'disk') + ' · ' + (storage.chunks ?? '—') +
+          ' chunks · ' + WFCApp.formatBytes(storage.bytes));
+        set('stat-disk', (disk.chunks ?? '—') + ' chunks · ' +
+          WFCApp.formatBytes(disk.total_bytes));
+      }
       set('stat-lnh', (lnh.chunks ?? '—') + ' / ' + (lnh.limit ?? '—') +
         ' · ' + Number(lnh.cells || 0).toLocaleString() + ' cells');
       set('stat-uptime', WFCApp.formatDuration((st.server || {}).uptime));
@@ -153,8 +164,9 @@
     WebSocketImpl: window.WebSocket,
     url: wsUrl,
     ui,
-    viewerFactory(palette) {
-      viewer = WFC.createViewer(viewEl, { palette, height: window.innerHeight });
+    viewerFactory(palette, env) {
+      viewer = WFC.createViewer(viewEl,
+        Object.assign({ palette, height: window.innerHeight }, env || {}));
       return viewer;
     },
     initialEye: loadEye,

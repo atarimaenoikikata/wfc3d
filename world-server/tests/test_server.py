@@ -454,6 +454,68 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(gen2.calls, [])
                 await user.close()
 
+    async def test_ephemeral_mode_never_touches_disk(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "nested" / "world.sqlite3"
+            cfg = make_config(td, ephemeral=True, db_path=db_path, view_radius=0)
+            gen1 = FakeGenerator()
+            async with run_server(cfg, gen1) as (_http, ws_url, app):
+                self.assertFalse(db_path.exists())
+                self.assertFalse(db_path.parent.exists())
+                user = await connect(ws_url, "secret")
+                seen = await user.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertTrue(seen[-1][1]["world"]["ephemeral"])
+                await user.send({"type": "camera", "chunk": [0, 0, 0]})
+                chunks, _ = await user.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 1 and statuses
+                    and statuses[-1]["pending"] == 0)
+                self.assertEqual(len(chunks[0][1]), 4096)
+                seen = await user.wait_for(
+                    lambda it: (it[0] == "json" and it[1].get("type") == "stats"
+                                and it[1]["storage"]["mode"] == "memory"
+                                and it[1]["storage"]["chunks"] == 1),
+                    timeout=3)
+                st = seen[-1][1]
+                self.assertEqual(st["storage"]["bytes"], 512)
+                self.assertFalse(st["disk"]["enabled"])
+                self.assertEqual(st["disk"]["total_bytes"], 0)
+                self.assertEqual(st["disk"]["chunks"], 0)
+                self.assertFalse(db_path.exists())
+                self.assertFalse(db_path.parent.exists())
+                # Admin reset clears the in-memory canonical store.
+                admin = await connect(ws_url, "admin")
+                await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                await admin.send({"type": "admin", "action": "reset_world"})
+                await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                seen = await admin.wait_for(
+                    lambda it: (it[0] == "json" and it[1].get("type") == "stats"
+                                and it[1]["storage"]["chunks"] == 0),
+                    timeout=3)
+                self.assertEqual(seen[-1][1]["storage"]["mode"], "memory")
+                await admin.close()
+                await user.close()
+                self.assertFalse(db_path.exists())
+
+            # Restart starts empty: nothing was persisted.
+            gen2 = FakeGenerator()
+            async with run_server(cfg, gen2) as (_http, ws_url, _app):
+                user = await connect(ws_url, "secret")
+                await user.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                await user.send({"type": "camera", "chunk": [0, 0, 0]})
+                await user.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 1 and statuses
+                    and statuses[-1]["pending"] == 0)
+                self.assertEqual(gen2.calls, [(0, 0, 0)])
+                self.assertFalse(db_path.exists())
+                self.assertFalse(db_path.parent.exists())
+                await user.close()
+
     async def test_persistence_across_restart(self):
         with tempfile.TemporaryDirectory() as td:
             cfg = make_config(td, view_radius=0)
