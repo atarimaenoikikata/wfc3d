@@ -74,6 +74,10 @@ if _HAS_ANYWIDGET:
         fogNear: env.fogNear,
         fogFar: env.fogFar,
         sky: env.sky,
+        fogColor: env.fogColor,
+        mistLevel: env.mistLevel,
+        mistHeight: env.mistHeight,
+        mistStrength: env.mistStrength,
         drawDistance: env.drawDistance,
       });
       model.set('canvas_id', model.get('canvas_id'));
@@ -169,8 +173,11 @@ if _HAS_ANYWIDGET:
             self.radius = radius
             self.height = height
             self.palette = _palette_list(world.tileset.palette)
-            self.env = {"sky": [0.16, 0.21, 0.29], "fogNear": 70.0, "fogFar": 240.0,
-                        "drawDistance": 7}
+            env = getattr(world.tileset, "env", None) or {
+                "sky": [0.16, 0.21, 0.29], "fogNear": 70.0, "fogFar": 240.0,
+                "drawDistance": 7}
+            self.env = {k: (list(v) if isinstance(v, (list, tuple)) else v)
+                        for k, v in env.items()}
             self._sent: set[tuple[int, int, int]] = set()
             self._pending: dict[str, memoryview] = {}
             self.camera = [0, 0, 0]
@@ -307,9 +314,9 @@ _HTML = """<!doctype html>
 <script>
 const CHUNKS = {chunks};
 const PALETTE = {palette};
-const viewer = WFC.createViewer(document.getElementById('view'), {{
-  palette: PALETTE, height: 700, fogNear: 70, fogFar: 240, drawDistance: 9,
-}});
+const ENV = {env};
+const viewer = WFC.createViewer(document.getElementById('view'),
+  Object.assign({{ palette: PALETTE, height: 700 }}, ENV));
 for (const key of Object.keys(CHUNKS)) {{
   const c = key.split(',').map(Number);
   const bin = atob(CHUNKS[key]);
@@ -337,9 +344,13 @@ def export_html(world, coords, path: str | Path, *, title: str = "WFC voxels",
     payloads = chunk_payloads(world, coords)
     subtitle = subtitle or (f"{len(payloads)} chunks &middot; "
                             f"{world.tileset.n} tiles &middot; generated on the GPC")
+    env = getattr(world.tileset, "env", None) or {
+        "sky": [0.16, 0.21, 0.29], "fogNear": 70.0, "fogFar": 240.0,
+        "drawDistance": 9}
     html = _HTML.format(title=title, subtitle=subtitle, viewer=_viewer_source(),
                         chunks=json.dumps(payloads),
                         palette=json.dumps(_palette_list(world.tileset.palette)),
+                        env=json.dumps(env),
                         eye=", ".join(f"{v:.1f}" for v in eye))
     path = Path(path)
     path.write_text(html)

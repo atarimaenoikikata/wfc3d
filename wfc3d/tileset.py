@@ -25,6 +25,13 @@ AIR = 0
 N_BUCKETS = 16          # density buckets of the prior table
 MAGIC = 0x57464333      # 'WFC3', first word of every request
 
+DEFAULT_ENV = {
+    "sky": [0.16, 0.21, 0.29],
+    "fogNear": 70.0,
+    "fogFar": 240.0,
+    "drawDistance": 7,
+}
+
 
 def _face_voxels(direction: int) -> tuple[int, ...]:
     axis, value = direction // 2, 1 - (direction % 2)
@@ -80,7 +87,7 @@ class Tileset:
     """Tiles, their face sockets and the density prior used at collapse time."""
 
     def __init__(self, tiles, weights=None, *, palette=None,
-                 prior_sharpness: float = 4.0):
+                 prior_sharpness: float = 4.0, env=None):
         if not 1 <= len(tiles) <= 64:
             raise ValueError("1..64 tiles are supported (a domain is a 64-bit mask)")
         self.tiles = list(tiles)
@@ -91,6 +98,7 @@ class Tileset:
         self.base_weights = np.maximum(base, 1e-6)
         self.prior_sharpness = float(prior_sharpness)
         self.palette = palette if palette is not None else default_palette()
+        self.env = dict(env) if env is not None else dict(DEFAULT_ENV)
         self.compat = self._compile_compat()
         self.priors = self._compile_priors()
 
@@ -177,7 +185,8 @@ def sample_patterns(sample: np.ndarray) -> dict[tuple, int]:
 
 
 def from_sample(sample: np.ndarray, *, limit: int = 62, trivial_weight: float = 0.02,
-                palette=None) -> "Tileset":
+                palette=None, prior_sharpness: float = 4.0, env=None,
+                quota_materials=None, weight_adjust=None) -> "Tileset":
     """Tileset learned from a sample volume.
 
     The most frequent patterns of the sample become the tiles.  The two trivial
@@ -185,19 +194,57 @@ def from_sample(sample: np.ndarray, *, limit: int = 62, trivial_weight: float = 
     back with a small weight: they are compatible with everything, so at a
     realistic weight they would win every collapse and the output would be a
     single block of air or stone.
+
+    ``quota_materials`` reserves slots for patterns containing specific
+    materials (e.g. bark in the grove preset) before filling the rest by
+    frequency.  ``weight_adjust(tile, count)`` can rescale the base weights so
+    the density prior can cleanly separate sparse structures from solid ground.
     """
     counts = sample_patterns(sample)
-    ranked = [(k, v) for k, v in counts.items() if k[0] not in (0, 0xFF)]
+    eligible = [(k, v) for k, v in counts.items() if k[0] not in (0, 0xFF)]
+    eligible.sort(key=lambda kv: -kv[1])
+    if quota_materials:
+        selected, seen = [], set()
+        for material, quota in quota_materials.items():
+            have = 0
+            for k, v in eligible:
+                if k in seen or material not in k[1]:
+                    continue
+                selected.append((k, v))
+                seen.add(k)
+                have += 1
+                if have >= quota:
+                    break
+        for k, v in eligible:
+            if len(selected) >= limit:
+                break
+            if k not in seen:
+                selected.append((k, v))
+                seen.add(k)
+        ranked = selected[:limit]
+    else:
+        ranked = eligible[:limit]
     ranked.sort(key=lambda kv: -kv[1])
-    ranked = ranked[:limit]
-    tiles = [Tile(f"p{i}", bits, mats) for i, ((bits, mats), _c) in enumerate(ranked)]
-    weights = [float(c) for _k, c in ranked]
+    tiles = []
+    weights = []
+    for i, ((bits, mats), c) in enumerate(ranked):
+        tile = Tile(f"p{i}", bits, mats)
+        weight = float(c)
+        if weight_adjust is not None:
+            weight = float(weight_adjust(tile, c))
+        tiles.append(tile)
+        weights.append(weight)
     mean = sum(weights) / max(len(weights), 1)
     for name, bits, mats in (("air", 0, (0,) * 8), ("solid", 0xFF, (1,) * 8)):
         if (bits, mats) in counts:
-            tiles.append(Tile(name, bits, mats))
-            weights.append(max(1.0, mean * trivial_weight))
-    return Tileset(tiles, np.array(weights, np.float64), palette=palette)
+            tile = Tile(name, bits, mats)
+            w = max(1.0, mean * trivial_weight)
+            if weight_adjust is not None:
+                w = float(weight_adjust(tile, w))
+            tiles.append(tile)
+            weights.append(w)
+    return Tileset(tiles, np.array(weights, np.float64), palette=palette,
+                   prior_sharpness=prior_sharpness, env=env)
 
 
 def get(name: str, **kw) -> Tileset:
@@ -208,7 +255,15 @@ def get(name: str, **kw) -> Tileset:
     except KeyError:
         raise KeyError(f"unknown preset {name!r}; "
                        f"available: {', '.join(sorted(_samples.SAMPLE_BUILDERS))}") from None
-    return from_sample(builder(**kw))
+    options = dict(getattr(_samples, "PRESET_OPTIONS", {}).get(name, {}))
+    # Sample-shape options and tileset-curation options are both accepted as
+    # keyword arguments to get(); the former go to the builder.
+    sample_keys = {"n", "lattice", "seed", "threshold", "slope", "octaves",
+                   "radius", "flatten", "surface", "relief", "ridge", "width",
+                   "ground", "branch"}
+    sample_kw = {k: options.pop(k) for k in list(options) if k in sample_keys}
+    sample_kw.update(kw)
+    return from_sample(builder(**sample_kw), **options)
 
 
 def default_palette() -> dict[int, tuple[int, int, int]]:
@@ -221,4 +276,6 @@ def default_palette() -> dict[int, tuple[int, int, int]]:
         4: (170, 170, 178),    # chalk
         5: (92, 122, 168),     # cold rock
         6: (188, 148, 96),     # sand
+        7: (38, 56, 68),       # bark
+        8: (54, 112, 78),      # leaf / mossy green
     }

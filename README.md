@@ -1,7 +1,7 @@
 # Бесконечный воксельный мир: Wave Function Collapse на GPC
 
 Процедурная генерация 3D воксельных структур (пещеры, парящие острова, рельеф,
-шпили, арки) методом **Wave Function Collapse**, бесконечных во все шесть
+шпили, арки, лесистые «рощи») методом **Wave Function Collapse**, бесконечных во все шесть
 направлений. Тяжёлая часть — решение системы ограничений и запись состояния
 мира — выполняется на плате **GPC** (TeraCloud / «Леонард Эйлер»), а отрисовка
 идёт на клиенте в браузере (WebGL2) прямо из блокнота Jupyter.
@@ -97,6 +97,9 @@ WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
 # за TLS-прокси
 WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   python3 world-server/server.py --trusted-proxy
+# эфемерный режим: чанки только в RAM, без SQLite и файлов на диске
+WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+  python3 world-server/server.py --allow-insecure --ephemeral
 ```
 
 ## Использование как библиотеки
@@ -107,7 +110,7 @@ from wfc3d.tileset import get as get_tileset
 from wfc3d.world import World, chunks_around
 
 k = Kernel("kernel"); k.build(); k.load()
-ts = get_tileset("caves")            # caves | islands | terrain | spires | arches
+ts = get_tileset("caves")            # caves | islands | terrain | spires | arches | grove
 k.init_tileset(ts)
 world = World(k, ts, seed=42, field="caverns", field_args={"solidity": 0.3})
 world.generate_region(chunks_around((0, 0, 0), 1))
@@ -116,8 +119,10 @@ k.close()
 ```
 
 Параметры: `seed` (детерминизм), `field` (`uniform`, `terrain`, `caverns`,
-`islands`, `spires`) и его аргументы, `max_chunks` (LRU-вытеснение чанков из
-LNH), `attempts` (попыток на ступень лестницы допусков).
+`islands`, `spires`, `canopy`) и его аргументы, `max_chunks` (LRU-вытеснение
+чанков из LNH), `attempts` (попыток на ступень лестницы допусков). Пресет
+`grove` + поле `canopy` дают заросшую лесистую местность: травяные террасы под
+тёмными ветвями/стволами, холодная сине-зелёная палитра и плотный туман.
 
 ## Результаты измерений (одна плата GPC)
 

@@ -26,8 +26,8 @@ kernel/                     GPC software kernel (riscv64 C++)
 wfc3d/                      Python package
   gpc.py                    build/load kernel, ctypes gpc64io wrapper, handlers
   tileset.py                Tile/Tileset, sockets, compat masks, density priors
-  samples.py                periodic voxel samples -> tilesets (5 presets)
-  density.py                target fill-fraction fields (5 fields)
+  samples.py                periodic voxel samples -> tilesets (6 presets incl. grove)
+  density.py                target fill-fraction fields (6 fields incl. canopy)
   reference.py              bit-exact NumPy mirror of the kernel + validators
   world.py                  chunk store, deterministic seeds, LRU eviction
   render.py                 anywidget viewer + standalone HTML export
@@ -139,13 +139,13 @@ from wfc3d.gpc import Kernel
 from wfc3d.tileset import get
 from wfc3d.world import World, chunks_around
 k = Kernel("kernel"); k.build(); k.load()
-ts = get("caves")                 # caves | islands | terrain | spires | arches
+ts = get("caves")                 # caves | islands | terrain | spires | arches | grove
 k.init_tileset(ts)
 w = World(k, ts, seed=42, field="caverns", field_args={"solidity": 0.3})
 w.generate_region(chunks_around((0, 0, 0), 1))
 k.close()
 ```
-Fields: `uniform`, `terrain`, `caverns`, `islands`, `spires`. Chunk generation
+Fields: `uniform`, `terrain`, `caverns`, `islands`, `spires`, `canopy`. Chunk generation
 on one GPC is ~0.25–0.30 s (16^3 voxels), ~1.1k LNH lookups and ~24k
 propagation steps per chunk; kernel RAM ~26 KB / 64 KB.
 

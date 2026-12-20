@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT))
 
 from wfc3d.gpc import Kernel
 from wfc3d.tileset import get as get_tileset
-from wfc3d import reference
+from wfc3d import canopy, reference
 from wfc3d.world import World, chunks_around, chunk_seed
 
 
@@ -53,9 +53,18 @@ def main():
         print(f"GPC vs NumPy reference for chunk {c}: identical={same} "
               f"(GPC tol={res.tolerance}/{res.attempts} attempts, "
               f"reference tol={tol}/{attempt})", flush=True)
+        # 4. bit-exact agreement for canopy_mask (including negative coords)
+        canopy_ok = True
+        for cc in ((0, 0, 0), (-1, 1, -2), (2, 0, 3)):
+            got = k.canopy_mask(*cc, seed)
+            exp = canopy.pack_mask(canopy.compute_codes(*cc, seed))
+            if not np.array_equal(got, exp):
+                print(f"canopy_mask MISMATCH for {cc}", flush=True)
+                canopy_ok = False
+        print(f"GPC vs NumPy canopy_mask: identical={canopy_ok}", flush=True)
         print("lnh cells:", world.lnh_cells(), flush=True)
         print(f"stats: {world.stats}", flush=True)
-        return 0 if (bad == 0 and same) else 1
+        return 0 if (bad == 0 and same and canopy_ok) else 1
     finally:
         k.close()
 
