@@ -47,7 +47,13 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(r.status, 200)
                         text = await r.text()
                         self.assertIn("WFC world", text)
-                        self.assertIn("/static/main.js", text)
+                        # Client asset paths are relative so the page can be
+                        # mounted under a subpath by a reverse proxy.
+                        self.assertIn('href="static/style.css"', text)
+                        self.assertIn('src="viewer.js"', text)
+                        self.assertIn('src="static/app.js"', text)
+                        self.assertIn('src="static/main.js"', text)
+                        self.assertNotIn('="/', text)
                     async with s.get(http + "/healthz") as r:
                         self.assertEqual((await r.json())["ok"], True)
                     async with s.get(http + "/static/app.js") as r:
