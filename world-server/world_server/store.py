@@ -83,7 +83,62 @@ def read_world_meta(path: str | os.PathLike) -> dict | None:
     return {"identity": identity, "settings": settings}
 
 
+class MemoryStore:
+    """Ephemeral canonical store: chunks live only in this process's RAM.
+
+    It implements the same small interface as :class:`ChunkStore`, so the
+    service, scheduler and admin reset code do not need a separate path.  No
+    SQLite connection and no files are created.
+    """
+
+    mode = "memory"
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._chunks: dict[tuple[int, int, int], bytes] = {}
+
+    def get_tiles(self, coords) -> bytes | None:
+        with self._lock:
+            return self._chunks.get(tuple(int(c) for c in coords))
+
+    def has_tiles(self, coords) -> bool:
+        with self._lock:
+            return tuple(int(c) for c in coords) in self._chunks
+
+    def put_tiles(self, coords, tiles: bytes, *, tolerance: int = 0,
+                  attempts: int = 1) -> bytes:
+        key = tuple(int(c) for c in coords)
+        data = bytes(tiles)
+        if len(data) != TILE_COUNT:
+            raise ValueError(f"tiles must be {TILE_COUNT} bytes, got {len(data)}")
+        with self._lock:
+            existing = self._chunks.get(key)
+            if existing is not None:
+                return existing
+            self._chunks[key] = data
+            return data
+
+    def reset(self, world_identity=None, *, settings=None) -> None:
+        with self._lock:
+            self._chunks.clear()
+
+    def stats(self) -> dict:
+        with self._lock:
+            count = len(self._chunks)
+        return {
+            "chunks": count,
+            "payload_bytes": count * TILE_COUNT,
+            "bytes": count * TILE_COUNT,
+        }
+
+    def close(self) -> None:
+        with self._lock:
+            self._chunks.clear()
+
+
 class ChunkStore:
+    mode = "disk"
+
     def __init__(self, path: str | os.PathLike, world_identity: dict, *,
                  settings: dict | None = None):
         self.path = Path(path)

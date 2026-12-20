@@ -95,6 +95,7 @@ class Config:
     view_radius: int = 1
     memory_chunks: int = 2000
     lnh_chunks: int = 2000
+    ephemeral: bool = False
     db_path: Path = dc_field(default_factory=lambda: Path("data/world.sqlite3"))
 
     # GPC worker.
@@ -152,5 +153,6 @@ class Config:
             "view_radius": self.view_radius,
             "memory_chunks": self.memory_chunks,
             "lnh_chunks": self.lnh_chunks,
+            "ephemeral": self.ephemeral,
             "chunk_size": 16,
         }

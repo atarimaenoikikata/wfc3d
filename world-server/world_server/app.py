@@ -17,7 +17,7 @@ from .hub import WorldHub
 from .protocol import (CLOSE_AUTH_FAILED, CLOSE_AUTH_TIMEOUT, CLOSE_BAD_REQUEST,
                        CLOSE_RATE_LIMITED, palette_list)
 from .service import ChunkService
-from .store import ChunkStore
+from .store import ChunkStore, MemoryStore
 
 log = logging.getLogger("world_server.app")
 
@@ -151,8 +151,11 @@ def create_app(config: Config, *, generator=None, tileset=None,
     if tileset is None:
         raise ValueError("tileset is required when a generator is supplied")
 
-    store = ChunkStore(config.db_path, config.world_identity(),
-                       settings=config.persisted_settings())
+    if config.ephemeral:
+        store = MemoryStore()
+    else:
+        store = ChunkStore(config.db_path, config.world_identity(),
+                           settings=config.persisted_settings())
     try:
         service = ChunkService(
             store, generator, tileset,

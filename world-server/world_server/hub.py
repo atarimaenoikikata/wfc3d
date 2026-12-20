@@ -16,6 +16,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 
+from wfc3d.tileset import DEFAULT_ENV
 from wfc3d.world import chunks_around
 
 from .config import Config
@@ -88,6 +89,9 @@ class WorldHub:
         self.service = service
         self.config = config
         self.world_palette = world_palette
+        env = getattr(service.tileset, "env", None) or DEFAULT_ENV
+        self.world_env = {k: (list(v) if isinstance(v, (list, tuple)) else v)
+                          for k, v in env.items()}
         self.tileset_factory = tileset_factory
         self.shutdown_callback = shutdown_callback
         self._maintenance = False
@@ -157,8 +161,7 @@ class WorldHub:
             "admin": session.role == "admin",
             "world": self.config.public_world(),
             "palette": self.world_palette,
-            "env": {"sky": [0.16, 0.21, 0.29], "fogNear": 70.0,
-                    "fogFar": 240.0, "drawDistance": 7},
+            "env": self.world_env,
         }
 
     def send_welcome(self, session: Session) -> None:
@@ -283,6 +286,9 @@ class WorldHub:
 
         self.config = new_config
         self.world_palette = palette_list(self.service.tileset.palette)
+        env = getattr(self.service.tileset, "env", None) or DEFAULT_ENV
+        self.world_env = {k: (list(v) if isinstance(v, (list, tuple)) else v)
+                          for k, v in env.items()}
         self.generated = 0
         self.failed = 0
         self.last_ms = None
@@ -394,7 +400,8 @@ class WorldHub:
                 "sessions": sum(1 for s in self.sessions.values() if not s.closed),
             },
             "memory": self.service.memory_stats(),
-            "disk": self.service.store.stats(),
+            "storage": self.service.storage_stats(),
+            "disk": self.service.disk_stats(),
             "lnh": self.service.lnh_stats(),
             "generation": {
                 "busy": self.inflight is not None,
@@ -480,7 +487,7 @@ class WorldHub:
             self.schedule()
             return
 
-        payload = self.service.payload_from_tiles(tiles)
+        payload = self.service.payload_from_tiles(tiles, coords)
         self.service.cache_put(coords, payload)
         self.service.clear_failed(coords)
         self.last_ms = (time.perf_counter() - t0) * 1000.0

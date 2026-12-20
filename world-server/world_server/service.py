@@ -6,6 +6,8 @@ from collections import OrderedDict
 
 import numpy as np
 
+from wfc3d import canopy as cnp
+
 from .chunks import tiles_to_voxels
 from .protocol import CHUNK_VOXELS
 from .store import ChunkStore
@@ -59,8 +61,26 @@ class ChunkService:
         return dict(self._lnh_snapshot)
 
     # -- payload cache (event-loop thread) ---------------------------------
-    def payload_from_tiles(self, tiles: bytes) -> bytes:
-        return tiles_to_voxels(tiles, self._materials)
+    def _canopy_settings(self) -> tuple[str | None, int]:
+        world = getattr(self.generator, "world", None)
+        if world is not None:
+            return getattr(world, "field", None), int(getattr(world, "seed", 0))
+        return None, 0
+
+    def payload_from_tiles(self, tiles: bytes, coords=None) -> bytes:
+        raw = tiles_to_voxels(tiles, self._materials)
+        field, seed = self._canopy_settings()
+        if coords is not None and field == "canopy":
+            cx, cy, cz = (int(v) for v in coords)
+            world = getattr(self.generator, "world", None)
+            chunk = world.get((cx, cy, cz)) if world is not None else None
+            if chunk is not None and chunk.canopy is not None:
+                codes = cnp.unpack_mask(chunk.canopy)
+            else:
+                codes = cnp.compute_codes(cx, cy, cz, seed)
+            vox = np.frombuffer(raw, dtype=np.uint8).reshape(16, 16, 16)
+            return cnp.apply_overlay(vox, codes).tobytes()
+        return raw
 
     def _cache_put(self, coords, payload: bytes) -> None:
         self._cache[coords] = payload
@@ -85,7 +105,7 @@ class ChunkService:
         tiles = self.store.get_tiles(coords)
         if tiles is None:
             return None
-        payload = self.payload_from_tiles(tiles)
+        payload = self.payload_from_tiles(tiles, coords)
         self._cache_put(coords, payload)
         return payload
 
@@ -98,6 +118,37 @@ class ChunkService:
             "misses": self.memory["misses"],
             "evictions": self.memory["evictions"],
         }
+
+    def storage_stats(self) -> dict:
+        """Canonical store stats, independent of disk vs ephemeral mode."""
+        st = self.store.stats()
+        if self.store.mode == "memory":
+            return {
+                "mode": "memory",
+                "chunks": st["chunks"],
+                "payload_bytes": st["payload_bytes"],
+                "bytes": st["payload_bytes"],
+            }
+        return {
+            "mode": "disk",
+            "chunks": st["chunks"],
+            "payload_bytes": st["payload_bytes"],
+            "bytes": st["total_bytes"],
+        }
+
+    def disk_stats(self) -> dict:
+        if self.store.mode == "memory":
+            return {
+                "enabled": False,
+                "chunks": 0,
+                "payload_bytes": 0,
+                "db_bytes": 0,
+                "wal_bytes": 0,
+                "total_bytes": 0,
+            }
+        st = self.store.stats()
+        st["enabled"] = True
+        return st
 
     # -- admin reset (worker thread) ---------------------------------------
     def reset_blocking(self, config, tileset_factory):

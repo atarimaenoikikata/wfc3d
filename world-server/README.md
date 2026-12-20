@@ -33,6 +33,25 @@ WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   python3 world-server/server.py --trusted-proxy --host 127.0.0.1 --port 8765
 ```
 
+### Ephemeral mode (no disk)
+
+Add `--ephemeral` to keep the whole canonical world in process RAM and never
+open SQLite or create the DB directory/files:
+
+```bash
+WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+  python3 world-server/server.py --allow-insecure --ephemeral
+```
+
+In this mode startup ignores the stored DB (and `--db`), uses CLI flags/defaults
+for the world, and does not read `data/world.sqlite3`.  Admin reset/settings
+still work in memory; shutting down loses all chunks and admin changes.
+Generated chunks stay in the in-memory canonical store until reset/exit, so RAM
+use grows with the number of unique chunks visited.  `--ephemeral` and
+`--reset-db` cannot be combined.  The statistics panel shows storage mode
+`memory`, disk store `disabled (ephemeral)`, and the in-memory canonical chunk
+count/bytes.
+
 Open `http://localhost:8765/` (or the proxy URL).  The user password comes from
 `WFC_SERVER_PASSWORD`, `--password-file FILE`, or `--password` (visible in the
 process list; for tests only).  The separate admin password comes from
@@ -112,8 +131,8 @@ shared world):
 
 | flag | default | meaning |
 |---|---|---|
-| `--preset` | `caves` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`) |
-| `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`) |
+| `--preset` | `caves` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`, `grove`) |
+| `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `canopy`) |
 | `--seed` | `20260214` | world seed |
 | `--solidity` | `0.30` | density field solidity |
 | `--attempts` | `4` | attempts per seam-tolerance step |
@@ -122,6 +141,7 @@ shared world):
 | `--lnh-chunks` | `2000` | chunks kept in GPC LNH as seam constraints (notebook value) |
 | `--db` | `world-server/data/world.sqlite3` | SQLite canonical store |
 | `--reset-db` | off | wipe the store before starting and use CLI settings/defaults |
+| `--ephemeral` | off | keep canonical chunks in RAM only; no DB/files touched |
 | `--kernel-dir` | `kernel/` | kernel sources / image |
 | `--device` | `$GPC_DEVICE` | GPC device path |
 | `--stats-interval` | `1.0` | seconds between statistics broadcasts |
@@ -164,9 +184,11 @@ flags/defaults, or use another `--db`.
   chunks are reported once and skipped for a cooldown instead of spinning.
 - **Stats.**  Every `--stats-interval` seconds (and right after login) clients
   receive sessions, current GPC chunk, queue length, generation counters, RAM
-  cache usage/limit/bytes/hits/misses/evictions, disk chunks/bytes/WAL bytes
-  (collected with a metadata read and file stats; cheap), LNH chunks/limit/cells
-  and uptime.  The page renders these in the statistics panel.
+  cache usage/limit/bytes/hits/misses/evictions, storage mode
+  (`disk`/`memory`) with canonical chunks/bytes, disk chunks/bytes/WAL bytes
+  (zero/disabled in ephemeral mode; collected with a metadata read and file
+  stats; cheap), LNH chunks/limit/cells and uptime.  The page renders these in
+  the statistics panel.
 
 ## Protocol (version 1)
 
@@ -223,8 +245,9 @@ node tests/check_client.js
 The Python tests use a fake generator/tileset (no GPC) and cover auth/TLS gate,
 rate limiting, per-user loading, dedup, RAM cache eviction, disk stats,
 round-robin fairness, failure cooldown, restart persistence, admin reset,
-settings validation/apply, persistence of admin settings across restarts and
-shutdown.  The Node test covers the browser
+settings validation/apply, persistence of admin settings across restarts,
+ephemeral mode (no files created, reset clears memory, restart starts empty)
+and shutdown.  The Node test covers the browser
 controller (auth, admin role/actions, binary chunks, loading text, reconnect,
 shutdown).
 For the real GPC run the server on the GPC machine and check with a browser;
