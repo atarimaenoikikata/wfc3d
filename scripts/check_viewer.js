@@ -56,8 +56,9 @@ let drawCalls = 0;
 function makeGL() {
   const gl = {};
   for (const k of ['VERTEX_SHADER', 'FRAGMENT_SHADER', 'COMPILE_STATUS', 'LINK_STATUS',
-    'DEPTH_TEST', 'CULL_FACE', 'BACK', 'ARRAY_BUFFER', 'STATIC_DRAW',
-    'TRIANGLES', 'UNSIGNED_BYTE', 'COLOR_BUFFER_BIT', 'DEPTH_BUFFER_BIT'])
+    'DEPTH_TEST', 'CULL_FACE', 'BACK', 'BLEND', 'SRC_ALPHA', 'ONE_MINUS_SRC_ALPHA',
+    'ARRAY_BUFFER', 'STATIC_DRAW', 'FLOAT', 'TRIANGLES', 'UNSIGNED_BYTE',
+    'COLOR_BUFFER_BIT', 'DEPTH_BUFFER_BIT'])
     gl[k] = k;
   gl.createShader = () => ({});
   gl.shaderSource = () => {};
@@ -72,6 +73,9 @@ function makeGL() {
   gl.useProgram = () => {};
   gl.getUniformLocation = (p, n) => n;
   gl.enable = () => {};
+  gl.disable = () => {};
+  gl.blendFunc = () => {};
+  gl.depthMask = () => {};
   gl.cullFace = () => {};
   gl.createVertexArray = () => ({});
   gl.deleteVertexArray = () => {};
@@ -229,6 +233,21 @@ check('remesh on neighbour load', () => {
   v.removeChunk(1, 0, 0);
   v.setEye([8, 8, 8]); pump(2);
   assert(v.stats().chunks === 1, 'chunks ' + v.stats().chunks);
+  v.dispose();
+});
+
+check('pending chunks draw placeholder boxes and clear on load', () => {
+  drawCalls = 0;
+  const v = WFC.createViewer(makeContainer(), { height: 400 });
+  v.setPendingChunks([[0, 0, 0], [1, 0, 0]], [0, 0, 0]);
+  v.setEye([8, 8, 8]);
+  pump(2);
+  assert.strictEqual(v.stats().pending, 2, 'pending ' + v.stats().pending);
+  assert(drawCalls >= 2, 'placeholder boxes not drawn: ' + drawCalls);
+  v.setChunk(0, 0, 0, solidChunk());
+  assert.strictEqual(v.stats().pending, 1, 'loaded chunk placeholder not removed');
+  v.setPendingChunks([], null);
+  assert.strictEqual(v.stats().pending, 0, 'pending not cleared');
   v.dispose();
 });
 

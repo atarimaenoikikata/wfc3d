@@ -159,4 +159,6 @@ propagation steps per chunk; kernel RAM ~26 KB / 64 KB.
   via nbconvert on a machine with GPC.
 - Preserve Russian user-facing text in the notebook/README; code comments/docs
   are mostly English.
+- Deploy through `git push`. If you are not ready with a feature yet, commit it
+  to a temporary branch, push that, and check out on the remote.
 - Do not commit `local-notes/` or `gpc-doc/`.

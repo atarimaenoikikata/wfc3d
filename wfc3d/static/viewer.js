@@ -122,6 +122,32 @@ const WFC = (() => {
     fragColor = vec4(mix(baseCol, u_fogColor, f), 1.0);
   }`;
 
+  // Semitransparent gray boxes drawn in place of chunks still waiting for the
+  // server/GPC.  The vertex shader expands a unit cube to a whole chunk.
+  const PENDING_VS = `#version 300 es
+  precision highp float;
+  layout(location=0) in vec3 a_pos;
+  layout(location=1) in float a_shade;
+  uniform vec3 u_origin;
+  uniform float u_voxelScale;
+  uniform mat4 u_viewProj;
+  out float v_shade;
+  void main() {
+    vec3 vp = u_origin + a_pos * 16.0;
+    v_shade = a_shade;
+    gl_Position = u_viewProj * vec4(vp * u_voxelScale, 1.0);
+  }`;
+
+  const PENDING_FS = `#version 300 es
+  precision highp float;
+  in float v_shade;
+  uniform vec3 u_color;
+  uniform float u_alpha;
+  out vec4 fragColor;
+  void main() {
+    fragColor = vec4(u_color * v_shade, u_alpha);
+  }`;
+
   function compile(gl, type, src) {
     const sh = gl.createShader(type);
     gl.shaderSource(sh, src);
@@ -211,6 +237,36 @@ const WFC = (() => {
     const uMistHeight = gl.getUniformLocation(prog, 'u_mistHeight');
     const uMistStrength = gl.getUniformLocation(prog, 'u_mistStrength');
     const uVoxelScale = gl.getUniformLocation(prog, 'u_voxelScale');
+
+    const pendingProg = gl.createProgram();
+    gl.attachShader(pendingProg, compile(gl, gl.VERTEX_SHADER, PENDING_VS));
+    gl.attachShader(pendingProg, compile(gl, gl.FRAGMENT_SHADER, PENDING_FS));
+    gl.linkProgram(pendingProg);
+    if (!gl.getProgramParameter(pendingProg, gl.LINK_STATUS))
+      throw new Error('link: ' + gl.getProgramInfoLog(pendingProg));
+    const puOrigin = gl.getUniformLocation(pendingProg, 'u_origin');
+    const puViewProj = gl.getUniformLocation(pendingProg, 'u_viewProj');
+    const puVoxelScale = gl.getUniformLocation(pendingProg, 'u_voxelScale');
+    const puColor = gl.getUniformLocation(pendingProg, 'u_color');
+    const puAlpha = gl.getUniformLocation(pendingProg, 'u_alpha');
+    const pendingVao = gl.createVertexArray();
+    const pendingBuffer = gl.createBuffer();
+    {
+      const verts = [];
+      for (let f = 0; f < 6; f++) {
+        const F = FACES[f], s = SHADE[f];
+        for (const q of F.q) verts.push(q[0], q[1], q[2], s);
+      }
+      gl.bindVertexArray(pendingVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, pendingBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 16, 12);
+      gl.bindVertexArray(null);
+    }
+
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
@@ -237,6 +293,7 @@ const WFC = (() => {
     // ---- chunk store -----------------------------------------------------
     const chunks = new Map();   // 'cx,cy,cz' -> Uint8Array(4096)
     const meshes = new Map();   // 'cx,cy,cz' -> {vao, buffer, count}
+    const pendingChunks = new Map(); // 'cx,cy,cz' -> 'current' | 'queued'
     const keyOf = (c) => c[0] + ',' + c[1] + ',' + c[2];
     const parseKey = (k) => k.split(',').map(Number);
 
@@ -334,6 +391,7 @@ const WFC = (() => {
     function setChunk(cx, cy, cz, data) {
       const key = keyOf([cx, cy, cz]);
       chunks.set(key, data);
+      pendingChunks.delete(key);
       upload(key);
       remeshNeighbours(cx, cy, cz);
       dirtyView = true;
@@ -342,6 +400,7 @@ const WFC = (() => {
     function removeChunk(cx, cy, cz) {
       const key = keyOf([cx, cy, cz]);
       chunks.delete(key);
+      pendingChunks.delete(key);
       const mesh = meshes.get(key);
       if (mesh) {
         gl.deleteBuffer(mesh.buffer);
@@ -359,6 +418,23 @@ const WFC = (() => {
       }
       meshes.clear();
       chunks.clear();
+      pendingChunks.clear();
+      dirtyView = true;
+    }
+
+    function setPendingChunks(list, current) {
+      pendingChunks.clear();
+      const validCoord = (c) =>
+        Array.isArray(c) && c.length === 3 && c.every(Number.isFinite);
+      const currentKey = validCoord(current) ? keyOf(current) : null;
+      if (Array.isArray(list)) {
+        for (const c of list) {
+          if (!validCoord(c)) continue;
+          const key = keyOf(c);
+          if (chunks.has(key)) continue;
+          pendingChunks.set(key, key === currentKey ? 'current' : 'queued');
+        }
+      }
       dirtyView = true;
     }
 
@@ -551,16 +627,44 @@ const WFC = (() => {
       let faces = 0;
       const sc = CP * opts.voxelScale;
       const lim = (opts.drawDistance || 8) ** 2;
-      for (const [key, mesh] of meshes) {
-        const c = parseKey(key);
+      const inRange = (c) => {
         const dx = (c[0] + 0.5) * sc - eye[0];
         const dy = (c[1] + 0.5) * sc - eye[1];
         const dz = (c[2] + 0.5) * sc - eye[2];
-        if (dx * dx + dy * dy + dz * dz > lim * sc * sc) continue;
+        return dx * dx + dy * dy + dz * dz <= lim * sc * sc;
+      };
+      for (const [key, mesh] of meshes) {
+        const c = parseKey(key);
+        if (!inRange(c)) continue;
         gl.uniform3f(uOrigin, c[0] * CP, c[1] * CP, c[2] * CP);
         gl.bindVertexArray(mesh.vao);
         gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
         faces += mesh.count / 6;
+      }
+
+      if (pendingChunks.size > 0) {
+        gl.useProgram(pendingProg);
+        gl.uniformMatrix4fv(puViewProj, false, vp);
+        gl.uniform1f(puVoxelScale, opts.voxelScale);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+        gl.disable(gl.CULL_FACE);
+        gl.bindVertexArray(pendingVao);
+        for (const [key, kind] of pendingChunks) {
+          const c = parseKey(key);
+          if (!inRange(c)) continue;
+          const generating = kind === 'current';
+          gl.uniform3f(puOrigin, c[0] * CP, c[1] * CP, c[2] * CP);
+          if (generating) gl.uniform3f(puColor, 0.82, 0.82, 0.85);
+          else gl.uniform3f(puColor, 0.62, 0.62, 0.66);
+          gl.uniform1f(puAlpha, generating ? 0.32 : 0.10);
+          gl.drawArrays(gl.TRIANGLES, 0, 36);
+        }
+        gl.bindVertexArray(null);
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+        gl.enable(gl.CULL_FACE);
       }
       gl.bindVertexArray(null);
       lastFaces = faces;
@@ -589,6 +693,7 @@ const WFC = (() => {
       setPalette,
       setChunk,
       removeChunk,
+      setPendingChunks,
       clear,
       cameraChunk,
       setCameraChunkListener(fn) { onCameraChunk = fn; },
@@ -622,7 +727,8 @@ const WFC = (() => {
         lastHud = '';
         updateHud();
       },
-      stats: () => ({ chunks: chunks.size, faces: lastFaces, fps: fpsAvg }),
+      stats: () => ({ chunks: chunks.size, faces: lastFaces, fps: fpsAvg,
+        pending: pendingChunks.size }),
       dispose() {
         cancelAnimationFrame(raf);
         keyTarget.removeEventListener('keydown', onKeyDown, captureKeys);

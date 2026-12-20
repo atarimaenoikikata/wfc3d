@@ -50,12 +50,28 @@ class FakeViewer {
   constructor(palette, env) {
     this.palette = palette; this.env = env; this.chunks = new Map();
     this.eyePos = [16, 20, 16]; this.listener = null; this.clears = 0;
+    this.pending = []; this.current = null; this.pendingCalls = 0;
   }
   setPalette(p) { this.palette = p; }
   setEnvironment(e) { this.env = e; }
-  setChunk(cx, cy, cz, data) { this.chunks.set([cx, cy, cz].join(','), data); }
-  removeChunk(cx, cy, cz) { this.chunks.delete([cx, cy, cz].join(',')); }
-  clear() { this.chunks.clear(); this.clears++; }
+  setChunk(cx, cy, cz, data) {
+    const k = [cx, cy, cz].join(',');
+    this.chunks.set(k, data);
+    this.pending = this.pending.filter((c) => c.join(',') !== k);
+  }
+  removeChunk(cx, cy, cz) {
+    const k = [cx, cy, cz].join(',');
+    this.chunks.delete(k);
+    this.pending = this.pending.filter((c) => c.join(',') !== k);
+  }
+  setPendingChunks(list, current) {
+    this.pending = list.map((c) => c.slice());
+    this.current = current ? current.slice() : null;
+    this.pendingCalls++;
+  }
+  clear() {
+    this.chunks.clear(); this.pending = []; this.current = null; this.clears++;
+  }
   cameraChunk() { return this.eyePos.map((v) => Math.floor(v / 16)); }
   setCameraChunkListener(fn) { this.listener = fn; }
   fireCamera() { if (this.listener) this.listener(this.cameraChunk()); }
@@ -151,6 +167,32 @@ check('status drives loading indicator with current GPC chunk', () => {
     started: null, pending: 0, queue: 0, generated: 4, failed: 0 }));
   assert.strictEqual(ui.calls.loading[ui.calls.loading.length - 1], '');
   assert.strictEqual(controller.loadingText(), '');
+});
+
+check('status drives pending placeholder highlights for generating and queued chunks', () => {
+  const { controller, viewers, ws } = setup();
+  controller.start('pw'); ws().open(); ws().receive(WELCOME);
+  const viewer = viewers[0];
+  ws().receive(JSON.stringify({ type: 'status', busy: true, current: [0, 1, 0],
+    started: 1, pending: 2, pending_chunks: [[0, 1, 0], [2, 0, 0]], queue: 2,
+    generated: 0, failed: 0 }));
+  assert.deepStrictEqual(viewer.pending, [[0, 1, 0], [2, 0, 0]]);
+  assert.deepStrictEqual(viewer.current, [0, 1, 0]);
+  // A chunk that arrives is dropped from the highlight list.
+  ws().receive(makeFrame(0, 1, 0));
+  assert.deepStrictEqual(viewer.pending, [[2, 0, 0]]);
+  // With the GPC idle, all pending chunks are queued (no generating shade).
+  ws().receive(JSON.stringify({ type: 'status', busy: false, current: null,
+    started: null, pending: 1, pending_chunks: [[2, 0, 0]], queue: 1,
+    generated: 1, failed: 0 }));
+  assert.deepStrictEqual(viewer.pending, [[2, 0, 0]]);
+  assert.strictEqual(viewer.current, null);
+  // Fully loaded: no highlights remain.
+  ws().receive(JSON.stringify({ type: 'status', busy: false, current: null,
+    started: null, pending: 0, pending_chunks: [], queue: 0,
+    generated: 1, failed: 0 }));
+  assert.deepStrictEqual(viewer.pending, []);
+  assert.strictEqual(viewer.current, null);
 });
 
 check('binary chunks, stats, removal, camera changes and errors', () => {
