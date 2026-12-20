@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Manage the background WFC world server (start/stop/status/logs).
+
+Examples:
+    WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+        ./world-server/world-server-service start --allow-insecure
+    ./world-server/world-server-service status
+    ./world-server/world-server-service logs
+    ./world-server/world-server-service stop
+
+Arguments after ``start`` are passed through to ``server.py``.
+State and logs live in /tmp/wfc-world-server-<uid>.
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import http.client
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SERVER = HERE / "server.py"
+STATE = Path(os.environ.get(
+    "WFC_SERVICE_STATE", f"/tmp/wfc-world-server-{os.getuid()}"))
+LOG_PATH = STATE / "server.log"
+PROCESS_PATH = STATE / "process.json"
+
+
+def _proc_starttime(pid: int) -> str | None:
+    try:
+        stat = (Path("/proc") / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()
+        if stat[0] == "Z":
+            return None
+        return stat[19]
+    except (OSError, IndexError):
+        return None
+
+
+def _saved() -> dict | None:
+    try:
+        data = json.loads(PROCESS_PATH.read_text())
+        pid = int(data["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    start = _proc_starttime(pid)
+    if start is None or start != str(data.get("start")):
+        return None
+    try:
+        cmdline = (Path("/proc") / str(pid) / "cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return None
+    if str(SERVER).encode() not in cmdline:
+        return None
+    data["pid"] = pid
+    return data
+
+
+def _pid() -> int | None:
+    data = _saved()
+    return None if data is None else int(data["pid"])
+
+
+def _connect_host(host: str) -> str:
+    if host in ("", "0.0.0.0"):
+        return "127.0.0.1"
+    if host in ("::", "[::]"):
+        return "::1"
+    return host
+
+
+def _arg_value(args: list[str], name: str, default: str) -> str:
+    value = default
+    for i, arg in enumerate(args):
+        if arg == name and i + 1 < len(args):
+            value = args[i + 1]
+        elif arg.startswith(name + "="):
+            value = arg.split("=", 1)[1]
+    return value
+
+
+def _health(host: str, port: int) -> dict:
+    conn = http.client.HTTPConnection(_connect_host(host), port, timeout=2)
+    try:
+        conn.request("GET", "/healthz")
+        resp = conn.getresponse()
+        body = resp.read()
+        if resp.status != 200:
+            raise RuntimeError(f"healthz returned HTTP {resp.status}")
+        data = json.loads(body)
+        if not data.get("ok") or data.get("service") != "wfc-world-server":
+            raise RuntimeError("port belongs to another service")
+        return data
+    finally:
+        conn.close()
+
+
+def _check_port_free(host: str, port: int) -> None:
+    try:
+        with socket.create_connection((_connect_host(host), port), timeout=1):
+            raise RuntimeError(
+                f"Port {port} is occupied; stop its owning service explicitly")
+    except ConnectionRefusedError:
+        pass
+
+
+def _start(extra: list[str]) -> None:
+    current = _pid()
+    if current is not None:
+        saved = _saved() or {}
+        print(json.dumps({"running": True, "pid": current,
+                          "port": saved.get("port")}))
+        return
+    PROCESS_PATH.unlink(missing_ok=True)
+    host = _arg_value(extra, "--host", "127.0.0.1")
+    port = int(_arg_value(extra, "--port", "8765"))
+    _check_port_free(host, port)
+    command = [sys.executable, str(SERVER), *extra]
+    with LOG_PATH.open("ab") as log:
+        child = subprocess.Popen(
+            command, cwd=HERE.parent, stdin=subprocess.DEVNULL,
+            stdout=log, stderr=log, start_new_session=True,
+        )
+    start = _proc_starttime(child.pid)
+    if start is None:
+        raise RuntimeError(f"World server failed to start; see {LOG_PATH}")
+    PROCESS_PATH.write_text(json.dumps({
+        "pid": child.pid, "start": start, "host": host, "port": port,
+        "args": extra,
+    }))
+    deadline = time.monotonic() + 120.0
+    while time.monotonic() < deadline:
+        if child.poll() is not None:
+            PROCESS_PATH.unlink(missing_ok=True)
+            raise RuntimeError(
+                f"World server failed to start (exit {child.returncode}); "
+                f"see {LOG_PATH}")
+        try:
+            health = _health(host, port)
+            print(json.dumps({"running": True, "pid": child.pid,
+                              "port": port, "health": health}))
+            return
+        except (OSError, RuntimeError, ValueError):
+            time.sleep(0.1)
+    raise TimeoutError(f"World server startup timed out; see {LOG_PATH}")
+
+
+def _stop() -> None:
+    current = _pid()
+    if current is not None:
+        try:
+            os.kill(current, signal.SIGTERM)
+        except ProcessLookupError:
+            current = None
+        if current is not None:
+            deadline = time.monotonic() + 120.0
+            while _pid() is not None:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(
+                        f"World server did not stop; inspect {LOG_PATH}")
+                time.sleep(0.1)
+    PROCESS_PATH.unlink(missing_ok=True)
+    print("World server stopped")
+
+
+def _status() -> None:
+    saved = _saved()
+    if saved is None:
+        print("World server stopped")
+        return
+    host = str(saved.get("host", "127.0.0.1"))
+    port = int(saved.get("port", 8765))
+    out: dict = {"running": True, "pid": saved["pid"], "port": port}
+    try:
+        out["health"] = _health(host, port)
+    except (OSError, RuntimeError, ValueError) as exc:
+        out["health_error"] = str(exc)
+    print(json.dumps(out))
+
+
+def _logs() -> None:
+    if LOG_PATH.exists():
+        sys.stdout.write(LOG_PATH.read_text(errors="replace"))
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("action", choices=["start", "stop", "status", "logs"])
+    args, extra = ap.parse_known_args(argv)
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    with (STATE / "control.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if args.action == "logs":
+            _logs()
+        elif args.action == "stop":
+            _stop()
+        elif args.action == "status":
+            _status()
+        else:
+            _start(extra)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
