@@ -52,6 +52,21 @@ use grows with the number of unique chunks visited.  `--ephemeral` and
 `memory`, disk store `disabled (ephemeral)`, and the in-memory canonical chunk
 count/bytes.
 
+### Background service helper
+
+`world-server/world-server-service` manages a detached server process, similar
+to `graphdb-service` on the GPC host.  Arguments after `start` are passed
+through to `server.py`; state and logs are kept in
+`/tmp/wfc-world-server-<uid>/` (override with `WFC_SERVICE_STATE`):
+
+```bash
+WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+  ./world-server/world-server-service start --allow-insecure --host 0.0.0.0
+./world-server/world-server-service status
+./world-server/world-server-service logs
+./world-server/world-server-service stop
+```
+
 Open `http://localhost:8765/` (or the proxy URL).  The user password comes from
 `WFC_SERVER_PASSWORD`, `--password-file FILE`, or `--password` (visible in the
 process list; for tests only).  The separate admin password comes from
