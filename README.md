@@ -82,6 +82,21 @@ ssh ... 'cd ~/wfc3d && jupyter nbconvert --to notebook --execute --inplace noteb
 соберёт ядро, загрузит его, сгенерирует мир, покажет превью, интерактивный
 виджет и запишет `results/world.html`.
 
+### Автономный веб-сервер для нескольких пользователей
+
+Каталог `world-server/` — отдельный клиент-серверный вариант без блокнота:
+один процесс владеет GPC и общим миром, пользователи входят по общему паролю
+(первым сообщением WebSocket) и исследуют разные части мира; чанки хранятся в
+SQLite, есть индикатор текущего чанка на GPC и панель статистики. Подробности,
+настройки TLS/reverse proxy и протокол — в `world-server/README.md`.
+
+```bash
+# локально / в доверенной LAN, без TLS
+WFC_SERVER_PASSWORD=secret python3 world-server/server.py --allow-insecure
+# за TLS-прокси
+WFC_SERVER_PASSWORD=secret python3 world-server/server.py --trusted-proxy
+```
+
 ## Использование как библиотеки
 
 ```python

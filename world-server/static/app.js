@@ -1,0 +1,336 @@
+// Browser-side controller for the standalone world server.
+//
+// The controller has no DOM/WebGL dependencies: main.js supplies a WebSocket
+// implementation, a viewer factory and a small UI object.  That keeps the
+// protocol logic testable headlessly under Node (tests/check_client.js).
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.WFCApp = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const CHUNK_HEADER = 16;
+  const CHUNK_BYTES = 16 * 16 * 16;
+  const MAGIC = [0x57, 0x43, 0x48, 0x31]; // "WCH1"
+
+  function keyOf(c) { return c[0] + ',' + c[1] + ',' + c[2]; }
+
+  function validChunk(c) {
+    return Array.isArray(c) && c.length === 3 && c.every(Number.isInteger);
+  }
+
+  // Binary chunk frame: "WCH1" + int32 LE cx,cy,cz + 4096 material bytes.
+  function decodeChunk(buffer) {
+    let u8;
+    if (buffer instanceof Uint8Array) u8 = buffer;
+    else if (ArrayBuffer.isView(buffer))
+      u8 = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    else u8 = new Uint8Array(buffer);
+    if (u8.byteLength < CHUNK_HEADER + CHUNK_BYTES)
+      throw new Error('short chunk frame: ' + u8.byteLength);
+    for (let i = 0; i < 4; i++)
+      if (u8[i] !== MAGIC[i]) throw new Error('bad chunk frame magic');
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const coords = [dv.getInt32(4, true), dv.getInt32(8, true), dv.getInt32(12, true)];
+    const data = u8.slice(CHUNK_HEADER, CHUNK_HEADER + CHUNK_BYTES);
+    return { coords, data };
+  }
+
+  function formatBytes(n) {
+    if (!Number.isFinite(n)) return '—';
+    if (n < 1024) return Math.max(0, Math.round(n)) + ' B';
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    let v = n / 1024, i = 0;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    return (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)) + ' ' + units[i];
+  }
+
+  function formatDuration(seconds) {
+    if (!Number.isFinite(seconds)) return '—';
+    const s = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    if (h) return h + 'h ' + m + 'm';
+    if (m) return m + 'm ' + r + 's';
+    return r + 's';
+  }
+
+  function createController(opts) {
+    const WebSocketImpl = opts.WebSocketImpl;
+    const url = opts.url;
+    const ui = opts.ui || {};
+    const viewerFactory = opts.viewerFactory;
+    const initialEye = opts.initialEye || (() => [8, 26, 8]);
+    const onEye = opts.onEye || (() => {});
+    const setTimer = opts.setTimeout || setTimeout;
+    const clearTimer = opts.clearTimeout || clearTimeout;
+    const baseDelay = opts.reconnectDelayMs !== undefined ? opts.reconnectDelayMs : 1000;
+    const maxDelay = opts.maxReconnectDelayMs !== undefined ? opts.maxReconnectDelayMs : 15000;
+
+    let socket = null;
+    let password = null;
+    let stopped = true;
+    let authenticated = false;
+    let authError = null;
+    let reconnectTimer = null;
+    let reconnectAttempt = 0;
+
+    let viewer = null;
+    let world = null;
+    const loaded = new Set();
+    const errors = new Map();
+    let lastStatus = null;
+    let lastStats = null;
+    let lastSentCamera = null;
+    let lastLoading = null;
+
+    function call(name, ...args) {
+      if (typeof ui[name] === 'function') ui[name](...args);
+    }
+
+    function clearReconnect() {
+      if (reconnectTimer !== null) { clearTimer(reconnectTimer); reconnectTimer = null; }
+    }
+
+    function scheduleReconnect() {
+      if (stopped) return;
+      const delay = Math.min(maxDelay, baseDelay * Math.pow(2, Math.min(reconnectAttempt, 6)));
+      reconnectAttempt++;
+      clearReconnect();
+      reconnectTimer = setTimer(() => {
+        reconnectTimer = null;
+        if (!stopped) connect();
+      }, delay);
+    }
+
+    function connect() {
+      if (stopped) return;
+      let ws;
+      try { ws = new WebSocketImpl(url); }
+      catch (_) { scheduleReconnect(); return; }
+      socket = ws;
+      authenticated = false;
+      authError = null;
+      lastSentCamera = null;
+      ws.binaryType = 'arraybuffer';
+      ws.onopen = () => {
+        if (socket !== ws) return;
+        try { ws.send(JSON.stringify({ type: 'auth', password })); }
+        catch (_) { /* onclose follows */ }
+      };
+      ws.onmessage = (ev) => {
+        if (socket !== ws) return;
+        if (typeof ev.data === 'string') {
+          let msg;
+          try { msg = JSON.parse(ev.data); } catch (_) { return; }
+          handleText(msg);
+        } else {
+          handleBinary(ev.data);
+        }
+      };
+      ws.onerror = () => {};
+      ws.onclose = (ev) => {
+        if (socket !== ws) return;
+        socket = null;
+        authenticated = false;
+        handleClose(ev || {});
+      };
+    }
+
+    function handleClose(ev) {
+      if (stopped) return;
+      const code = Number(ev.code) || 0;
+      if (code === 4401 || code === 4403 || code === 4400 || code === 4408) {
+        stopped = true; password = null; lastLoading = null;
+        call('showLoading', '');
+        call('setConnection', 'offline', 'Disconnected');
+        call('showLogin', authError || (code === 4408
+          ? 'Authentication timed out.' : 'Incorrect password.'));
+        return;
+      }
+      if (code === 4429) {
+        stopped = true; password = null; lastLoading = null;
+        call('showLoading', '');
+        call('setConnection', 'offline', 'Disconnected');
+        call('showLogin', authError || 'Too many failed attempts. Try again later.');
+        return;
+      }
+      lastLoading = null;
+      call('showLoading', '');
+      call('setConnection', 'reconnecting', 'Connection lost — reconnecting…');
+      scheduleReconnect();
+    }
+
+    function handleText(msg) {
+      if (!msg || typeof msg !== 'object') return;
+      switch (msg.type) {
+        case 'welcome': onWelcome(msg); break;
+        case 'status': lastStatus = msg; updateLoading(); break;
+        case 'stats': lastStats = msg; call('renderStats', msg); break;
+        case 'remove': {
+          if (!viewer) break;
+          for (const c of (msg.chunks || [])) {
+            if (!validChunk(c)) continue;
+            viewer.removeChunk(c[0], c[1], c[2]);
+            loaded.delete(keyOf(c));
+          }
+          break;
+        }
+        case 'chunk_error': {
+          if (validChunk(msg.chunk)) {
+            const k = keyOf(msg.chunk);
+            errors.set(k, String(msg.message || 'generation failed'));
+          }
+          call('showToast', 'Chunk (' + (msg.chunk || []).join(', ') + '): ' +
+               (msg.message || 'generation failed'));
+          updateLoading();
+          break;
+        }
+        case 'auth_error':
+          authError = String(msg.message || 'Authentication failed.');
+          break;
+        case 'error':
+          call('showToast', String(msg.message || 'Server error'));
+          break;
+        default: break;
+      }
+    }
+
+    function onWelcome(msg) {
+      authenticated = true;
+      reconnectAttempt = 0;
+      authError = null;
+      lastStatus = null;
+      lastStats = null;
+      loaded.clear();
+      errors.clear();
+      lastSentCamera = null;
+      world = msg.world || {};
+      const env = msg.env || {};
+      let eye;
+      if (viewer) {
+        eye = viewer.eye();
+        viewer.clear();
+        if (msg.palette) viewer.setPalette(msg.palette);
+        viewer.setEnvironment(env);
+      } else {
+        viewer = viewerFactory(msg.palette, env);
+        eye = initialEye(world);
+        viewer.setCameraChunkListener(() => { sendCamera(false); });
+      }
+      viewer.setEye(eye);
+      call('setWorld', world);
+      call('hideLogin');
+      call('setConnection', 'online', 'Connected');
+      updateLoading();
+      sendCamera(true);
+    }
+
+    function handleBinary(buffer) {
+      let frame;
+      try { frame = decodeChunk(buffer); }
+      catch (e) { call('showToast', 'Bad chunk frame: ' + e.message); return; }
+      if (!viewer) return;
+      const c = frame.coords;
+      viewer.setChunk(c[0], c[1], c[2], frame.data);
+      const k = keyOf(c);
+      loaded.add(k);
+      errors.delete(k);
+    }
+
+    function sendCamera(force) {
+      if (!socket || socket.readyState !== 1 || !authenticated || !viewer) return;
+      const c = viewer.cameraChunk();
+      if (!validChunk(c)) return;
+      const k = keyOf(c);
+      if (!force && k === lastSentCamera) return;
+      lastSentCamera = k;
+      const eye = viewer.eye();
+      try {
+        socket.send(JSON.stringify({ type: 'camera', chunk: c, eye }));
+      } catch (_) { return; }
+      onEye(eye, world);
+    }
+
+    function loadingText() {
+      if (!authenticated) return '';
+      const st = lastStatus;
+      if (!st) return 'Waiting for chunks…';
+      const pending = Number(st.pending) || 0;
+      if (pending <= 0) return '';
+      const noun = pending === 1 ? 'chunk' : 'chunks';
+      if (st.busy && Array.isArray(st.current)) {
+        let elapsed = '';
+        if (Number.isFinite(st.started)) {
+          elapsed = ' (' + Math.max(0, Math.floor(Date.now() / 1000 - st.started)) + 's)';
+        }
+        return 'GPC generating chunk (' + st.current.join(', ') + ')' + elapsed +
+               ' · ' + pending + ' ' + noun + ' left';
+      }
+      return 'Waiting for GPC · ' + pending + ' ' + noun + ' left';
+    }
+
+    function updateLoading() {
+      const text = loadingText();
+      if (text === lastLoading) return;
+      lastLoading = text;
+      call('showLoading', text);
+    }
+
+    function start(pw) {
+      if (typeof pw !== 'string' || pw.length === 0) {
+        call('showLogin', 'Enter the password.');
+        return;
+      }
+      clearReconnect();
+      closeSocket();
+      stopped = false;
+      password = pw;
+      reconnectAttempt = 0;
+      authError = null;
+      call('showLogin', '');
+      call('setConnection', 'connecting', 'Connecting…');
+      connect();
+    }
+
+    function closeSocket() {
+      clearReconnect();
+      if (socket) {
+        const ws = socket;
+        socket = null;
+        ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+        try { ws.close(1000, 'bye'); } catch (_) {}
+      }
+      authenticated = false;
+    }
+
+    function stop() {
+      stopped = true;
+      password = null;
+      closeSocket();
+      if (viewer) { try { viewer.clear(); } catch (_) {} }
+      loaded.clear(); errors.clear();
+      lastStatus = null; lastStats = null; lastSentCamera = null; lastLoading = null;
+      call('showLoading', '');
+      call('renderStats', null);
+      call('setConnection', 'offline', 'Disconnected');
+      call('showLogin', '');
+    }
+
+    function dispose() {
+      stopped = true;
+      password = null;
+      closeSocket();
+    }
+
+    return {
+      start, stop, dispose, loadingText,
+      refreshLoading: updateLoading,
+      getState: () => ({
+        authenticated, stopped, loaded: loaded.size, errors: errors.size,
+        world, lastStatus, lastStats, hasViewer: !!viewer,
+      }),
+    };
+  }
+
+  return { createController, decodeChunk, formatBytes, formatDuration, keyOf };
+});

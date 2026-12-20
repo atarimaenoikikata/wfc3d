@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WFC world server</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div id="view" aria-label="Voxel world viewport"></div>
+
+  <div id="world-info" class="panel">
+    <div class="world-line">
+      <strong id="world-title">WFC world</strong>
+      <span id="conn-badge" class="badge" data-state="offline">Disconnected</span>
+    </div>
+    <div id="world-sub" class="muted">Log in to explore the shared world</div>
+    <div id="tls-warning" class="warn hidden">No TLS: password and chunks are sent in clear text.</div>
+  </div>
+
+  <aside id="stats-panel" class="panel" aria-label="Server statistics">
+    <div class="panel-title">Server statistics</div>
+    <dl>
+      <dt>Sessions</dt><dd id="stat-sessions">—</dd>
+      <dt>GPC now</dt><dd id="stat-gpc">—</dd>
+      <dt>Queue</dt><dd id="stat-queue">—</dd>
+      <dt>Generated</dt><dd id="stat-generated">—</dd>
+      <dt>RAM cache</dt><dd id="stat-mem">—</dd>
+      <dt>Cache hits</dt><dd id="stat-cache">—</dd>
+      <dt>Disk store</dt><dd id="stat-disk">—</dd>
+      <dt>LNH state</dt><dd id="stat-lnh">—</dd>
+      <dt>Uptime</dt><dd id="stat-uptime">—</dd>
+    </dl>
+    <button id="disconnect" type="button" class="link-button hidden">Disconnect</button>
+  </aside>
+
+  <div id="loading" class="loading hidden" role="status" aria-live="polite">
+    <span class="spinner" aria-hidden="true"></span>
+    <span id="loading-text"></span>
+  </div>
+
+  <div id="toast" class="toast hidden" role="alert"></div>
+
+  <div id="login" class="overlay">
+    <form id="login-form" class="card" autocomplete="off">
+      <h1>WFC world</h1>
+      <p class="muted">One shared voxel world, generated on the GPC. Enter the shared password to explore it.</p>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+      <button id="login-submit" type="submit">Enter world</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </div>
+
+  <script src="/viewer.js"></script>
+  <script src="/static/app.js"></script>
+  <script src="/static/main.js"></script>
+</body>
+</html>

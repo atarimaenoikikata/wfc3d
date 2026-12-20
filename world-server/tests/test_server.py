@@ -1,0 +1,298 @@
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+
+import aiohttp
+from aiohttp import WSMsgType, WSServerHandshakeError
+
+from tests.fakes import FakeGenerator, WSClient, run_server
+from wfc3d.world import chunks_around
+from world_server.config import Config
+from world_server.protocol import (CLOSE_AUTH_FAILED, CLOSE_AUTH_TIMEOUT,
+                                   CLOSE_BAD_REQUEST, CLOSE_RATE_LIMITED)
+
+
+def make_config(tmpdir, **kw):
+    base = dict(
+        password="secret", allow_insecure=True, db_path=Path(tmpdir) / "world.sqlite3",
+        view_radius=0, stats_interval=0.05, failure_cooldown=30.0,
+        memory_chunks=2000, lnh_chunks=2000,
+    )
+    base.update(kw)
+    return Config(**base)
+
+
+async def connect(url, password="secret", **kw):
+    session = aiohttp.ClientSession()
+    ws = await session.ws_connect(url, **kw)
+    client = WSClient(ws)
+    client.session = session
+    if password is not None:
+        await client.auth(password)
+    return client
+
+
+class ServerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_http_and_auth_flow(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, auth_timeout=0.15, auth_max_failures=2,
+                              auth_lockout=5.0)
+            async with run_server(cfg, FakeGenerator()) as (http, ws_url, _app):
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(http + "/") as r:
+                        self.assertEqual(r.status, 200)
+                        text = await r.text()
+                        self.assertIn("WFC world", text)
+                        self.assertIn("/static/main.js", text)
+                    async with s.get(http + "/healthz") as r:
+                        self.assertEqual((await r.json())["ok"], True)
+                    async with s.get(http + "/static/app.js") as r:
+                        self.assertEqual(r.status, 200)
+                        self.assertIn("createController", await r.text())
+                    async with s.get(http + "/static/secret.txt") as r:
+                        self.assertEqual(r.status, 404)
+                    async with s.get(http + "/viewer.js") as r:
+                        self.assertEqual(r.status, 200)
+                        self.assertIn("createViewer", await r.text())
+
+                # First message must be auth.
+                c = await connect(ws_url, password=None)
+                await c.send({"type": "camera", "chunk": [0, 0, 0]})
+                seen = await c.wait_for(lambda it: it[0] == "close")
+                self.assertEqual(seen[0][1]["type"], "auth_error")
+                self.assertEqual(seen[-1][1][0], CLOSE_BAD_REQUEST)
+                self.assertFalse(any(k == "chunk" for k, _ in seen))
+                await c.session.close()
+
+                # Silent socket times out before receiving any data.
+                c = await connect(ws_url, password=None)
+                seen = await c.wait_for(lambda it: it[0] == "close", timeout=3)
+                self.assertEqual(seen[0][1]["type"], "auth_error")
+                self.assertEqual(seen[-1][1][0], CLOSE_AUTH_TIMEOUT)
+                await c.session.close()
+
+                # Wrong password, then rate limit.
+                for expected_code in (CLOSE_AUTH_FAILED, CLOSE_AUTH_FAILED):
+                    c = await connect(ws_url, password="wrong")
+                    seen = await c.wait_for(lambda it: it[0] == "close")
+                    self.assertEqual(seen[0][1]["type"], "auth_error")
+                    self.assertEqual(seen[-1][1][0], expected_code)
+                    self.assertFalse(any(k == "chunk" for k, _ in seen))
+                    await c.session.close()
+                c = await connect(ws_url, password="secret")
+                seen = await c.wait_for(lambda it: it[0] == "close")
+                self.assertEqual(seen[-1][1][0], CLOSE_RATE_LIMITED)
+                await c.session.close()
+
+    async def test_tls_gate_and_trusted_proxy(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, allow_insecure=False, trusted_proxy=False)
+            async with run_server(cfg, FakeGenerator()) as (_http, ws_url, _app):
+                async with aiohttp.ClientSession() as s:
+                    with self.assertRaises(WSServerHandshakeError) as cm:
+                        await s.ws_connect(ws_url)
+                    self.assertEqual(cm.exception.status, 403)
+                    # Behind a TLS-terminating proxy that sets X-Forwarded-Proto.
+                    cfg.trusted_proxy = True
+                    ws = await s.ws_connect(ws_url, headers={"X-Forwarded-Proto": "https"})
+                    c = WSClient(ws)
+                    await c.auth()
+                    seen = await c.wait_for(
+                        lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                    self.assertEqual(seen[-1][1]["world"]["preset"], "caves")
+                    await c.close()
+
+    async def test_view_loading_stats_cache_and_disk(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, view_radius=1, memory_chunks=30, lnh_chunks=3)
+            gen = FakeGenerator(lnh_chunks=3, delay=0.003)
+            region = set(chunks_around((0, 0, 0), 1))
+            self.assertEqual(len(region), 27)
+            async with run_server(cfg, gen) as (_http, ws_url, _app):
+                a = await connect(ws_url)
+                seen = await a.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertEqual(seen[-1][1]["palette"][1], [190, 90, 60])
+                await a.send({"type": "camera", "chunk": [0, 0, 0], "eye": [8, 26, 8]})
+
+                chunks, statuses = await a.collect_until(
+                    lambda chunks, statuses, last: (
+                        len(chunks) == 27
+                        and statuses and statuses[-1]["pending"] == 0
+                        and statuses[-1]["busy"] is False
+                    )
+                )
+                got = {c[0] for c in chunks}
+                self.assertEqual(got, region)
+                self.assertTrue(all(len(c[1]) == 4096 for c in chunks))
+                # The loading indicator can name the chunk the GPC is solving.
+                busy = [s for s in statuses if s["busy"]]
+                self.assertTrue(busy)
+                self.assertEqual(busy[0]["current"], [0, 0, 0])
+                self.assertGreater(busy[0]["pending"], 0)
+                self.assertEqual(len(gen.calls), 27)
+                self.assertEqual(set(gen.calls), region)
+
+                # Stats eventually show bounded RAM/LNH and all 27 chunks on disk.
+                stats_seen = await a.wait_for(
+                    lambda it: (it[0] == "json" and it[1].get("type") == "stats"
+                                and it[1]["disk"]["chunks"] == 27),
+                    timeout=3,
+                )
+                st = stats_seen[-1][1]
+                self.assertEqual(st["memory"]["chunks"], 27)
+                self.assertEqual(st["memory"]["limit"], 30)
+                self.assertEqual(st["memory"]["evictions"], 0)
+                self.assertEqual(st["memory"]["hits"], 0)
+                self.assertEqual(st["disk"]["chunks"], 27)
+                self.assertGreater(st["disk"]["total_bytes"], 0)
+                self.assertLessEqual(st["lnh"]["chunks"], 3)
+                self.assertEqual(st["lnh"]["limit"], 3)
+                self.assertEqual(st["generation"]["generated"], 27)
+                self.assertEqual(st["server"]["sessions"], 1)
+
+                # A second user at the same place gets everything from cache/disk.
+                b = await connect(ws_url)
+                await b.wait_for(lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                await b.send({"type": "camera", "chunk": [0, 0, 0]})
+                bchunks, bstat = await b.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 27 and statuses
+                    and statuses[-1]["pending"] == 0
+                )
+                self.assertEqual({c[0] for c in bchunks}, region)
+                self.assertEqual(len(gen.calls), 27)
+                # B's view was served from the hot RAM cache.
+                hit_seen = await b.wait_for(
+                    lambda it: (it[0] == "json" and it[1].get("type") == "stats"
+                                and it[1]["memory"]["hits"] >= 27),
+                    timeout=3,
+                )
+                self.assertEqual(hit_seen[-1][1]["server"]["sessions"], 2)
+
+                # Moving away removes old client chunks and generates a new region.
+                await a.send({"type": "camera", "chunk": [10, 0, 0]})
+                removed = set()
+                achunks, astat = [], []
+                while True:
+                    kind, data = await a.receive()
+                    if kind == "json" and data.get("type") == "remove":
+                        removed.update(tuple(c) for c in data["chunks"])
+                    elif kind == "chunk":
+                        achunks.append(data)
+                    elif kind == "json" and data.get("type") == "status":
+                        astat.append(data)
+                        if (len(achunks) == 27 and data["pending"] == 0
+                                and data["busy"] is False):
+                            break
+                self.assertEqual(removed, region)
+                self.assertEqual({c[0] for c in achunks}, set(chunks_around((10, 0, 0), 1)))
+                calls_after_new = len(gen.calls)
+                self.assertEqual(calls_after_new, 54)
+                ev_seen = await a.wait_for(
+                    lambda it: (it[0] == "json" and it[1].get("type") == "stats"
+                                and it[1]["disk"]["chunks"] == 54),
+                    timeout=3,
+                )
+                ev = ev_seen[-1][1]
+                self.assertEqual(ev["memory"]["chunks"], 30)
+                self.assertGreaterEqual(ev["memory"]["evictions"], 24)
+
+                # Going back is served from disk; nothing is regenerated.
+                await a.send({"type": "camera", "chunk": [0, 0, 0]})
+                achunks, astat = [], []
+                while True:
+                    kind, data = await a.receive()
+                    if kind == "chunk":
+                        achunks.append(data)
+                    elif kind == "json" and data.get("type") == "status":
+                        astat.append(data)
+                        if (len(achunks) == 27 and data["pending"] == 0
+                                and data["busy"] is False):
+                            break
+                self.assertEqual({c[0] for c in achunks}, region)
+                self.assertEqual(len(gen.calls), calls_after_new)
+
+                await a.close()
+                await b.close()
+
+    async def test_round_robin_fairness_and_failure_cooldown(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, view_radius=1, stats_interval=0.05)
+            gen = FakeGenerator(delay=0.03, fail={(5, 0, 0)})
+            async with run_server(cfg, gen) as (_http, ws_url, _app):
+                a = await connect(ws_url)
+                await a.wait_for(lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                await a.send({"type": "camera", "chunk": [0, 0, 0]})
+                b = await connect(ws_url)
+                await b.wait_for(lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                await b.send({"type": "camera", "chunk": [10, 0, 0]})
+
+                areg = set(chunks_around((0, 0, 0), 1))
+                breg = set(chunks_around((10, 0, 0), 1))
+                ac, _ = await a.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 27 and statuses
+                    and statuses[-1]["pending"] == 0 and statuses[-1]["busy"] is False)
+                bc, _ = await b.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 27 and statuses
+                    and statuses[-1]["pending"] == 0 and statuses[-1]["busy"] is False)
+                self.assertEqual({c[0] for c in ac}, areg)
+                self.assertEqual({c[0] for c in bc}, breg)
+                # From the moment both users are waiting, jobs alternate between
+                # their regions (A may have completed a few jobs before B joined).
+                first_b = next(i for i, c in enumerate(gen.calls) if c in breg)
+                tail = gen.calls[first_b:first_b + 8]
+                self.assertEqual(len(tail), 8)
+                for i, c in enumerate(tail):
+                    self.assertIn(c, breg if i % 2 == 0 else areg)
+
+                # A failed chunk is reported once, does not spin, and does not
+                # keep the loading indicator alive forever.
+                c = await connect(ws_url)
+                await c.wait_for(lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                await c.send({"type": "camera", "chunk": [5, 0, 0]})
+                seen = await c.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "status"
+                    and it[1]["failed"] >= 1 and it[1]["busy"] is False
+                    and it[1]["pending"] == 0)
+                errs = [d for k, d in seen if k == "json" and d.get("type") == "chunk_error"]
+                self.assertEqual(len(errs), 1)
+                self.assertEqual(errs[0]["chunk"], [5, 0, 0])
+                st = [d for k, d in seen if k == "json" and d.get("type") == "status"][-1]
+                self.assertEqual(st["pending"], 0)
+                await asyncio.sleep(0.1)
+                self.assertEqual(gen.calls.count((5, 0, 0)), 1)
+                await c.close()
+                await a.close()
+                await b.close()
+
+    async def test_persistence_across_restart(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, view_radius=0)
+            gen1 = FakeGenerator()
+            async with run_server(cfg, gen1) as (_http, ws_url, _app):
+                a = await connect(ws_url)
+                await a.wait_for(lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                await a.send({"type": "camera", "chunk": [2, 0, 0]})
+                chunks, _ = await a.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 1 and statuses
+                    and statuses[-1]["pending"] == 0)
+                first = chunks[0]
+                self.assertEqual(gen1.calls, [(2, 0, 0)])
+                await a.close()
+
+            gen2 = FakeGenerator()
+            async with run_server(cfg, gen2) as (_http, ws_url, _app):
+                a = await connect(ws_url)
+                await a.wait_for(lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                await a.send({"type": "camera", "chunk": [2, 0, 0]})
+                chunks, _ = await a.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 1 and statuses
+                    and statuses[-1]["pending"] == 0)
+                self.assertEqual(chunks[0], first)
+                self.assertEqual(gen2.calls, [])
+                await a.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

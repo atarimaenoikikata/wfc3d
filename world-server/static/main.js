@@ -1,0 +1,151 @@
+// Browser bootstrap: wires the DOM UI to the headless controller in app.js and
+// the WebGL renderer from wfc3d/static/viewer.js.
+(function () {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const viewEl = $('view');
+  const loginEl = $('login');
+  const loginForm = $('login-form');
+  const loginError = $('login-error');
+  const passwordEl = $('password');
+  const submitBtn = $('login-submit');
+  const disconnectBtn = $('disconnect');
+  const connBadge = $('conn-badge');
+  const worldTitle = $('world-title');
+  const worldSub = $('world-sub');
+  const tlsWarning = $('tls-warning');
+  const loadingEl = $('loading');
+  const loadingText = $('loading-text');
+  const toastEl = $('toast');
+
+  let viewer = null;
+  let toastTimer = 0;
+
+  function fitView() {
+    const h = window.innerHeight + 'px';
+    viewEl.style.height = h;
+    viewEl.style.minHeight = h;
+  }
+  fitView();
+  window.addEventListener('resize', fitView);
+
+  if (location.protocol !== 'https:') tlsWarning.classList.remove('hidden');
+
+  function eyeKey(world) {
+    return 'wfc-eye:' + [world.preset, world.field, world.seed,
+      world.solidity, world.attempts].join('|');
+  }
+  function loadEye(world) {
+    try {
+      const v = JSON.parse(localStorage.getItem(eyeKey(world)) || 'null');
+      if (Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)) return v;
+    } catch (_) {}
+    return [8, 26, 8];
+  }
+  function saveEye(eye, world) {
+    if (!world || !world.preset) return;
+    try {
+      localStorage.setItem(eyeKey(world),
+        JSON.stringify(eye.map((v) => Math.round(Number(v) * 100) / 100)));
+    } catch (_) {}
+  }
+
+  const ui = {
+    showLogin(message) {
+      loginEl.classList.remove('hidden');
+      loginError.textContent = message || '';
+      submitBtn.disabled = false;
+      if (message) {
+        passwordEl.value = '';
+        passwordEl.focus();
+      }
+    },
+    hideLogin() {
+      loginEl.classList.add('hidden');
+      loginError.textContent = '';
+      passwordEl.value = '';
+    },
+    setConnection(state, text) {
+      connBadge.dataset.state = state;
+      connBadge.textContent = text;
+      submitBtn.disabled = state === 'connecting';
+      if (state === 'online') disconnectBtn.classList.remove('hidden');
+      else if (state === 'offline') disconnectBtn.classList.add('hidden');
+    },
+    setWorld(world) {
+      worldTitle.textContent = world.preset + ' / ' + world.field;
+      worldSub.textContent = 'seed ' + world.seed + ' · view radius ' + world.view_radius +
+        ' · chunk ' + world.chunk_size + '³ voxels';
+    },
+    showLoading(text) {
+      if (text) {
+        loadingText.textContent = text;
+        loadingEl.classList.remove('hidden');
+      } else {
+        loadingEl.classList.add('hidden');
+      }
+    },
+    showToast(message) {
+      toastEl.textContent = message;
+      toastEl.classList.remove('hidden');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 5000);
+    },
+    renderStats(st) {
+      const set = (id, v) => { $(id).textContent = v; };
+      if (!st) {
+        for (const id of ['stat-sessions', 'stat-gpc', 'stat-queue', 'stat-generated',
+          'stat-mem', 'stat-cache', 'stat-disk', 'stat-lnh', 'stat-uptime']) set(id, '—');
+        return;
+      }
+      const mem = st.memory || {};
+      const disk = st.disk || {};
+      const lnh = st.lnh || {};
+      const gen = st.generation || {};
+      set('stat-sessions', String((st.server || {}).sessions ?? '—'));
+      set('stat-gpc', gen.busy && Array.isArray(gen.current)
+        ? '(' + gen.current.join(', ') + ')' : 'idle');
+      set('stat-queue', String(gen.queue ?? '—'));
+      set('stat-generated', (gen.generated ?? 0) + ' ok · ' + (gen.failed ?? 0) + ' failed' +
+        (Number.isFinite(gen.last_ms) ? ' · last ' + Math.round(gen.last_ms) + ' ms' : ''));
+      set('stat-mem', (mem.chunks ?? '—') + ' / ' + (mem.limit ?? '—') +
+        ' · ' + WFCApp.formatBytes(mem.bytes));
+      set('stat-cache', (mem.hits ?? 0) + ' hit · ' + (mem.misses ?? 0) + ' miss · ' +
+        (mem.evictions ?? 0) + ' evict');
+      set('stat-disk', (disk.chunks ?? '—') + ' chunks · ' +
+        WFCApp.formatBytes(disk.total_bytes));
+      set('stat-lnh', (lnh.chunks ?? '—') + ' / ' + (lnh.limit ?? '—') +
+        ' · ' + Number(lnh.cells || 0).toLocaleString() + ' cells');
+      set('stat-uptime', WFCApp.formatDuration((st.server || {}).uptime));
+    },
+  };
+
+  const wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') +
+    location.host + '/ws';
+  const controller = WFCApp.createController({
+    WebSocketImpl: window.WebSocket,
+    url: wsUrl,
+    ui,
+    viewerFactory(palette) {
+      viewer = WFC.createViewer(viewEl, { palette, height: window.innerHeight });
+      return viewer;
+    },
+    initialEye: loadEye,
+    onEye: saveEye,
+  });
+  window.__wfcController = controller;
+
+  loginForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    controller.start(passwordEl.value);
+  });
+  disconnectBtn.addEventListener('click', () => {
+    controller.stop();
+    passwordEl.focus();
+  });
+  // Refresh the elapsed seconds in the loading indicator without waiting for
+  // the next server status message.
+  setInterval(() => controller.refreshLoading(), 500);
+  window.addEventListener('beforeunload', () => controller.dispose());
+})();
