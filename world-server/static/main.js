@@ -166,7 +166,7 @@
     ui,
     viewerFactory(palette, env) {
       viewer = WFC.createViewer(viewEl,
-        Object.assign({ palette, height: window.innerHeight }, env || {}));
+        Object.assign({ palette, height: window.innerHeight, pointerLock: true }, env || {}));
       return viewer;
     },
     initialEye: loadEye,
