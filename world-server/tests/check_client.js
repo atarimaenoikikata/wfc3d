@@ -28,7 +28,12 @@ function makeTimers() {
     list,
     setTimeout(fn, ms) { const t = { fn, ms, cancelled: false }; list.push(t); return t; },
     clearTimeout(t) { if (t) t.cancelled = true; },
-    run() { const t = list.shift(); if (t && !t.cancelled) t.fn(); },
+    run() {
+      while (list.length) {
+        const t = list.shift();
+        if (!t.cancelled) { t.fn(); return; }
+      }
+    },
     pending() { return list.filter((t) => !t.cancelled).length; },
   };
 }
@@ -81,7 +86,7 @@ class FakeViewer {
 
 function makeUI() {
   const calls = { login: [], hideLogin: 0, conn: [], world: [], loading: [], stats: [],
-    toast: [], admin: [], adminResult: [] };
+    ping: [], toast: [], admin: [], adminResult: [] };
   return {
     calls,
     showLogin(m) { calls.login.push(m || ''); },
@@ -92,6 +97,7 @@ function makeUI() {
     showAdminResult(m) { calls.adminResult.push(m); },
     showLoading(t) { calls.loading.push(t); },
     renderStats(s) { calls.stats.push(s); },
+    renderPing(ms) { calls.ping.push(ms); },
     showToast(m) { calls.toast.push(m); },
   };
 }
@@ -101,13 +107,16 @@ function setup() {
   const timers = makeTimers();
   const ui = makeUI();
   const viewers = [];
+  const clock = { now: 0 };
   const controller = App.createController({
     WebSocketImpl: FakeWS, url: 'ws://test/ws', ui, setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout, reconnectDelayMs: 100, maxReconnectDelayMs: 400,
+    now: () => clock.now,
     viewerFactory: (palette, env) => { const v = new FakeViewer(palette, env); viewers.push(v); return v; },
     initialEye: () => [8, 26, 8],
   });
-  return { controller, timers, ui, viewers, ws: () => FakeWS.instances[FakeWS.instances.length - 1] };
+  return { controller, timers, ui, viewers, clock,
+    ws: () => FakeWS.instances[FakeWS.instances.length - 1] };
 }
 
 const WELCOME = JSON.stringify({
@@ -214,6 +223,30 @@ check('binary chunks, stats, removal, camera changes and errors', () => {
   ws().receive(JSON.stringify({ type: 'chunk_error', chunk: [2, 1, 0], message: 'boom' }));
   assert(ui.calls.toast[ui.calls.toast.length - 1].includes('boom'));
   assert.strictEqual(controller.getState().errors, 1);
+});
+
+check('ping runs every 2s and reports average RTT of last 3 pongs', () => {
+  const { controller, ui, timers, ws, clock } = setup();
+  controller.start('pw'); ws().open(); ws().receive(WELCOME);
+  const pings = () => ws().sent.filter((m) => m.type === 'ping').length;
+  assert.strictEqual(pings(), 0, 'ping sent before interval');
+  assert.strictEqual(timers.list.find((t) => !t.cancelled).ms, 2000);
+  timers.run();
+  assert.strictEqual(pings(), 1);
+  clock.now += 100; ws().receive(JSON.stringify({ type: 'pong' }));
+  assert.strictEqual(controller.getState().pingMs, 100);
+  timers.run();
+  assert.strictEqual(pings(), 2);
+  clock.now += 50; ws().receive(JSON.stringify({ type: 'pong' }));
+  assert.strictEqual(controller.getState().pingMs, 75);
+  timers.run();
+  clock.now += 150; ws().receive(JSON.stringify({ type: 'pong' }));
+  assert.strictEqual(controller.getState().pingMs, 100);
+  timers.run();
+  clock.now += 300; ws().receive(JSON.stringify({ type: 'pong' }));
+  assert.deepStrictEqual(controller.getState().pingSamples, [50, 150, 300]);
+  assert(Math.abs(controller.getState().pingMs - 500 / 3) < 1e-9);
+  assert(Math.abs(ui.calls.ping[ui.calls.ping.length - 1] - 500 / 3) < 1e-9);
 });
 
 check('auth failure stops and returns to login without reconnecting', () => {

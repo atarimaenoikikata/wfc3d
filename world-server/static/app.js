@@ -12,6 +12,8 @@
   const CHUNK_HEADER = 16;
   const CHUNK_BYTES = 16 * 16 * 16;
   const MAGIC = [0x57, 0x43, 0x48, 0x31]; // "WCH1"
+  const PING_INTERVAL_MS = 2000;
+  const PING_SAMPLES = 3;
 
   function keyOf(c) { return c[0] + ',' + c[1] + ',' + c[2]; }
 
@@ -63,6 +65,8 @@
     const onEye = opts.onEye || (() => {});
     const setTimer = opts.setTimeout || setTimeout;
     const clearTimer = opts.clearTimeout || clearTimeout;
+    const now = opts.now || (() => (typeof performance !== 'undefined' && performance.now
+      ? performance.now() : Date.now()));
     const baseDelay = opts.reconnectDelayMs !== undefined ? opts.reconnectDelayMs : 1000;
     const maxDelay = opts.maxReconnectDelayMs !== undefined ? opts.maxReconnectDelayMs : 15000;
 
@@ -73,6 +77,10 @@
     let authError = null;
     let reconnectTimer = null;
     let reconnectAttempt = 0;
+    let pingTimer = null;
+    const pendingPings = [];
+    const pingTimes = [];
+    let lastPingMs = null;
 
     let viewer = null;
     let world = null;
@@ -90,6 +98,47 @@
 
     function clearReconnect() {
       if (reconnectTimer !== null) { clearTimer(reconnectTimer); reconnectTimer = null; }
+    }
+
+    function clearPingTimer() {
+      if (pingTimer !== null) { clearTimer(pingTimer); pingTimer = null; }
+    }
+
+    function resetPing(notify) {
+      clearPingTimer();
+      pendingPings.length = 0;
+      pingTimes.length = 0;
+      lastPingMs = null;
+      if (notify) call('renderPing', null);
+    }
+
+    function startPing() {
+      clearPingTimer();
+      pingTimer = setTimer(pingTick, PING_INTERVAL_MS);
+    }
+
+    function pingTick() {
+      pingTimer = null;
+      if (socket && socket.readyState === 1 && authenticated) {
+        const sent = now();
+        pendingPings.push(sent);
+        if (pendingPings.length > 8) pendingPings.shift();
+        try { socket.send(JSON.stringify({ type: 'ping' })); }
+        catch (_) { pendingPings.pop(); }
+      }
+      if (!stopped && authenticated) {
+        pingTimer = setTimer(pingTick, PING_INTERVAL_MS);
+      }
+    }
+
+    function onPong() {
+      if (pendingPings.length === 0) return;
+      const sent = pendingPings.shift();
+      const rtt = Math.max(0, now() - sent);
+      pingTimes.push(rtt);
+      if (pingTimes.length > PING_SAMPLES) pingTimes.shift();
+      lastPingMs = pingTimes.reduce((a, b) => a + b, 0) / pingTimes.length;
+      call('renderPing', lastPingMs);
     }
 
     function scheduleReconnect() {
@@ -133,6 +182,7 @@
         if (socket !== ws) return;
         socket = null;
         authenticated = false;
+        resetPing(true);
         handleClose(ev || {});
       };
     }
@@ -177,6 +227,7 @@
         }
         case 'status': lastStatus = msg; updateLoading(); applyPending(); break;
         case 'stats': lastStats = msg; call('renderStats', msg); break;
+        case 'pong': onPong(); break;
         case 'remove': {
           if (!viewer) break;
           for (const c of (msg.chunks || [])) {
@@ -213,6 +264,7 @@
           lastStatus = null; lastStats = null; lastLoading = null;
           call('showLoading', '');
           call('renderStats', null);
+          call('renderPing', null);
           call('setAdmin', false, null);
           call('setConnection', 'offline', 'Server stopped');
           call('showLogin', message);
@@ -253,6 +305,8 @@
       call('setAdmin', isAdmin, world);
       call('hideLogin');
       call('setConnection', 'online', 'Connected');
+      resetPing(true);
+      startPing();
       updateLoading();
       applyPending();
       sendCamera(true);
@@ -345,6 +399,7 @@
 
     function closeSocket() {
       clearReconnect();
+      resetPing(false);
       if (socket) {
         const ws = socket;
         socket = null;
@@ -365,6 +420,7 @@
       call('showLoading', '');
       call('setAdmin', false, null);
       call('renderStats', null);
+      call('renderPing', null);
       call('setConnection', 'offline', 'Disconnected');
       call('showLogin', '');
     }
@@ -390,6 +446,7 @@
       getState: () => ({
         authenticated, stopped, loaded: loaded.size, errors: errors.size,
         world, lastStatus, lastStats, hasViewer: !!viewer, admin: isAdmin,
+        pingMs: lastPingMs, pingSamples: pingTimes.slice(),
       }),
     };
   }
