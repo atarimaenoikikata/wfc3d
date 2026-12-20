@@ -166,6 +166,7 @@ const WFC = (() => {
     opts.fov = num(opts.fov, 1.15);
     opts.drawDistance = num(opts.drawDistance, 8);
     opts.height = num(opts.height, 520);
+    const pointerLockEnabled = opts.pointerLock === true;
 
     const canvas = document.createElement('canvas');
     canvas.tabIndex = 0;
@@ -183,7 +184,9 @@ const WFC = (() => {
     hud.style.cssText = 'position:absolute;left:8px;bottom:6px;font:11px/1.45 ui-monospace,monospace;' +
       'color:#cfe3ff;background:rgba(8,12,20,.55);padding:6px 8px;border-radius:6px;' +
       'pointer-events:none;white-space:pre';
-    hud.textContent = 'click: capture keys   drag: look   WASD: move   Q/E: up/down   wheel: speed   shift: faster   Esc: release';
+    hud.textContent = pointerLockEnabled
+      ? 'click: capture mouse   WASD: move   Q/E: up/down   wheel: speed   shift: faster   Esc: release'
+      : 'click: capture keys   drag: look   WASD: move   Q/E: up/down   wheel: speed   shift: faster   Esc: release';
     container.appendChild(hud);
 
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
@@ -368,16 +371,42 @@ const WFC = (() => {
     let lastCamChunk = null;
     let onCameraChunk = null;
 
+    const doc = typeof document !== 'undefined' ? document : null;
+    const isLocked = () => !!doc && doc.pointerLockElement === canvas;
+    let locked = false;
+    function requestLock() {
+      if (!pointerLockEnabled || isLocked()) return;
+      if (typeof canvas.requestPointerLock !== 'function') return;
+      try {
+        const p = canvas.requestPointerLock();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
+    }
+    function onPointerLockChange() {
+      const nowLocked = isLocked();
+      if (nowLocked === locked) return;
+      locked = nowLocked;
+      last = null;
+      keys.clear();
+      canvas.style.cursor = locked ? 'none' : 'grab';
+    }
+    if (pointerLockEnabled && doc && doc.addEventListener) {
+      doc.addEventListener('pointerlockchange', onPointerLockChange);
+    }
+
     canvas.addEventListener('pointerdown', (e) => {
       if (e.preventDefault) e.preventDefault();
       if (e.stopPropagation) e.stopPropagation();
       canvas.focus();
+      if (pointerLockEnabled) requestLock();
+      if (isLocked()) return;
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       canvas.style.cursor = 'grabbing';
       last = [e.clientX, e.clientY];
     });
     let last = null;
     canvas.addEventListener('pointermove', (e) => {
+      if (isLocked()) return;
       if (!last) return;
       if (e.stopPropagation) e.stopPropagation();
       yaw -= (e.clientX - last[0]) * 0.005;
@@ -386,9 +415,17 @@ const WFC = (() => {
       last = [e.clientX, e.clientY];
       dirtyView = true;
     });
+    // Pointer lock reports raw mouse deltas through mousemove, not pointermove.
+    canvas.addEventListener('mousemove', (e) => {
+      if (!isLocked()) return;
+      yaw -= (e.movementX || 0) * 0.005;
+      pitch += (e.movementY || 0) * 0.005;
+      pitch = Math.max(-1.5, Math.min(1.5, pitch));
+      dirtyView = true;
+    });
     const endDrag = (e) => {
       last = null;
-      canvas.style.cursor = 'grab';
+      if (!isLocked()) canvas.style.cursor = 'grab';
       try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
     };
     canvas.addEventListener('pointerup', endDrag);
@@ -415,7 +452,13 @@ const WFC = (() => {
     const onKeyDown = (e) => {
       if (!hasFocus()) return;
       const k = String(e.key || '').toLowerCase();
-      if (k === 'escape') { canvas.blur(); return; }
+      if (k === 'escape') {
+        if (isLocked() && doc && typeof doc.exitPointerLock === 'function') {
+          try { doc.exitPointerLock(); } catch (_) {}
+        }
+        canvas.blur();
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       stopKey(e);
       keys.add(k);
@@ -586,6 +629,11 @@ const WFC = (() => {
         keyTarget.removeEventListener('keyup', onKeyUp, captureKeys);
         if (typeof window !== 'undefined' && window.removeEventListener)
           window.removeEventListener('blur', onWindowBlur);
+        if (pointerLockEnabled && doc && doc.removeEventListener)
+          doc.removeEventListener('pointerlockchange', onPointerLockChange);
+        if (isLocked() && doc && typeof doc.exitPointerLock === 'function') {
+          try { doc.exitPointerLock(); } catch (_) {}
+        }
         clear();
         canvas.remove();
         hud.remove();
