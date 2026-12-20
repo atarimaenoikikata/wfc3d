@@ -150,6 +150,26 @@ class ChunkService:
         st["enabled"] = True
         return st
 
+    # -- live runtime settings ---------------------------------------------
+    def set_lnh_limit_blocking(self, lnh_chunks: int) -> None:
+        """Change the LNH retention limit on the worker thread (no reset)."""
+        limit = max(1, int(lnh_chunks))
+        fn = getattr(self.generator, "set_lnh_limit", None)
+        if fn is not None:
+            fn(limit)
+        else:
+            self.generator.lnh_limit = limit
+        self._lnh_snapshot = self._safe_lnh_stats()
+
+    def apply_runtime_config(self, config) -> None:
+        """Apply view/storage limits without touching canonical chunks."""
+        self.memory_limit = int(config.memory_chunks)
+        while len(self._cache) > self.memory_limit:
+            self._cache.popitem(last=False)
+            self.memory["evictions"] += 1
+        self.store.update_settings(config.persisted_settings())
+        self._lnh_snapshot = self._safe_lnh_stats()
+
     # -- admin reset (worker thread) ---------------------------------------
     def reset_blocking(self, config, tileset_factory):
         """Apply ``config`` to the GPC + store and drop all cached state.

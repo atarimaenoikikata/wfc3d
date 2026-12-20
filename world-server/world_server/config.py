@@ -1,6 +1,7 @@
 """Server and world configuration."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field as dc_field
 from pathlib import Path
 
@@ -13,7 +14,7 @@ WORLD_DEFAULTS = {
     "seed": 20260214,
     "solidity": 0.30,
     "attempts": 4,
-    "view_radius": 1,
+    "view_radius": 1.0,
     "memory_chunks": 2000,
     "lnh_chunks": 2000,
 }
@@ -92,7 +93,7 @@ class Config:
     attempts: int = 4
 
     # View and storage limits.
-    view_radius: int = 1
+    view_radius: float = 1.0
     memory_chunks: int = 2000
     lnh_chunks: int = 2000
     ephemeral: bool = False
@@ -112,7 +113,7 @@ class Config:
         self.seed = int(self.seed)
         self.solidity = float(self.solidity)
         self.attempts = int(self.attempts)
-        self.view_radius = int(self.view_radius)
+        self.view_radius = float(self.view_radius)
         self.memory_chunks = int(self.memory_chunks)
         self.lnh_chunks = int(self.lnh_chunks)
         self.db_path = Path(self.db_path)
@@ -121,8 +122,9 @@ class Config:
             raise ValueError("a server password is required")
         if self.admin_password and self.admin_password == self.password:
             raise ValueError("the admin password must differ from the user password")
-        if self.view_radius < 0 or self.view_radius > 6:
-            raise ValueError("view_radius must be between 0 and 6")
+        if (not math.isfinite(self.view_radius)
+                or self.view_radius < 0 or self.view_radius > 6):
+            raise ValueError("view_radius must be a number between 0 and 6")
         if self.memory_chunks < 1:
             raise ValueError("memory_chunks must be at least 1")
         if self.lnh_chunks < 1:

@@ -56,9 +56,9 @@ def apply_patch(config: Config, patch) -> Config:
                 raise ValueError("attempts must be an integer in [1, 32]")
             updates[key] = value
         elif key == "view_radius":
-            if not _is_int(value) or not (0 <= value <= 6):
-                raise ValueError("view_radius must be an integer in [0, 6]")
-            updates[key] = value
+            if not _is_number(value) or not (0.0 <= float(value) <= 6.0):
+                raise ValueError("view_radius must be a number in [0, 6]")
+            updates[key] = float(value)
         elif key in ("memory_chunks", "lnh_chunks"):
             if not _is_int(value) or not (1 <= value <= 10_000_000):
                 raise ValueError(f"{key} must be an integer in [1, 10000000]")

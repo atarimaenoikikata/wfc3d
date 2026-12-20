@@ -46,6 +46,19 @@ class GpcGenerator:
         )
         self.lnh_limit = int(lnh_chunks)
 
+    def set_lnh_limit(self, lnh_chunks: int) -> None:
+        """Change LNH retention in place, evicting oldest chunks if needed."""
+        limit = max(1, int(lnh_chunks))
+        self.world.max_chunks = limit
+        while len(self.world) > limit:
+            old, _chunk = self.world._chunks.popitem(last=False)
+            self.world.stats["evicted"] += 1
+            try:
+                self.world.kernel.delete_chunk(*old)
+            except Exception:
+                pass
+        self.lnh_limit = limit
+
     def lnh_stats(self) -> dict:
         n = len(self.world)
         return {"chunks": n, "limit": self.lnh_limit, "cells": n * 512}

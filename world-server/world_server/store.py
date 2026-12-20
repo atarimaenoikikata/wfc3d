@@ -118,6 +118,10 @@ class MemoryStore:
             self._chunks[key] = data
             return data
 
+    def update_settings(self, settings: dict) -> None:
+        # Ephemeral store: settings live in the hub/config, nothing persisted.
+        pass
+
     def reset(self, world_identity=None, *, settings=None) -> None:
         with self._lock:
             self._chunks.clear()
@@ -270,6 +274,19 @@ class ChunkStore:
                 self._set_meta("chunk_count", str(count + 1))
                 self._conn.execute("COMMIT")
                 return data
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def update_settings(self, settings: dict) -> None:
+        """Persist updated runtime settings without touching canonical chunks."""
+        data = _dumps(settings)
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._settings = data
+                self._set_meta("settings", data)
+                self._conn.execute("COMMIT")
             except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
