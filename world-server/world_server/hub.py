@@ -614,6 +614,7 @@ class WorldHub:
             tiles = await loop.run_in_executor(
                 self.executor, self.service.generate_blocking, coords
             )
+            payload = self.service.payload_from_tiles(tiles, coords)
         except Exception as exc:
             self.inflight = None
             self.inflight_started = None
@@ -630,7 +631,6 @@ class WorldHub:
             self.schedule()
             return
 
-        payload = self.service.payload_from_tiles(tiles, coords)
         self.service.cache_put(coords, payload)
         self.service.clear_failed(coords)
         self.last_ms = (time.perf_counter() - t0) * 1000.0
