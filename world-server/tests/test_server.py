@@ -9,9 +9,10 @@ from aiohttp import WSMsgType, WSServerHandshakeError
 from tests.fakes import FakeGenerator, WSClient, run_server
 from wfc3d.world import chunks_around
 from world_server.app import HUB_KEY, SERVICE_KEY
-from world_server.config import Config
+from world_server.config import Config, resolve_world_settings
 from world_server.protocol import (CLOSE_AUTH_FAILED, CLOSE_AUTH_TIMEOUT,
                                    CLOSE_BAD_REQUEST, CLOSE_RATE_LIMITED)
+from world_server.store import read_world_meta
 
 
 def make_config(tmpdir, **kw):
@@ -393,6 +394,64 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.5)
                 self.assertEqual(shutdown_calls, [True])
                 await admin.close()
+                await user.close()
+
+    async def test_admin_settings_persist_across_restart(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, view_radius=0, stats_interval=0.05)
+            new_settings = {
+                "preset": "islands", "field": "terrain", "seed": 99,
+                "solidity": 0.4, "attempts": 2, "view_radius": 0,
+                "memory_chunks": 7, "lnh_chunks": 3,
+            }
+            gen1 = FakeGenerator()
+            async with run_server(cfg, gen1) as (_http, ws_url, _app):
+                admin = await connect(ws_url, "admin")
+                await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": new_settings})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertTrue(seen[-1][1]["ok"])
+                await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                user = await connect(ws_url, "secret")
+                await user.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                await user.send({"type": "camera", "chunk": [0, 0, 0]})
+                chunks, _ = await user.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 1 and statuses
+                    and statuses[-1]["pending"] == 0)
+                first = chunks[0]
+                await user.close()
+                await admin.close()
+
+            meta = read_world_meta(cfg.db_path)
+            self.assertEqual(meta["settings"], new_settings)
+            empty_cli = {k: None for k in new_settings}
+            resolved = resolve_world_settings(empty_cli, meta)
+            self.assertEqual(resolved, new_settings)
+
+            # Restart with the same command line (no world flags): the stored
+            # admin settings are resumed and the stored chunk is served as-is.
+            cfg2 = make_config(td, **resolved)
+            gen2 = FakeGenerator()
+            async with run_server(cfg2, gen2) as (_http, ws_url, _app):
+                user = await connect(ws_url, "secret")
+                seen = await user.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                world = seen[-1][1]["world"]
+                self.assertEqual(world["preset"], "islands")
+                self.assertEqual(world["field"], "terrain")
+                self.assertEqual(world["seed"], 99)
+                self.assertEqual(world["lnh_chunks"], 3)
+                await user.send({"type": "camera", "chunk": [0, 0, 0]})
+                chunks, _ = await user.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 1 and statuses
+                    and statuses[-1]["pending"] == 0)
+                self.assertEqual(chunks[0], first)
+                self.assertEqual(gen2.calls, [])
                 await user.close()
 
     async def test_persistence_across_restart(self):

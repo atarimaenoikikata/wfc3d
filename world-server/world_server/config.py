@@ -4,6 +4,70 @@ from __future__ import annotations
 from dataclasses import dataclass, field as dc_field
 from pathlib import Path
 
+# Settings that define a world and can be changed by the admin panel.  They are
+# persisted in the SQLite store so a restart without world flags resumes the
+# world the admin configured.
+WORLD_DEFAULTS = {
+    "preset": "caves",
+    "field": "caverns",
+    "seed": 20260214,
+    "solidity": 0.30,
+    "attempts": 4,
+    "view_radius": 1,
+    "memory_chunks": 2000,
+    "lnh_chunks": 2000,
+}
+GENERATION_KEYS = ("preset", "field", "seed", "solidity", "attempts")
+RUNTIME_KEYS = ("view_radius", "memory_chunks", "lnh_chunks")
+WORLD_KEYS = GENERATION_KEYS + RUNTIME_KEYS
+
+
+def world_identity_for(settings: dict) -> dict:
+    """The part of the settings that determines canonical chunk contents."""
+    s = {**WORLD_DEFAULTS, **settings}
+    return {
+        "preset": s["preset"],
+        "field": s["field"],
+        "seed": int(s["seed"]),
+        "field_args": {"solidity": float(s["solidity"])},
+        "attempts": int(s["attempts"]),
+    }
+
+
+def resolve_world_settings(cli: dict, db_meta: dict | None) -> dict:
+    """Merge explicit CLI world flags with the settings stored in the DB.
+
+    * No DB yet: built-in defaults + CLI flags.
+    * DB exists, no generation flags on the CLI: resume the DB world settings,
+      with optional runtime-limit overrides (view radius / RAM / LNH).
+    * DB exists and generation flags are given: they must describe the same
+      world as the DB (otherwise the DB must be wiped with --reset-db).
+    """
+    cli = {k: cli.get(k) for k in WORLD_KEYS}
+    if db_meta is None:
+        return {k: (cli[k] if cli[k] is not None else WORLD_DEFAULTS[k])
+                for k in WORLD_KEYS}
+    db_settings = {**WORLD_DEFAULTS,
+                   **{k: v for k, v in db_meta.get("settings", {}).items()
+                      if k in WORLD_KEYS}}
+    db_identity = db_meta.get("identity") or world_identity_for(db_settings)
+    gen_cli = {k: cli[k] for k in GENERATION_KEYS if cli[k] is not None}
+    if gen_cli:
+        candidate = {**db_settings, **gen_cli}
+        if world_identity_for(candidate) != db_identity:
+            raise ValueError(
+                "the database belongs to a different world configuration "
+                f"({db_identity}); start without world flags to resume it, pass "
+                "matching flags, or use --reset-db to wipe it and start fresh"
+            )
+        base = candidate
+    else:
+        base = db_settings
+    for k in RUNTIME_KEYS:
+        if cli[k] is not None:
+            base[k] = cli[k]
+    return base
+
 
 @dataclass
 class Config:
@@ -73,13 +137,10 @@ class Config:
 
     def world_identity(self) -> dict:
         """Everything that determines which canonical chunks this DB holds."""
-        return {
-            "preset": self.preset,
-            "field": self.field,
-            "seed": self.seed,
-            "field_args": self.field_args,
-            "attempts": self.attempts,
-        }
+        return world_identity_for(self.persisted_settings())
+
+    def persisted_settings(self) -> dict:
+        return {k: getattr(self, k) for k in WORLD_KEYS}
 
     def public_world(self) -> dict:
         return {

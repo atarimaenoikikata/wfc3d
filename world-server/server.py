@@ -24,7 +24,16 @@ for p in (str(ROOT), str(HERE)):
 from aiohttp import web  # noqa: E402
 
 from world_server.app import create_app  # noqa: E402
-from world_server.config import Config  # noqa: E402
+from world_server.config import Config, resolve_world_settings  # noqa: E402
+from world_server.store import read_world_meta  # noqa: E402
+
+
+def _remove_db_files(path: Path) -> None:
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            Path(str(path) + suffix).unlink()
+        except FileNotFoundError:
+            pass
 
 
 def _read_password(args) -> str:
@@ -92,20 +101,27 @@ def parse_args(argv=None):
                          "TLS is required unless --allow-insecure is also set")
     ap.add_argument("--db", default=str(HERE / "data" / "world.sqlite3"),
                     help="SQLite canonical chunk store")
-    ap.add_argument("--preset", default="caves",
-                    help="tileset preset: caves|islands|terrain|spires|arches")
-    ap.add_argument("--field", default="caverns",
-                    help="density field: uniform|terrain|caverns|islands|spires")
-    ap.add_argument("--seed", type=int, default=20260214)
-    ap.add_argument("--solidity", type=float, default=0.30)
-    ap.add_argument("--attempts", type=int, default=4)
-    ap.add_argument("--view-radius", type=int, default=1,
-                    help="chunk radius generated around each camera (default 1 = 27 chunks)")
-    ap.add_argument("--memory-chunks", type=int, default=2000,
-                    help="hot chunk payloads kept in server RAM (default 2000)")
-    ap.add_argument("--lnh-chunks", type=int, default=2000,
-                    help="chunks kept in GPC LNH as seam constraints (default 2000, "
-                         "matching the notebook)")
+    ap.add_argument("--reset-db", action="store_true",
+                    help="wipe the canonical store before starting and use the CLI "
+                         "world settings (or defaults) instead of the stored ones")
+    ap.add_argument("--preset", default=None,
+                    help="tileset preset: caves|islands|terrain|spires|arches "
+                         "(default: stored world, else caves)")
+    ap.add_argument("--field", default=None,
+                    help="density field: uniform|terrain|caverns|islands|spires "
+                         "(default: stored world, else caverns)")
+    ap.add_argument("--seed", type=int, default=None,
+                    help="world seed (default: stored world, else 20260214)")
+    ap.add_argument("--solidity", type=float, default=None,
+                    help="density field solidity (default: stored world, else 0.30)")
+    ap.add_argument("--attempts", type=int, default=None,
+                    help="attempts per seam-tolerance step (default: stored world, else 4)")
+    ap.add_argument("--view-radius", type=int, default=None,
+                    help="chunk radius around each camera (default: stored, else 1 = 27 chunks)")
+    ap.add_argument("--memory-chunks", type=int, default=None,
+                    help="hot chunk payloads kept in server RAM (default: stored, else 2000)")
+    ap.add_argument("--lnh-chunks", type=int, default=None,
+                    help="chunks kept in GPC LNH as seam constraints (default: stored, else 2000)")
     ap.add_argument("--kernel-dir", default=str(ROOT / "kernel"))
     ap.add_argument("--device", default=os.environ.get("GPC_DEVICE"))
     ap.add_argument("--no-build", action="store_true",
@@ -124,14 +140,35 @@ def main(argv=None) -> int:
     if not admin_password:
         log.warning("WFC_ADMIN_PASSWORD is not set: admin actions (reset/settings/"
                     "shutdown) are disabled")
+    db_path = Path(args.db)
+    if args.reset_db:
+        _remove_db_files(db_path)
+        log.warning("--reset-db: wiped %s; starting a fresh world from CLI settings",
+                    db_path)
+    db_meta = None if args.reset_db else read_world_meta(db_path)
+    try:
+        world = resolve_world_settings({
+            "preset": args.preset, "field": args.field, "seed": args.seed,
+            "solidity": args.solidity, "attempts": args.attempts,
+            "view_radius": args.view_radius, "memory_chunks": args.memory_chunks,
+            "lnh_chunks": args.lnh_chunks,
+        }, db_meta)
+    except ValueError as exc:
+        log.error("startup failed: %s", exc)
+        return 1
+    if db_meta is not None:
+        log.info("resuming stored world settings: %s/%s seed=%s solidity=%s attempts=%s "
+                 "radius=%s memory=%s lnh=%s", world["preset"], world["field"],
+                 world["seed"], world["solidity"], world["attempts"],
+                 world["view_radius"], world["memory_chunks"], world["lnh_chunks"])
     config = Config(
         host=args.host, port=args.port, password=_read_password(args),
         admin_password=admin_password,
         allow_insecure=args.allow_insecure, trusted_proxy=args.trusted_proxy,
-        preset=args.preset, field=args.field, seed=args.seed,
-        solidity=args.solidity, attempts=args.attempts,
-        view_radius=args.view_radius, memory_chunks=args.memory_chunks,
-        lnh_chunks=args.lnh_chunks, db_path=Path(args.db),
+        preset=world["preset"], field=world["field"], seed=world["seed"],
+        solidity=world["solidity"], attempts=world["attempts"],
+        view_radius=world["view_radius"], memory_chunks=world["memory_chunks"],
+        lnh_chunks=world["lnh_chunks"], db_path=db_path,
         kernel_dir=Path(args.kernel_dir), device=args.device,
         build_kernel=not args.no_build, stats_interval=args.stats_interval,
     )

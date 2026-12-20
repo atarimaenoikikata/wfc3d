@@ -5,9 +5,9 @@ from pathlib import Path
 import numpy as np
 
 from world_server.chunks import tiles_to_voxels
-from world_server.config import Config
+from world_server.config import Config, resolve_world_settings
 from world_server.settings import apply_patch
-from world_server.store import ChunkStore, StoreError
+from world_server.store import ChunkStore, StoreError, read_world_meta
 from tests.fakes import FakeTileset
 
 
@@ -66,18 +66,71 @@ class StoreTests(unittest.TestCase):
     def test_store_reset_clears_chunks_and_identity(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "w.sqlite3"
-            store = ChunkStore(path, {"seed": 1})
+            store = ChunkStore(path, {"seed": 1}, settings={"seed": 1, "preset": "caves"})
             store.put_tiles((0, 0, 0), bytes([1]) * 512)
-            store.reset({"seed": 2})
+            new_settings = {"preset": "islands", "field": "terrain", "seed": 2,
+                            "solidity": 0.4, "attempts": 2, "view_radius": 0,
+                            "memory_chunks": 7, "lnh_chunks": 3}
+            store.reset({"preset": "islands", "field": "terrain", "seed": 2,
+                         "field_args": {"solidity": 0.4}, "attempts": 2},
+                        settings=new_settings)
             self.assertEqual(store.stats()["chunks"], 0)
             self.assertIsNone(store.get_tiles((0, 0, 0)))
+            meta = read_world_meta(path)
+            self.assertEqual(meta["settings"], new_settings)
+            self.assertEqual(meta["identity"]["preset"], "islands")
             store.put_tiles((0, 0, 0), bytes([2]) * 512)
             store.close()
-            store = ChunkStore(path, {"seed": 2})
+            store = ChunkStore(path, {"preset": "islands", "field": "terrain", "seed": 2,
+                                      "field_args": {"solidity": 0.4}, "attempts": 2})
             self.assertEqual(store.get_tiles((0, 0, 0)), bytes([2]) * 512)
             store.close()
             with self.assertRaises(StoreError):
                 ChunkStore(path, {"seed": 1})
+
+    def test_restart_settings_resolution(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "w.sqlite3"
+            cfg = Config(password="u", admin_password="a", preset="arches",
+                         field="uniform", seed=7, solidity=0.45, attempts=2,
+                         view_radius=3, memory_chunks=11, lnh_chunks=5,
+                         db_path=path)
+            store = ChunkStore(path, cfg.world_identity(),
+                               settings=cfg.persisted_settings())
+            store.put_tiles((0, 0, 0), bytes([3]) * 512)
+            store.close()
+            meta = read_world_meta(path)
+            empty_cli = {k: None for k in
+                         ("preset", "field", "seed", "solidity", "attempts",
+                          "view_radius", "memory_chunks", "lnh_chunks")}
+            # A restart without world flags resumes the stored admin settings.
+            resolved = resolve_world_settings(empty_cli, meta)
+            self.assertEqual(resolved, cfg.persisted_settings())
+            # Runtime limits can be overridden while resuming the same world.
+            resolved = resolve_world_settings(
+                {**empty_cli, "view_radius": 0, "memory_chunks": 4}, meta)
+            self.assertEqual(resolved["view_radius"], 0)
+            self.assertEqual(resolved["memory_chunks"], 4)
+            self.assertEqual(resolved["preset"], "arches")
+            # Matching generation flags are accepted; mismatching ones are not.
+            resolved = resolve_world_settings(
+                {**empty_cli, "preset": "arches", "field": "uniform", "seed": 7,
+                 "solidity": 0.45, "attempts": 2}, meta)
+            self.assertEqual(resolved["preset"], "arches")
+            with self.assertRaises(ValueError):
+                resolve_world_settings({**empty_cli, "preset": "caves"}, meta)
+            # Without a DB, built-in defaults + flags are used.
+            fresh = resolve_world_settings(empty_cli, None)
+            self.assertEqual((fresh["preset"], fresh["field"]), ("caves", "caverns"))
+            # Legacy DBs (identity only, no settings meta) still resolve.
+            legacy = ChunkStore(path.with_name("legacy.sqlite3"),
+                                {"preset": "spires", "field": "spires", "seed": 3,
+                                 "field_args": {"solidity": 0.35}, "attempts": 1})
+            legacy.close()
+            legacy_meta = read_world_meta(path.with_name("legacy.sqlite3"))
+            legacy_resolved = resolve_world_settings(empty_cli, legacy_meta)
+            self.assertEqual((legacy_resolved["preset"], legacy_resolved["seed"],
+                              legacy_resolved["solidity"]), ("spires", 3, 0.35))
 
     def test_tiles_to_voxels_layout(self):
         ids = (np.arange(512) % 3).astype(np.uint8)
