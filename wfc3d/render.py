@@ -160,7 +160,7 @@ if _HAS_ANYWIDGET:
             self.radius = radius
             self.height = height
             self.palette = _palette_list(world.tileset.palette)
-            self.env = {"sky": [0.04, 0.055, 0.075], "fogNear": 70.0, "fogFar": 240.0,
+            self.env = {"sky": [0.16, 0.21, 0.29], "fogNear": 70.0, "fogFar": 240.0,
                         "drawDistance": 7}
             self._sent: set[tuple[int, int, int]] = set()
             self._pending: dict[str, memoryview] = {}

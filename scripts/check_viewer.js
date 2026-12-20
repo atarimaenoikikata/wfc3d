@@ -66,7 +66,7 @@ function makeGL() {
   gl.bindBuffer = () => {};
   gl.enableVertexAttribArray = () => {};
   gl.vertexAttribPointer = (...a) => { gl.__lastAttrib = a; };
-  gl.bufferData = (t, data) => { gl.__lastBytes = data.length; };
+  gl.bufferData = (t, data) => { gl.__lastBytes = data.length; gl.__lastData = data; };
   gl.viewport = () => {};
   gl.clearColor = (r, g, b) => {
     assert(Number.isFinite(r + g + b), 'clearColor got a non-finite component');
@@ -76,6 +76,7 @@ function makeGL() {
   gl.uniform3f = (loc, a, b, c) => { assert(Number.isFinite(a + b + c), 'uniform3f ' + loc); };
   gl.uniform1f = (loc, v) => { assert(Number.isFinite(v), 'uniform1f ' + loc); };
   gl.drawArrays = (mode, first, count) => { drawCalls++; assert(count > 0 || count === 0); };
+  global.__lastGL = gl;
   return gl;
 }
 
@@ -159,6 +160,24 @@ check('empty palette is ignored', () => {
   pump(2);
   assert(v.stats().faces > 0 && drawCalls > 0, 'nothing drawn');
   v.dispose();
+});
+
+// 4b. the palette passed at creation must actually colour the mesh
+check('initial palette colours the vertices', () => {
+  drawCalls = 0;
+  const v = WFC.createViewer(makeContainer(), {
+    palette: [[0, 0, 0], [200, 100, 50]], height: 400,
+  });
+  v.setChunk(0, 0, 0, solidChunk());
+  v.setEye([8, 8, 8]); pump(2);
+  const bytes = global.__lastGL && global.__lastGL.__lastData;
+  v.dispose();
+  assert(bytes && bytes.length >= 6, 'no vertex data uploaded');
+  // vertex = pos[3] + col[3]; material 1 is not black, so some colour byte > 0
+  let maxCol = 0;
+  for (let i = 0; i < bytes.length; i += 6)
+    maxCol = Math.max(maxCol, bytes[i + 3], bytes[i + 4], bytes[i + 5]);
+  assert(maxCol > 0, 'vertex colours are all zero (black blocks)');
 });
 
 // 5. neighbour chunk updates remesh the shared border
