@@ -74,13 +74,19 @@ const WFC = (() => {
   layout(location=0) in vec3 a_pos;
   layout(location=1) in vec3 a_col;
   uniform vec3 u_origin;
+  uniform float u_voxelScale;
   uniform mat4 u_viewProj;
   uniform vec3 u_eye;
   out vec3 v_col;
+  out vec3 v_pos;
+  out vec3 v_vpos;
   out float v_dist;
   void main() {
-    vec3 p = u_origin + a_pos;
+    vec3 vp = u_origin + a_pos;
+    vec3 p = vp * u_voxelScale;
     v_col = a_col;
+    v_pos = p;
+    v_vpos = vp;
     v_dist = length(p - u_eye);
     gl_Position = u_viewProj * vec4(p, 1.0);
   }`;
@@ -88,14 +94,32 @@ const WFC = (() => {
   const FS = `#version 300 es
   precision highp float;
   in vec3 v_col;
+  in vec3 v_pos;
+  in vec3 v_vpos;
   in float v_dist;
   uniform vec3 u_fogColor;
   uniform float u_fogNear;
   uniform float u_fogFar;
+  uniform float u_mistLevel;
+  uniform float u_mistHeight;
+  uniform float u_mistStrength;
   out vec4 fragColor;
+  float vhash(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+  }
   void main() {
-    float f = clamp((v_dist - u_fogNear) / max(u_fogFar - u_fogNear, 1e-3), 0.0, 1.0);
-    fragColor = vec4(mix(v_col, u_fogColor, f * f * (3.0 - 2.0 * f)), 1.0);
+    // Crisp 4x4 sub-voxel pixel grain so block faces feel textured at small scale.
+    vec3 cell = floor(v_vpos * 4.0 + 1e-4);
+    float grain = vhash(cell);
+    vec3 baseCol = v_col * (0.86 + 0.24 * grain);
+    float distF = clamp((v_dist - u_fogNear) / max(u_fogFar - u_fogNear, 1e-3), 0.0, 1.0);
+    distF = distF * distF * (3.0 - 2.0 * distF);
+    // Low-lying mist: fades out with height above mistLevel.
+    float mistF = exp(-max(v_pos.y - u_mistLevel, 0.0) / max(u_mistHeight, 1e-3)) * u_mistStrength;
+    float f = clamp(max(distF, mistF), 0.0, 1.0);
+    fragColor = vec4(mix(baseCol, u_fogColor, f), 1.0);
   }`;
 
   function compile(gl, type, src) {
@@ -115,6 +139,10 @@ const WFC = (() => {
       sky: [0.16, 0.21, 0.29],
       fogNear: 90,
       fogFar: 260,
+      mistLevel: 0,
+      mistHeight: 18,
+      mistStrength: 0,
+      voxelScale: 1,
       moveSpeed: 26,
       fov: 1.15,
     };
@@ -126,9 +154,14 @@ const WFC = (() => {
     if (!Array.isArray(opts.palette) || opts.palette.length === 0)
       opts.palette = [[0, 0, 0], [110, 110, 120]];
     if (!Array.isArray(opts.sky) || opts.sky.length !== 3) opts.sky = [0.16, 0.21, 0.29];
+    if (!Array.isArray(opts.fogColor) || opts.fogColor.length !== 3) opts.fogColor = opts.sky;
     const num = (v, d) => (Number.isFinite(v) ? v : d);
     opts.fogNear = num(opts.fogNear, 90);
     opts.fogFar = num(opts.fogFar, 260);
+    opts.mistLevel = num(opts.mistLevel, 0);
+    opts.mistHeight = num(opts.mistHeight, 18);
+    opts.mistStrength = num(opts.mistStrength, 0);
+    opts.voxelScale = Math.max(0.05, num(opts.voxelScale, 1));
     opts.moveSpeed = num(opts.moveSpeed, 26);
     opts.fov = num(opts.fov, 1.15);
     opts.drawDistance = num(opts.drawDistance, 8);
@@ -171,6 +204,10 @@ const WFC = (() => {
     const uFogColor = gl.getUniformLocation(prog, 'u_fogColor');
     const uFogNear = gl.getUniformLocation(prog, 'u_fogNear');
     const uFogFar = gl.getUniformLocation(prog, 'u_fogFar');
+    const uMistLevel = gl.getUniformLocation(prog, 'u_mistLevel');
+    const uMistHeight = gl.getUniformLocation(prog, 'u_mistHeight');
+    const uMistStrength = gl.getUniformLocation(prog, 'u_mistStrength');
+    const uVoxelScale = gl.getUniformLocation(prog, 'u_voxelScale');
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
@@ -417,7 +454,8 @@ const WFC = (() => {
     }
 
     function cameraChunk() {
-      return [Math.floor(eye[0] / CP), Math.floor(eye[1] / CP), Math.floor(eye[2] / CP)];
+      const s = CP * opts.voxelScale;
+      return [Math.floor(eye[0] / s), Math.floor(eye[1] / s), Math.floor(eye[2] / s)];
     }
 
     // ---- render loop -----------------------------------------------------
@@ -459,18 +497,23 @@ const WFC = (() => {
       gl.useProgram(prog);
       gl.uniformMatrix4fv(uViewProj, false, vp);
       gl.uniform3f(uEye, eye[0], eye[1], eye[2]);
-      gl.uniform3f(uFogColor, opts.sky[0], opts.sky[1], opts.sky[2]);
+      gl.uniform3f(uFogColor, opts.fogColor[0], opts.fogColor[1], opts.fogColor[2]);
       gl.uniform1f(uFogNear, opts.fogNear);
       gl.uniform1f(uFogFar, opts.fogFar);
+      gl.uniform1f(uMistLevel, opts.mistLevel);
+      gl.uniform1f(uMistHeight, opts.mistHeight);
+      gl.uniform1f(uMistStrength, opts.mistStrength);
+      gl.uniform1f(uVoxelScale, opts.voxelScale);
 
       let faces = 0;
+      const sc = CP * opts.voxelScale;
       const lim = (opts.drawDistance || 8) ** 2;
       for (const [key, mesh] of meshes) {
         const c = parseKey(key);
-        const dx = (c[0] + 0.5) * CP - eye[0];
-        const dy = (c[1] + 0.5) * CP - eye[1];
-        const dz = (c[2] + 0.5) * CP - eye[2];
-        if (dx * dx + dy * dy + dz * dz > lim * CP * CP) continue;
+        const dx = (c[0] + 0.5) * sc - eye[0];
+        const dy = (c[1] + 0.5) * sc - eye[1];
+        const dz = (c[2] + 0.5) * sc - eye[2];
+        if (dx * dx + dy * dy + dz * dz > lim * sc * sc) continue;
         gl.uniform3f(uOrigin, c[0] * CP, c[1] * CP, c[2] * CP);
         gl.bindVertexArray(mesh.vao);
         gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
@@ -519,8 +562,13 @@ const WFC = (() => {
       setEnvironment(env) {
         if (!env) return;
         if (Array.isArray(env.sky) && env.sky.length === 3) opts.sky = env.sky;
+        if (Array.isArray(env.fogColor) && env.fogColor.length === 3) opts.fogColor = env.fogColor;
         if (Number.isFinite(env.fogNear)) opts.fogNear = env.fogNear;
         if (Number.isFinite(env.fogFar)) opts.fogFar = env.fogFar;
+        if (Number.isFinite(env.mistLevel)) opts.mistLevel = env.mistLevel;
+        if (Number.isFinite(env.mistHeight)) opts.mistHeight = env.mistHeight;
+        if (Number.isFinite(env.mistStrength)) opts.mistStrength = env.mistStrength;
+        if (Number.isFinite(env.voxelScale)) opts.voxelScale = Math.max(0.05, env.voxelScale);
         if (Number.isFinite(env.drawDistance)) opts.drawDistance = env.drawDistance;
         dirtyView = true;
       },

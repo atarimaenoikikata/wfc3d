@@ -29,4 +29,7 @@ DECLARE_EVENT_HANDLER(bench_lnh);
 // Debug: seam-constrained initial domains of one chunk (host-side check).
 DECLARE_EVENT_HANDLER(seam_domains);
 
+// Generate deterministic 3D canopy arch/trunk overlay for one chunk (128 words, 2 bits/voxel).
+DECLARE_EVENT_HANDLER(canopy_mask);
+
 #endif

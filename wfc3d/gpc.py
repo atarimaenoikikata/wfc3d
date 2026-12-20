@@ -187,9 +187,24 @@ class Kernel:
             raise KernelError(f"seam_domains failed with status {status}")
         return used, self._recv_words(N_CELLS)
 
+    def canopy_mask(self, cx: int, cy: int, cz: int, seed: int) -> np.ndarray:
+        """Compute deterministic 3D canopy arch/trunk overlay on the GPC.
+
+        Returns 128 uint64 words packing 16x16x16 voxels at 2 bits each:
+        0=empty, 1=bark, 2=moss.
+        """
+        self._start("canopy_mask")
+        self._send_words([MAGIC, cx, cy, cz, int(seed) & 0xFFFFFFFFFFFFFFFF])
+        self._finish()
+        status = int(self._recv_words(1)[0])
+        if status != 0:
+            raise KernelError(f"canopy_mask failed with status {status}")
+        return self._recv_words(CANOPY_MASK_WORDS)
+
 
 CHUNK_CELLS = 8          # cells per chunk side
 N_CELLS = CHUNK_CELLS ** 3
+CANOPY_MASK_WORDS = 128  # 16^3 * 2 bits / 64
 
 
 class ChunkResult:

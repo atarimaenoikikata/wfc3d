@@ -64,8 +64,8 @@ from wfc3d import samples, density as dn, reference, plot
 from wfc3d.world import World, chunks_around, chunk_seed
 
 # --- параметры генерации -----------------------------------------------------
-PRESET = "caves"      # образец: caves | islands | terrain | spires | arches
-FIELD = "caverns"     # поле плотности: uniform | terrain | caverns | islands | spires
+PRESET = "grove"      # образец: caves | islands | terrain | spires | arches | grove
+FIELD = "canopy"      # поле плотности: uniform | terrain | caverns | islands | spires | canopy
 SEED = 20260214       # seed мира: тот же seed -> тот же мир
 RADIUS = 1            # радиус области в чанках (1 -> 3x3x3 = 27 чанков)
 SOLIDITY = 0.30       # целевая доля заполнения (смысл зависит от поля)
@@ -196,12 +196,26 @@ print(f"чанков, которым понадобился ненулевой �
 #
 # Браузерный рендерер — основной, но блокнот должен показывать результат и в
 # сохранённом выводе (например, при исполнении через `nbconvert`, где нет
-# WebGL). Поэтому есть два серверных превью: изометрический ray-cast по тому же
-# воксельному массиву с той же палитрой и затенением граней, и три
+# WebGL). Поэтому есть серверные превью: перспективный ray-cast с той же
+# палитрой, туманом и затенением граней, изометрический ray-cast, разрез и три
 # ортогональных среза.
 
 # %%
 import matplotlib.pyplot as plt
+
+# Вид от первого лица: та же атмосфера (небо, туман, приземная дымка), что и в
+# браузерном рендерере.
+eye = [8.0, 10.0, 8.0]
+for y in range(18, 1, -1):
+    if world.voxels((0, 0, 0))[8, y, 8] == 0 and world.voxels((0, 0, 0))[8, y + 1, 8] == 0:
+        eye = [8.0, float(y), 8.0]
+        break
+fig_persp = plot.perspective_figure(
+    world, coords, eye=eye, yaw=0.3, pitch=0.18,
+    title=f"{PRESET}/{FIELD}, seed {SEED}, вид от первого лица")
+fig_persp.savefig(ROOT / "results" / f"persp_{PRESET}_{FIELD}.png", dpi=110,
+                  facecolor=fig_persp.get_facecolor())
+plt.show()
 
 fig_iso = plot.iso_figure(world, coords, title=f"{PRESET}/{FIELD}, seed {SEED}, "
                                               f"{len(coords)} чанков на GPC", size=420)
@@ -251,7 +265,8 @@ print(f"всего ячеек в структуре LNH: {kernel.world_stats()[0
 
 # %%
 combos = [("caves", "caverns"), ("islands", "islands"),
-          ("terrain", "terrain"), ("spires", "spires")]
+          ("terrain", "terrain"), ("spires", "spires"),
+          ("grove", "canopy")]
 fig, axes = plt.subplots(1, len(combos), figsize=(4.0 * len(combos), 4.3),
                          facecolor="#0a0d12")
 for ax, (preset, field) in zip(np.atleast_1d(axes), combos):

@@ -20,9 +20,9 @@ def build(ts, kind, nx=2, ny=2, nz=2, seed=3, max_attempts=8, **kw):
             for cz in range(nz):
                 s = (seed * 2654435761 + cx * 7 + cy * 13 + cz * 17) % (1 << 40)
                 d = dn.chunk_density(fv, cx, cy, cz)
-                tiles, att, ok = rf.generate_chunk(ts, cx, cy, cz, s, world=world,
-                                                   density=d, max_attempts=max_attempts)
-                if not ok:
+                tiles, _tol, _att = rf.run(ts, cx, cy, cz, s, world=world,
+                                           density=d, max_attempts=max_attempts)
+                if (tiles == rf.UNSET).any():
                     fails += 1
                     continue
                 for i, t in enumerate(tiles):

@@ -4,6 +4,7 @@
 #include "gpc_io_swk.h"
 #include "gpc_handlers.h"
 #include "wfc.hxx"
+#include "canopy.hxx"
 
 extern lnh lnh_core;
 volatile unsigned int event_source;
@@ -213,6 +214,20 @@ void bench_lnh() {
     lnh_del_str_sync(BS);
 }
 
+// Generate deterministic 3D canopy arch/trunk overlay for one chunk.
+// Input: MAGIC, cx, cy, cz, seed (5 words).
+// Reply: status (0) + 128 words (2 bits per voxel: 0=empty, 1=bark, 2=moss).
+void canopy_mask() {
+    wire::read(5);
+    if (wire::words[0] != MAGIC) { mq_send(3); return; }
+    const int64_t cx = wire::i32(1), cy = wire::i32(2), cz = wire::i32(3);
+    const uint64_t seed = wire::words[4];
+    static uint64_t out[canopy::MASK_WORDS];
+    canopy::compute_chunk(cx, cy, cz, seed, out);
+    mq_send(0);
+    for (int i = 0; i < canopy::MASK_WORDS; ++i) mq_send(out[i]);
+}
+
 int main() {
     lnh_init();
     for (;;) {
@@ -226,6 +241,7 @@ int main() {
         if (event_source == __event__(world_stats)) world_stats();
         if (event_source == __event__(seam_domains)) seam_domains();
         if (event_source == __event__(bench_lnh)) bench_lnh();
+        if (event_source == __event__(canopy_mask)) canopy_mask();
         set_gpc_state(READY);
     }
 }

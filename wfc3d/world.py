@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import canopy as cnp
 from . import density as dn
 from .tileset import Tileset
 
@@ -46,6 +47,7 @@ class Chunk:
     lookups: int = 0
     steps: int = 0
     vox: np.ndarray | None = None   # cached (16,16,16) materials
+    canopy: np.ndarray | None = None  # optional packed 128-word canopy mask
 
     def __len__(self):
         return len(self.tiles)
@@ -120,8 +122,14 @@ class World:
         if result.tolerance:
             self.stats["relaxed"] += 1
         self.stats["generated"] += 1
+        overlay = None
+        if self.field == "canopy":
+            fn = getattr(self.kernel, "canopy_mask", None)
+            if fn is not None:
+                overlay = fn(*coords, self.seed)
         return self._store(Chunk(coords, result.tiles, result.tolerance,
-                                 result.attempts, result.lookups, result.steps))
+                                 result.attempts, result.lookups, result.steps,
+                                 canopy=overlay))
 
     def generate_region(self, coords, *, progress=None) -> list[Chunk]:
         """Generate chunks in an order where each one has stored neighbours."""
@@ -148,9 +156,15 @@ class World:
         chunk = self._chunks[tuple(int(v) for v in coords)]
         if chunk.vox is None:
             mats = self._materials[chunk.tiles]                  # (512, 8)
-            chunk.vox = mats.reshape(CH, CH, CH, VOX, VOX, VOX) \
-                            .transpose(0, 3, 1, 4, 2, 5) \
-                            .reshape(CHUNK_VOX, CHUNK_VOX, CHUNK_VOX)
+            vox = mats.reshape(CH, CH, CH, VOX, VOX, VOX) \
+                      .transpose(0, 3, 1, 4, 2, 5) \
+                      .reshape(CHUNK_VOX, CHUNK_VOX, CHUNK_VOX)
+            if self.field == "canopy":
+                codes = (cnp.unpack_mask(chunk.canopy)
+                         if chunk.canopy is not None
+                         else cnp.compute_codes(*chunk.coords, self.seed))
+                vox = cnp.apply_overlay(vox, codes)
+            chunk.vox = vox
         return chunk.vox
 
     def voxels(self, coords) -> np.ndarray:

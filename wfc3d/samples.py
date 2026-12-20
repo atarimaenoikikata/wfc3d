@@ -15,6 +15,7 @@ import numpy as np
 M64 = (1 << 64) - 1
 
 AIR, STONE, DIRT, GRASS, SNOW, MOSS = 0, 1, 2, 3, 4, 5
+BARK, LEAF = 7, 8
 
 
 # ---------------------------------------------------------------------------
@@ -144,12 +145,32 @@ def sample_arches(n=24, *, lattice=3, seed=21, threshold=0.5, width=0.10,
     return _finish(np.abs(v - sheet) < width)
 
 
+def sample_grove(n=24, *, lattice=4, seed=31, surface=0.50, relief=0.22,
+                 terrace=2, octaves=2):
+    """Terraced mossy/stone plateaus for the grove world.
+
+    Flat-topped stepped plateaus with a single grass layer over cool blue-slate
+    stone (no dirt band, so stacked tiles never form green/dark zebra stripes).
+    The sweeping overhead branch/vine canopy is generated directly on the GPC
+    by ``canopy.hxx`` (``canopy_mask`` handler).
+    """
+    v = periodic_noise(n, lattice, seed, octaves)
+    h = np.round((surface + (v[:, 0, :] - 0.5) * 2.0 * relief) * n / terrace) * terrace
+    y = np.arange(n, dtype=np.int32).reshape(1, -1, 1)
+    occ = y < h[:, None, :]
+    vol = np.zeros((n, n, n), dtype=np.uint8)
+    vol[occ] = STONE
+    vol[occ & (y == (h[:, None, :] - 1))] = GRASS
+    return vol
+
+
 SAMPLE_BUILDERS = {
     "caves": sample_caves,
     "islands": sample_islands,
     "terrain": sample_terrain,
     "spires": sample_spires,
     "arches": sample_arches,
+    "grove": sample_grove,
 }
 
 
@@ -170,3 +191,54 @@ def show_slice(vol: np.ndarray, axis: int = 2) -> str:
     plane = np.take(vol, vol.shape[axis] // 2, axis=axis)
     return "\n".join("".join(GLYPH[min(9, int(v))] if v else "." for v in row)
                      for row in plane.T[::-1])
+
+
+# ---------------------------------------------------------------------------
+# Preset look-and-feel (palette, atmosphere, tileset curation)
+# ---------------------------------------------------------------------------
+
+GROVE_PALETTE = {
+    0: (0, 0, 0),
+    1: (68, 92, 108),       # stone: cool blue-slate
+    2: (52, 66, 62),        # dirt: dark mossy soil
+    3: (72, 148, 78),       # grass: lush cool green
+    4: (198, 214, 222),     # snow / chalk
+    5: (62, 108, 86),       # moss: deep forest moss
+    6: (178, 146, 100),     # sand
+    7: (42, 66, 76),        # bark: dark teal-slate vine
+    8: (54, 112, 78),       # leaf / mossy green
+}
+
+GROVE_ENV = {
+    "sky": [0.76, 0.90, 0.94],
+    "fogColor": [0.56, 0.76, 0.82],
+    "fogNear": 10.0,
+    "fogFar": 72.0,
+    "mistLevel": -6.0,
+    "mistHeight": 14.0,
+    "mistStrength": 0.45,
+    "voxelScale": 0.5,
+    "drawDistance": 9,
+}
+
+
+def _grove_weight(tile, count):
+    """Keep open air strongly dominant at low density and solid stone at high."""
+    if tile.fill == 0:
+        return float(count) * 5000.0
+    if tile.fill == 8:
+        return float(count) * 40.0
+    if tile.fill <= 3:
+        return float(count) * 0.2
+    return float(count)
+
+
+PRESET_OPTIONS = {
+    "grove": {
+        "palette": GROVE_PALETTE,
+        "env": GROVE_ENV,
+        "prior_sharpness": 18.0,
+        "weight_adjust": _grove_weight,
+        "limit": 62,
+    },
+}
