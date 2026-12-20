@@ -12,6 +12,7 @@ class Config:
     host: str = "127.0.0.1"
     port: int = 8765
     password: str = ""
+    admin_password: str = ""
     allow_insecure: bool = False
     trusted_proxy: bool = False
     auth_timeout: float = 10.0
@@ -53,6 +54,8 @@ class Config:
         self.kernel_dir = Path(self.kernel_dir)
         if not self.password:
             raise ValueError("a server password is required")
+        if self.admin_password and self.admin_password == self.password:
+            raise ValueError("the admin password must differ from the user password")
         if self.view_radius < 0 or self.view_radius > 6:
             raise ValueError("view_radius must be between 0 and 6")
         if self.memory_chunks < 1:
@@ -86,5 +89,7 @@ class Config:
             "solidity": self.solidity,
             "attempts": self.attempts,
             "view_radius": self.view_radius,
+            "memory_chunks": self.memory_chunks,
+            "lnh_chunks": self.lnh_chunks,
             "chunk_size": 16,
         }

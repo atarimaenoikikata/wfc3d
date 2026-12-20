@@ -2,8 +2,10 @@
 """Start the standalone WFC world server.
 
 Examples:
-    WFC_SERVER_PASSWORD=secret python3 world-server/server.py --allow-insecure
-    WFC_SERVER_PASSWORD=secret python3 world-server/server.py --trusted-proxy
+    WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+        python3 world-server/server.py --allow-insecure
+    WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+        python3 world-server/server.py --trusted-proxy
 """
 from __future__ import annotations
 
@@ -50,14 +52,39 @@ def _read_password(args) -> str:
     )
 
 
+def _read_admin_password(args) -> str:
+    if args.admin_password_file:
+        try:
+            value = Path(args.admin_password_file).read_text().rstrip("\r\n")
+        except OSError as exc:
+            raise SystemExit(f"cannot read admin password file: {exc}")
+        if not value:
+            raise SystemExit("admin password file is empty")
+        return value
+    env = os.environ.get("WFC_ADMIN_PASSWORD")
+    if env:
+        return env
+    if args.admin_password is not None:
+        logging.getLogger("world_server").warning(
+            "--admin-password is visible in the process list; prefer "
+            "WFC_ADMIN_PASSWORD or --admin-password-file"
+        )
+        return args.admin_password
+    return ""
+
+
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--host", default="127.0.0.1",
                     help="listen address (default 127.0.0.1; use 0.0.0.0 for LAN)")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--password-file", help="file containing the shared password")
-    ap.add_argument("--password", help="shared password (prefer env/file)")
+    ap.add_argument("--password-file", help="file containing the shared user password")
+    ap.add_argument("--password", help="shared user password (prefer env/file)")
+    ap.add_argument("--admin-password-file",
+                    help="file containing the separate admin password (or WFC_ADMIN_PASSWORD)")
+    ap.add_argument("--admin-password",
+                    help="separate admin password (prefer env/file)")
     ap.add_argument("--allow-insecure", action="store_true",
                     help="allow auth over plain HTTP/WS (local testing / trusted LAN)")
     ap.add_argument("--trusted-proxy", action="store_true",
@@ -93,8 +120,13 @@ def main(argv=None) -> int:
     logging.basicConfig(level=getattr(logging, str(args.log_level).upper(), logging.INFO),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     log = logging.getLogger("world_server")
+    admin_password = _read_admin_password(args)
+    if not admin_password:
+        log.warning("WFC_ADMIN_PASSWORD is not set: admin actions (reset/settings/"
+                    "shutdown) are disabled")
     config = Config(
         host=args.host, port=args.port, password=_read_password(args),
+        admin_password=admin_password,
         allow_insecure=args.allow_insecure, trusted_proxy=args.trusted_proxy,
         preset=args.preset, field=args.field, seed=args.seed,
         solidity=args.solidity, attempts=args.attempts,

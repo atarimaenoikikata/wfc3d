@@ -63,6 +63,31 @@ html, body {
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+.admin {
+  right: 10px; bottom: 10px; width: 302px; max-height: calc(100vh - 20px); overflow: auto;
+  padding: 8px 11px;
+}
+.admin summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.admin-grid {
+  display: grid; grid-template-columns: 88px 1fr; gap: 5px 8px; align-items: center;
+  margin-top: 8px;
+}
+.admin-grid label { color: var(--muted); font-size: 11px; }
+.admin-grid input, .admin-grid select {
+  width: 100%; padding: 4px 6px; border-radius: 5px; border: 1px solid #2a3a50;
+  background: #080c12; color: var(--text); font: inherit; font-size: 12px; outline: none;
+}
+.admin-grid input:focus, .admin-grid select:focus { border-color: var(--accent); }
+.admin-actions { display: grid; gap: 5px; margin-top: 9px; }
+.admin-actions button {
+  padding: 6px 8px; border-radius: 5px; border: 1px solid #3b6a8c;
+  background: #17324a; color: #dff2ff; font: inherit; font-size: 11px; cursor: pointer;
+}
+.admin-actions button:hover { background: #1d4160; }
+.admin-actions button.danger { border-color: #6b3030; background: #3a1818; color: #ffd7d7; }
+.admin-actions button.danger:hover { background: #512020; }
+.admin-status { margin: 7px 0 0; min-height: 1.3em; font-size: 11px; color: var(--muted); }
+
 .toast {
   position: fixed; z-index: 9; bottom: 70px; left: 50%; transform: translateX(-50%);
   max-width: min(560px, calc(100vw - 40px)); background: rgba(40, 14, 14, 0.94);

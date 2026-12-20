@@ -38,6 +38,14 @@ def valid_coord(coords) -> bool:
     )
 
 
+def palette_list(palette: dict[int, tuple[int, int, int]]) -> list[list[int]]:
+    """Material id -> RGB as a 256-entry list for the JS renderer."""
+    out = [[0, 0, 0] for _ in range(256)]
+    for idx, rgb in palette.items():
+        out[int(idx)] = list(rgb)
+    return out
+
+
 def pack_chunk(cx: int, cy: int, cz: int, payload: bytes) -> bytes:
     if len(payload) != CHUNK_VOXELS:
         raise ValueError(f"chunk payload must be {CHUNK_VOXELS} bytes")

@@ -92,9 +92,11 @@ SQLite, есть индикатор текущего чанка на GPC и па
 
 ```bash
 # локально / в доверенной LAN, без TLS
-WFC_SERVER_PASSWORD=secret python3 world-server/server.py --allow-insecure
+WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+  python3 world-server/server.py --allow-insecure
 # за TLS-прокси
-WFC_SERVER_PASSWORD=secret python3 world-server/server.py --trusted-proxy
+WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+  python3 world-server/server.py --trusted-proxy
 ```
 
 ## Использование как библиотеки
