@@ -112,7 +112,7 @@ const WFC = (() => {
     // NOTE: Object.assign copies `undefined` too, so pass only defined keys.
     const opts = {
       palette: [[0, 0, 0], [110, 110, 120]],
-      sky: [0.05, 0.06, 0.08],
+      sky: [0.16, 0.21, 0.29],
       fogNear: 90,
       fogFar: 260,
       moveSpeed: 26,
@@ -125,7 +125,7 @@ const WFC = (() => {
     // magenta; an empty/absent one must fall back to the default.
     if (!Array.isArray(opts.palette) || opts.palette.length === 0)
       opts.palette = [[0, 0, 0], [110, 110, 120]];
-    if (!Array.isArray(opts.sky) || opts.sky.length !== 3) opts.sky = [0.05, 0.06, 0.08];
+    if (!Array.isArray(opts.sky) || opts.sky.length !== 3) opts.sky = [0.16, 0.21, 0.29];
     const num = (v, d) => (Number.isFinite(v) ? v : d);
     opts.fogNear = num(opts.fogNear, 90);
     opts.fogFar = num(opts.fogFar, 260);
@@ -177,13 +177,19 @@ const WFC = (() => {
 
     let palette = opts.palette;
     const paletteBytes = new Uint8Array(3 * 256);
-    function setPalette(pal) {
-      if (!Array.isArray(pal) || pal.length === 0) return;
-      palette = pal;
+    function fillPalette(pal) {
       for (let i = 0; i < 256; i++) {
         const c = pal[Math.min(i, pal.length - 1)] || [255, 0, 255];
         paletteBytes[i * 3] = c[0]; paletteBytes[i * 3 + 1] = c[1]; paletteBytes[i * 3 + 2] = c[2];
       }
+    }
+    // The initial palette must be baked into paletteBytes too: otherwise the
+    // mesher reads all-zero colours and every block renders black.
+    fillPalette(opts.palette);
+    function setPalette(pal) {
+      if (!Array.isArray(pal) || pal.length === 0) return;
+      palette = pal;
+      fillPalette(pal);
       chunks.forEach((_, key) => rebuild(key));
       dirtyView = true;
     }
@@ -335,7 +341,7 @@ const WFC = (() => {
     canvas.addEventListener('pointermove', (e) => {
       if (!last) return;
       yaw -= (e.clientX - last[0]) * 0.005;
-      pitch -= (e.clientY - last[1]) * 0.005;
+      pitch += (e.clientY - last[1]) * 0.005;
       pitch = Math.max(-1.5, Math.min(1.5, pitch));
       last = [e.clientX, e.clientY];
       dirtyView = true;

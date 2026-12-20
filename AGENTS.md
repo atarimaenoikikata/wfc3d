@@ -37,7 +37,7 @@ notebook/wfc3d.py           jupytext percent source -> wfc3d.ipynb
 notebook/wfc3d.ipynb        executed notebook with outputs
 scripts/                    deploy.sh, checks, benchmarks, previews
 results/                    generated images + results/world.html
-local-notes/                historical agent notes (PLAN/PROGRESS/ORIGINAL_PROMPT)
+local-notes/                historical agent notes + local env instructions (gitignored)
 gpc-doc/                    GPC documentation dump (gitignored)
   raw/                      scraped HTML + assets from the site
   markdown/                 converted Markdown (preferred for reading)
@@ -84,7 +84,7 @@ gpc-doc/                    GPC documentation dump (gitignored)
 - GPC is a singleton per workspace: `graphdb-service stop` frees it; a running
   Jupyter kernel that loaded the kernel also owns the device. Shut down notebook
   kernels before running CLI checks; the widget is fine inside its own kernel.
-  Remote device is typically `/dev/gpc0` (or `GPC_DEVICE`).
+  GPC device is typically `/dev/gpc0` (or `GPC_DEVICE`).
 
 ## Current status, limitations and TODO
 - Working: kernel, Python package, bit-exact reference, notebook with widget +
@@ -99,51 +99,39 @@ gpc-doc/                    GPC documentation dump (gitignored)
 - Other bugs still to be ironed out; don't assume existing behaviour is final.
 
 ## Development environment
-- Local workspace `/w/teracloud` has **no GPC**.
-- Remote GPC machine: **`ssh teracloud1`** (plain ssh). Remote project dir: `~/wfc3d`.
-  Remote machine doesn't have general internet (firewalled), but has access to some repos like pip.
-- `scripts/deploy.sh` tars the repo to the remote over `ssh` (host defaults to
-  `teracloud1`, override with `WFC_REMOTE_HOST`; remote dir override with
-  `WFC_REMOTE_DIR`). Excludes `.git`, caches, build artifacts.
-- Remote has: `riscv64-unknown-elf-g++`, `make`, Python 3 + NumPy,
-  `gpc64io`, `jupytext`, `jupyter`/`nbconvert`, `anywidget`, `node`.
-  (If it doesn't, install.)
-- Local (no GPC) can run: `scripts/preview.py` (ASCII/fields, reference WFC),
-  reference-based exploration, and node headless tests if node is installed.
-  Anything using `Kernel` (check_kernel, check_world, bench_lnh,
-  check_widget_stream) needs the GPC machine.
 - GPC documentation: read the converted Markdown in
   `./gpc-doc/markdown/` (entry point: `gpc-doc/markdown/hackathon2026/index.md`;
   docs section: `gpc-doc/markdown/hackathon2026/docs/index.md`). The scraped
   source HTML/assets are in `./gpc-doc/raw/`. The local dump is complete; no
   live docs server is needed.
-- `local-notes/` is historical context (original prompt, plan, progress).
+- `local-notes/` is historical context (original prompt, plan, progress) and
+  local environment instructions. See `local-notes/AGENTS.md` for
+  environment-specific setup (remote GPC host, deploy, remote commands).
 - `local-notes/` and `gpc-doc/` are gitignored.
 
 ## Build, test, run
+Run from the project root on a machine with GPC (see `local-notes/AGENTS.md`
+for this environment's remote setup):
 ```bash
-# Deploy to the GPC machine (use ssh teracloud1; no rsync there)
-./scripts/deploy.sh
-
-# Build kernel and run end-to-end check on the GPC machine
-ssh teracloud1 'cd ~/wfc3d && make -C kernel'
-ssh teracloud1 'cd ~/wfc3d && python3 scripts/check_kernel.py caves uniform 1 7'
+# Build kernel and run end-to-end check
+make -C kernel
+python3 scripts/check_kernel.py caves uniform 1 7
 
 # Other GPC checks / benchmarks
-ssh teracloud1 'cd ~/wfc3d && python3 scripts/check_world.py caves 1 7'
-ssh teracloud1 'cd ~/wfc3d && python3 scripts/bench_lnh.py'
-ssh teracloud1 'cd ~/wfc3d && python3 scripts/check_widget_stream.py'
+python3 scripts/check_world.py caves 1 7
+python3 scripts/bench_lnh.py
+python3 scripts/check_widget_stream.py
 
 # Headless viewer/widget/export/wire tests (node + anywidget)
-ssh teracloud1 'cd ~/wfc3d && node scripts/check_viewer.js'
-ssh teracloud1 'cd ~/wfc3d && node scripts/check_widget.js'
-ssh teracloud1 'cd ~/wfc3d && python3 scripts/dump_widget_state.py > /tmp/w.json &&
-                node scripts/check_wire.js /tmp/w.json'
-ssh teracloud1 'cd ~/wfc3d && node scripts/check_export.js results/world.html'
+node scripts/check_viewer.js
+node scripts/check_widget.js
+python3 scripts/dump_widget_state.py > /tmp/w.json &&
+                node scripts/check_wire.js /tmp/w.json
+node scripts/check_export.js results/world.html
 
-# Regenerate and execute the notebook on the GPC machine
-ssh teracloud1 'cd ~/wfc3d && jupytext --to ipynb notebook/wfc3d.py -o notebook/wfc3d.ipynb'
-ssh teracloud1 'cd ~/wfc3d && jupyter nbconvert --to notebook --execute --inplace notebook/wfc3d.ipynb'
+# Regenerate and execute the notebook
+jupytext --to ipynb notebook/wfc3d.py -o notebook/wfc3d.ipynb
+jupyter nbconvert --to notebook --execute --inplace notebook/wfc3d.ipynb
 ```
 Library API:
 ```python
@@ -164,11 +152,11 @@ propagation steps per chunk; kernel RAM ~26 KB / 64 KB.
 ## Conventions
 - Python 3, NumPy; keep modules importable without anywidget/GPC where possible
   (render.py handles missing anywidget; reference/plot/density are CPU-only).
-- Keep the viewer self-contained: inline JS, no CDN (workspace is offline).
+- Keep the viewer self-contained: inline JS, no CDN (must work offline).
 - Keep kernel and reference bit-exact; validate with `scripts/check_kernel.py`
   (0 adjacency violations, GPC == NumPy) after kernel/tileset changes.
 - Keep `notebook/wfc3d.py` as jupytext source; regenerate `.ipynb` and results
-  via nbconvert on the GPC machine.
+  via nbconvert on a machine with GPC.
 - Preserve Russian user-facing text in the notebook/README; code comments/docs
   are mostly English.
 - Do not commit `local-notes/` or `gpc-doc/`.
