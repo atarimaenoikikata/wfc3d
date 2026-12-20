@@ -1,0 +1,13 @@
+[package]
+name = "gpc-emu"
+version = "0.1.0"
+edition = "2024"
+description = "CPU-only emulator for the TeraCloud GPC (Leonhard Euler) software kernel"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "gpc_emu"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+risky-core = "0.10.0"
