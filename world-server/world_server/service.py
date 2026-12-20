@@ -113,7 +113,7 @@ class ChunkService:
             field_args=config.field_args, attempts=config.attempts,
             lnh_chunks=config.lnh_chunks,
         )
-        self.store.reset(config.world_identity())
+        self.store.reset(config.world_identity(), settings=config.persisted_settings())
         self.tileset = tileset
         self._materials = np.asarray(tileset.tile_materials(), dtype=np.uint8)
         self.memory_limit = int(config.memory_chunks)

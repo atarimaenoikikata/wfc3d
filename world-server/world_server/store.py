@@ -8,6 +8,9 @@ Only the 512 tile ids are stored (voxels are derived on read), which keeps the
 database small.  The store is shared between the event-loop thread (reads) and
 the single GPC worker thread (writes); a lock serialises access to the SQLite
 connection, and WAL keeps commits cheap.
+
+The database also records the world identity and the admin-configurable world
+settings, so restarting without world flags resumes the configured world.
 """
 from __future__ import annotations
 
@@ -18,6 +21,8 @@ import threading
 import time
 from pathlib import Path
 
+from .config import WORLD_DEFAULTS, WORLD_KEYS
+
 SCHEMA_VERSION = 1
 TILE_COUNT = 512
 
@@ -26,40 +31,94 @@ class StoreError(RuntimeError):
     pass
 
 
+def _dumps(obj) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"))
+
+
+def read_world_meta(path: str | os.PathLike) -> dict | None:
+    """Read the stored identity/settings without creating or modifying the DB.
+
+    Returns ``None`` when the file does not exist or has no world metadata.
+    """
+    p = Path(path)
+    if not p.exists():
+        return None
+    try:
+        conn = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5.0)
+    except sqlite3.Error:
+        return None
+    try:
+        rows = {str(k): str(v) for k, v in conn.execute("SELECT key, value FROM meta")}
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    if "world" not in rows:
+        return None
+    try:
+        identity = json.loads(rows["world"])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(identity, dict):
+        return None
+    derived = {
+        "preset": identity.get("preset", WORLD_DEFAULTS["preset"]),
+        "field": identity.get("field", WORLD_DEFAULTS["field"]),
+        "seed": identity.get("seed", WORLD_DEFAULTS["seed"]),
+        "solidity": identity.get("field_args", {}).get(
+            "solidity", WORLD_DEFAULTS["solidity"]),
+        "attempts": identity.get("attempts", WORLD_DEFAULTS["attempts"]),
+        "view_radius": WORLD_DEFAULTS["view_radius"],
+        "memory_chunks": WORLD_DEFAULTS["memory_chunks"],
+        "lnh_chunks": WORLD_DEFAULTS["lnh_chunks"],
+    }
+    settings = dict(derived)
+    if "settings" in rows:
+        try:
+            stored = json.loads(rows["settings"])
+        except (TypeError, ValueError):
+            stored = None
+        if isinstance(stored, dict):
+            settings.update({k: stored[k] for k in WORLD_KEYS if k in stored})
+    return {"identity": identity, "settings": settings}
+
+
 class ChunkStore:
-    def __init__(self, path: str | os.PathLike, world_identity: dict):
+    def __init__(self, path: str | os.PathLike, world_identity: dict, *,
+                 settings: dict | None = None):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        self._identity = json.dumps(world_identity, sort_keys=True, separators=(",", ":"))
+        self._identity = _dumps(world_identity)
+        self._settings = _dumps(settings) if settings is not None else None
+        self._conn: sqlite3.Connection | None = None
+        self._connect()
+        self._check_identity()
+
+    # -- connection / schema -----------------------------------------------
+    def _connect(self) -> None:
         self._conn = sqlite3.connect(
             str(self.path), timeout=30.0, check_same_thread=False, isolation_level=None
         )
         self._conn.row_factory = sqlite3.Row
-        self._init_schema()
-        self._check_identity()
-
-    # -- schema / identity --------------------------------------------------
-    def _init_schema(self) -> None:
-        with self._lock:
-            self._conn.execute("PRAGMA journal_mode=WAL")
-            self._conn.execute("PRAGMA synchronous=NORMAL")
-            self._conn.execute("PRAGMA busy_timeout=30000")
-            self._conn.execute(
-                "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
-            )
-            self._conn.execute(
-                """CREATE TABLE IF NOT EXISTS chunks (
-                       cx INTEGER NOT NULL,
-                       cy INTEGER NOT NULL,
-                       cz INTEGER NOT NULL,
-                       tiles BLOB NOT NULL,
-                       tolerance INTEGER NOT NULL DEFAULT 0,
-                       attempts INTEGER NOT NULL DEFAULT 1,
-                       created REAL NOT NULL,
-                       PRIMARY KEY (cx, cy, cz)
-                   ) WITHOUT ROWID"""
-            )
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA synchronous=NORMAL")
+        self._conn.execute("PRAGMA busy_timeout=30000")
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
+        self._conn.execute(
+            """CREATE TABLE IF NOT EXISTS chunks (
+                   cx INTEGER NOT NULL,
+                   cy INTEGER NOT NULL,
+                   cz INTEGER NOT NULL,
+                   tiles BLOB NOT NULL,
+                   tolerance INTEGER NOT NULL DEFAULT 0,
+                   attempts INTEGER NOT NULL DEFAULT 1,
+                   created REAL NOT NULL,
+                   PRIMARY KEY (cx, cy, cz)
+               ) WITHOUT ROWID"""
+        )
 
     def _get_meta(self, key: str) -> str | None:
         row = self._conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
@@ -87,12 +146,14 @@ class ChunkStore:
                     self._set_meta("world", self._identity)
                     self._set_meta("schema_version", str(SCHEMA_VERSION))
                     self._set_meta("chunk_count", "0")
+                    if self._settings is not None:
+                        self._set_meta("settings", self._settings)
                 else:
                     if existing != self._identity:
                         raise StoreError(
                             f"{self.path} belongs to a different world configuration "
-                            f"({existing}); use another --db or restore the matching "
-                            f"preset/field/seed/solidity/attempts"
+                            f"({existing}); start without world flags to resume it, "
+                            f"pass matching flags, or use --reset-db to wipe it"
                         )
                     if version != str(SCHEMA_VERSION):
                         raise StoreError(
@@ -101,6 +162,8 @@ class ChunkStore:
                     if count is None:
                         n = self._conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
                         self._set_meta("chunk_count", str(int(n)))
+                    if self._settings is not None:
+                        self._set_meta("settings", self._settings)
                 self._conn.execute("COMMIT")
             except BaseException:
                 self._conn.execute("ROLLBACK")
@@ -156,34 +219,27 @@ class ChunkStore:
                 self._conn.execute("ROLLBACK")
                 raise
 
-    def reset(self, world_identity: dict) -> None:
-        """Delete every chunk, point the DB at a new world and reclaim space."""
-        identity = json.dumps(world_identity, sort_keys=True, separators=(",", ":"))
+    def reset(self, world_identity: dict, *, settings: dict | None = None) -> None:
+        """Wipe the database file, recreate it and point it at a new world."""
         with self._lock:
-            self._conn.execute("BEGIN IMMEDIATE")
             try:
-                self._conn.execute("DELETE FROM chunks")
-                self._set_meta("world", identity)
-                self._set_meta("schema_version", str(SCHEMA_VERSION))
-                self._set_meta("chunk_count", "0")
-                self._conn.execute("COMMIT")
-            except BaseException:
-                self._conn.execute("ROLLBACK")
-                raise
-            self._identity = identity
-            # Make the on-disk size reflect the empty store again.
-            try:
-                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                self._conn.close()
             except sqlite3.Error:
                 pass
-            try:
-                self._conn.execute("VACUUM")
-            except sqlite3.Error:
-                pass
+            self._conn = None
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    Path(str(self.path) + suffix).unlink()
+                except FileNotFoundError:
+                    pass
+            self._identity = _dumps(world_identity)
+            self._settings = _dumps(settings) if settings is not None else None
+            self._connect()
+            self._check_identity()
 
     # -- stats / lifecycle --------------------------------------------------
     def stats(self) -> dict:
-        """Cheap storage stats: one metadata read, two stats and one PRAGMA."""
+        """Cheap storage stats: one metadata read and two file stats."""
         with self._lock:
             count = int(self._get_meta("chunk_count") or 0)
         wal_path = Path(str(self.path) + "-wal")
@@ -205,7 +261,9 @@ class ChunkStore:
 
     def close(self) -> None:
         with self._lock:
-            try:
-                self._conn.close()
-            except sqlite3.Error:
-                pass
+            if self._conn is not None:
+                try:
+                    self._conn.close()
+                except sqlite3.Error:
+                    pass
+                self._conn = None

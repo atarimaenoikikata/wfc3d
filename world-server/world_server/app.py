@@ -151,7 +151,8 @@ def create_app(config: Config, *, generator=None, tileset=None,
     if tileset is None:
         raise ValueError("tileset is required when a generator is supplied")
 
-    store = ChunkStore(config.db_path, config.world_identity())
+    store = ChunkStore(config.db_path, config.world_identity(),
+                       settings=config.persisted_settings())
     try:
         service = ChunkService(
             store, generator, tileset,

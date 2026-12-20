@@ -88,8 +88,9 @@ Logging in with the admin password gives the same world view plus an **Admin**
 panel (the role is sent in the `welcome` message; the server enforces every
 admin action, so hiding the panel is not the security boundary).  Admin can:
 
-- **Reset world** — delete every chunk from SQLite, clear the GPC LNH/tileset
-  state and all caches, then tell every connected client to clear its view and
+- **Reset world** — wipe the SQLite database file (delete it and recreate an
+  empty store with the current settings), clear the GPC LNH/tileset state and
+  all caches, then tell every connected client to clear its view and
   resubscribe.  Settings stay the same.  A chunk already being solved on the
   GPC is allowed to finish first, then everything is cleared.
 - **Change world settings** — `preset`, `field`, `seed`, `solidity`,
@@ -120,6 +121,7 @@ shared world):
 | `--memory-chunks` | `2000` | hot voxel payloads kept in server RAM |
 | `--lnh-chunks` | `2000` | chunks kept in GPC LNH as seam constraints (notebook value) |
 | `--db` | `world-server/data/world.sqlite3` | SQLite canonical store |
+| `--reset-db` | off | wipe the store before starting and use CLI settings/defaults |
 | `--kernel-dir` | `kernel/` | kernel sources / image |
 | `--device` | `$GPC_DEVICE` | GPC device path |
 | `--stats-interval` | `1.0` | seconds between statistics broadcasts |
@@ -133,8 +135,15 @@ RAM cache and LNH retention are independent: evicting either never deletes the
 canonical chunk from disk.
 
 The SQLite database records the world identity (`preset`, `field`, `seed`,
-`solidity`, `attempts`).  Opening a DB with a different configuration is
-refused; use another `--db` or restore the matching flags.
+`solidity`, `attempts`) and the full admin-editable settings (including
+`view_radius`, `memory_chunks`, `lnh_chunks`).  On restart, world flags are
+optional: without them the server resumes the settings stored in the DB, so
+admin changes survive a restart.  Runtime-limit flags (`--view-radius`,
+`--memory-chunks`, `--lnh-chunks`) may override the stored values while
+resuming the same world.  Passing generation flags (`--preset`, `--field`,
+`--seed`, `--solidity`, `--attempts`) that describe a different world than the
+DB is refused; use `--reset-db` to wipe the DB and start fresh from the CLI
+flags/defaults, or use another `--db`.
 
 ## Storage, determinism and scheduling
 
@@ -214,7 +223,8 @@ node tests/check_client.js
 The Python tests use a fake generator/tileset (no GPC) and cover auth/TLS gate,
 rate limiting, per-user loading, dedup, RAM cache eviction, disk stats,
 round-robin fairness, failure cooldown, restart persistence, admin reset,
-settings validation/apply and shutdown.  The Node test covers the browser
+settings validation/apply, persistence of admin settings across restarts and
+shutdown.  The Node test covers the browser
 controller (auth, admin role/actions, binary chunks, loading text, reconnect,
 shutdown).
 For the real GPC run the server on the GPC machine and check with a browser;
