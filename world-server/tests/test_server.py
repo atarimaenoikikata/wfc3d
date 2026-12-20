@@ -155,6 +155,10 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertLessEqual(st["lnh"]["chunks"], 3)
                 self.assertEqual(st["lnh"]["limit"], 3)
                 self.assertEqual(st["generation"]["generated"], 27)
+                avg = st["generation"]["avg_ms"]
+                self.assertEqual(set(avg), {"10", "25", "100"})
+                for value in avg.values():
+                    self.assertGreater(value, 0.0)
                 self.assertEqual(st["server"]["sessions"], 1)
 
                 # A second user at the same place gets everything from cache/disk.
@@ -482,6 +486,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(hub.config.memory_chunks, 7)
                 self.assertEqual(service.store.stats()["chunks"], 0)
                 self.assertEqual(service.memory_limit, 7)
+                self.assertEqual(hub.stats_payload()["generation"]["avg_ms"],
+                                 {"10": None, "25": None, "100": None})
                 rec = gen.reconfigures[-1]
                 self.assertEqual(rec["seed"], 99)
                 self.assertEqual(rec["field"], "terrain")
@@ -629,6 +635,28 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(db_path.exists())
                 self.assertFalse(db_path.parent.exists())
                 await user.close()
+
+    async def test_generation_time_averages(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td)
+            async with run_server(cfg, FakeGenerator()) as (_http, _ws_url, app):
+                hub = app[HUB_KEY]
+                self.assertEqual(hub.stats_payload()["generation"]["avg_ms"],
+                                 {"10": None, "25": None, "100": None})
+                for i in range(1, 101):
+                    hub.gen_times_ms.append(float(i))
+                avg = hub.stats_payload()["generation"]["avg_ms"]
+                self.assertAlmostEqual(avg["10"], 95.5)
+                self.assertAlmostEqual(avg["25"], 88.0)
+                self.assertAlmostEqual(avg["100"], 50.5)
+                # Fewer than N samples average what is available so far.
+                hub.gen_times_ms.clear()
+                for i in range(1, 6):
+                    hub.gen_times_ms.append(float(i))
+                avg = hub.stats_payload()["generation"]["avg_ms"]
+                self.assertAlmostEqual(avg["10"], 3.0)
+                self.assertAlmostEqual(avg["25"], 3.0)
+                self.assertAlmostEqual(avg["100"], 3.0)
 
     async def test_persistence_across_restart(self):
         with tempfile.TemporaryDirectory() as td:

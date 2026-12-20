@@ -1,0 +1,5 @@
+/include/common_struct_autogen.h
+/sw-kernel/obj/
+/sw-kernel/sw_kernel.dump
+/sw-kernel/sw_kernel.elf.map
+/sw-kernel/sw_kernel.rawbinary

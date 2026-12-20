@@ -189,9 +189,10 @@ flags/defaults, or use another `--db`.
   chunk produce one generation; every interested session receives it.  Failed
   chunks are reported once and skipped for a cooldown instead of spinning.
 - **Stats.**  Every `--stats-interval` seconds (and right after login) clients
-  receive sessions, current GPC chunk, queue length, generation counters, RAM
-  cache usage/limit/bytes/hits/misses/evictions, storage mode
-  (`disk`/`memory`) with canonical chunks/bytes, disk chunks/bytes/WAL bytes
+  receive sessions, current GPC chunk, queue length, generation counters,
+  last chunk time and running averages over the last 10/25/100 chunks
+  (`generation.avg_ms`), RAM cache usage/limit/bytes/hits/misses/evictions,
+  storage mode (`disk`/`memory`) with canonical chunks/bytes, disk chunks/bytes/WAL bytes
   (zero/disabled in ephemeral mode; collected with a metadata read and file
   stats; cheap), LNH chunks/limit/cells and uptime.  The page renders these in
   the statistics panel.
