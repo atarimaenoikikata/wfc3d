@@ -118,12 +118,19 @@ if _HAS_ANYWIDGET:
         const cc = pending;
         pending = null;
         model.set('camera', cc);
+        model.set('eye', viewer.eye());
         model.save_changes();
       };
       viewer.setCameraChunkListener((cc) => {
         pending = cc;
         if (!timer) timer = setTimeout(flush, 120);
       });
+      // Flush acknowledgements from the initial apply() first, then announce
+      // the fresh frontend view in a separate update so the kernel's chunk
+      // resend cannot be overwritten by a stale `chunks: {}` in the same batch.
+      if (model.save_changes) model.save_changes();
+      model.set('view_ready', (Number(model.get('view_ready')) || 0) + 1);
+      if (model.save_changes) model.save_changes();
       return () => { if (timer) clearTimeout(timer); viewer.dispose(); };
     }
     export default { render };
@@ -142,6 +149,8 @@ if _HAS_ANYWIDGET:
         chunks = traitlets.Dict({}).tag(sync=True)
         removed = traitlets.List([]).tag(sync=True)
         camera = traitlets.List([0, 0, 0]).tag(sync=True)
+        eye = traitlets.List([]).tag(sync=True)
+        view_ready = traitlets.Int(0).tag(sync=True)
         radius = traitlets.Int(2).tag(sync=True)
         palette = traitlets.List([]).tag(sync=True)
         env = traitlets.Dict({}).tag(sync=True)
@@ -165,8 +174,10 @@ if _HAS_ANYWIDGET:
             self._sent: set[tuple[int, int, int]] = set()
             self._pending: dict[str, memoryview] = {}
             self.camera = [0, 0, 0]
+            self.eye = [16.0, 20.0, 16.0]
             self._batch = 0
             self.observe(self._on_camera, names="camera")
+            self.observe(self._on_view_ready, names="view_ready")
             self.observe(self._on_closing, names="closing")
             self.prefetch((0, 0, 0), radius)
 
@@ -205,6 +216,45 @@ if _HAS_ANYWIDGET:
             self._flush()
             return n
 
+        def _update_status(self) -> None:
+            stats = self.world.stats
+            self.status_text = (f"generated {stats['generated']}  reused {stats['reused']}  "
+                                f"evicted {stats['evicted']}  lookups {stats['lookups']}")
+
+        def _on_view_ready(self, change) -> None:
+            """A fresh browser view mounted (page reload / re-displayed output).
+
+            Drop what the old view was known to hold, resend the chunks around
+            the last camera chunk and restore the camera position.  Chunks are
+            served from the world's cache, so the GPC kernel is not reloaded.
+            """
+            self._sent = set()
+            self._pending = {}
+            # Clear first so the subsequent prefetch always produces a trait
+            # change, even if the kernel still holds an identical chunk dict.
+            self.chunks = {}
+            self.removed = []
+            center = tuple(int(v) for v in self.camera)
+            eye = self.eye
+            if (isinstance(eye, (list, tuple)) and len(eye) == 3
+                    and all(isinstance(v, (int, float)) and np.isfinite(v) for v in eye)):
+                target = [float(v) for v in eye]
+            else:
+                target = [(center[i] + 0.5) * 16.0 for i in range(3)]
+            # Force a trait change even if the kernel still holds the same
+            # recenter list from the previous view.
+            self.recenter = None
+            self.recenter = target
+            self._update_status()
+            try:
+                self.prefetch(center)
+            except Exception as exc:  # keep the widget usable on kernel errors
+                self.status_text = f"generation error: {exc}"
+
+        def reload(self) -> None:
+            """Make the browser drop and re-request its chunks (no kernel restart)."""
+            self.view_ready = int(self.view_ready) + 1
+
         def _on_camera(self, change) -> None:
             center = tuple(int(v) for v in change["new"])
             keep = set()
@@ -216,9 +266,7 @@ if _HAS_ANYWIDGET:
             if gone:
                 self.removed = gone
                 self._sent -= {tuple(int(v) for v in k.split(",")) for k in gone}
-            stats = self.world.stats
-            self.status_text = (f"generated {stats['generated']}  reused {stats['reused']}  "
-                                f"evicted {stats['evicted']}  lookups {stats['lookups']}")
+            self._update_status()
             try:
                 self.prefetch(center)
             except Exception as exc:  # keep the widget usable on kernel errors

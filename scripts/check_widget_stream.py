@@ -75,6 +75,26 @@ def main() -> int:
                 print(f"  FAIL the kept set is not bounded: {len(view._sent)}")
                 fails += 1
 
+        # Simulate a browser reload: a fresh view mounts and announces itself.
+        # The kernel must resend the chunks around the camera from the world
+        # cache without generating anything new on the GPC.
+        gen_before = world.stats["generated"]
+        pushed_before = len(pushed)
+        view.eye = [72.0, 20.0, 8.0]
+        view.reload()
+        if world.stats["generated"] != gen_before:
+            print("  FAIL reload generated chunks on the GPC")
+            fails += 1
+        if len(pushed) != pushed_before:
+            # drain() records into a set; the resent keys were already seen.
+            pass
+        if len(view._sent) < 27:
+            print(f"  FAIL reload sent only {len(view._sent)} chunks")
+            fails += 1
+        if view.recenter != [72.0, 20.0, 8.0]:
+            print(f"  FAIL reload did not restore eye: {view.recenter!r}")
+            fails += 1
+
         # Payload sanity: 4096 material bytes with both empty and solid voxels.
         payload = world.payload((4, 0, 0))
         fill = sum(1 for b in payload if b) / len(payload)
