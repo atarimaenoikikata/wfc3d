@@ -8,6 +8,7 @@ from world_server.chunks import tiles_to_voxels
 from world_server.config import Config, resolve_world_settings
 from world_server.settings import apply_patch
 from world_server.store import ChunkStore, MemoryStore, StoreError, read_world_meta
+from world_server.view import chunks_in_view
 from tests.fakes import FakeTileset
 
 
@@ -54,12 +55,14 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Config(password="same", admin_password="same")
         cfg = Config(password="user", admin_password="admin")
-        new = apply_patch(cfg, {"seed": 5, "preset": "islands", "view_radius": 2})
-        self.assertEqual((new.seed, new.preset, new.view_radius), (5, "islands", 2))
+        new = apply_patch(cfg, {"seed": 5, "preset": "islands", "view_radius": 1.5})
+        self.assertEqual((new.seed, new.preset, new.view_radius), (5, "islands", 1.5))
         self.assertEqual((new.password, new.admin_password), ("user", "admin"))
         for bad in ({"field": "nope"}, {"preset": "nope"}, {"seed": -1},
                     {"seed": True}, {"solidity": 2}, {"attempts": 0},
-                    {"view_radius": 7}, {"memory_chunks": 0}, {"nope": 1}):
+                    {"view_radius": 7}, {"view_radius": -0.1},
+                    {"view_radius": True}, {"view_radius": float("nan")},
+                    {"memory_chunks": 0}, {"nope": 1}):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 apply_patch(cfg, bad)
 
@@ -146,6 +149,22 @@ class StoreTests(unittest.TestCase):
         self.assertIsNone(store.get_tiles((0, 0, 0)))
         self.assertEqual(store.stats()["chunks"], 0)
         store.close()
+
+    def test_fractional_spherical_view_radius(self):
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 0)), 1)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 1)), 7)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 1.5)), 19)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 1.75)), 27)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 2)), 33)
+        coords = chunks_in_view((3, -2, 5), 1.5)
+        self.assertEqual(coords[0], (3, -2, 5))
+        self.assertEqual(set(coords), {
+            (3 + dx, -2 + dy, 5 + dz)
+            for dx in range(-1, 2) for dy in range(-1, 2) for dz in range(-1, 2)
+            if dx * dx + dy * dy + dz * dz <= 1.5 * 1.5
+        })
+        with self.assertRaises(ValueError):
+            chunks_in_view((0, 0, 0), -1)
 
     def test_tiles_to_voxels_layout(self):
         ids = (np.arange(512) % 3).astype(np.uint8)

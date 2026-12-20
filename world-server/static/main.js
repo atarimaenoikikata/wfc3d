@@ -78,7 +78,9 @@
     },
     setWorld(world) {
       worldTitle.textContent = world.preset + ' / ' + world.field;
-      worldSub.textContent = 'seed ' + world.seed + ' · view radius ' + world.view_radius +
+      const radius = Number(world.view_radius);
+      worldSub.textContent = 'seed ' + world.seed + ' · view radius ' +
+        (Number.isFinite(radius) ? radius : world.view_radius) +
         ' · chunk ' + world.chunk_size + '³ voxels' +
         (world.ephemeral ? ' · ephemeral (RAM only)' : '');
     },
@@ -202,7 +204,7 @@
   adminForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
     if (!controller.admin('set_settings', readAdminSettings())) { adminFailed(); return; }
-    adminStatus.textContent = 'Applying settings and resetting the world…';
+    adminStatus.textContent = 'Applying settings…';
   });
   $('admin-reset').addEventListener('click', () => {
     if (!window.confirm('Reset the world for all users? Every generated chunk will be deleted.')) return;

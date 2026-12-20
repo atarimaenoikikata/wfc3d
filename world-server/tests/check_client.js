@@ -236,6 +236,25 @@ check('admin role enables admin actions; reset welcome resyncs; shutdown stops',
   assert.strictEqual(viewers[0].chunks.size, 0);
 });
 
+check('world_update applies live settings without clearing the view', () => {
+  const { controller, ui, viewers, ws } = setup();
+  const adminWelcome = JSON.stringify(Object.assign(JSON.parse(WELCOME),
+    { admin: true, role: 'admin' }));
+  controller.start('adminpw'); ws().open(); ws().receive(adminWelcome);
+  ws().receive(makeFrame(0, 1, 0));
+  assert.strictEqual(viewers[0].chunks.size, 1);
+  const world = Object.assign(JSON.parse(WELCOME).world, { view_radius: 1.5 });
+  ws().receive(JSON.stringify({ type: 'admin_result', action: 'set_settings',
+    ok: true, message: 'Settings applied without resetting the world.' }));
+  ws().receive(JSON.stringify({ type: 'world_update', world }));
+  assert.strictEqual(viewers[0].chunks.size, 1, 'live update must keep chunks');
+  assert.strictEqual(viewers[0].clears, 0, 'live update must not clear viewer');
+  assert.strictEqual(ui.calls.world[ui.calls.world.length - 1].view_radius, 1.5);
+  const setAdmin = ui.calls.admin[ui.calls.admin.length - 1];
+  assert.strictEqual(setAdmin[1].view_radius, 1.5);
+  assert.strictEqual(controller.getState().world.view_radius, 1.5);
+});
+
 check('normal users cannot call admin actions', () => {
   const { controller, ws } = setup();
   controller.start('pw'); ws().open(); ws().receive(WELCOME);

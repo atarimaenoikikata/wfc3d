@@ -57,6 +57,11 @@ class FakeGenerator:
             self.lnh.popitem(last=False)
         return tiles, {"tolerance": 0, "attempts": 1}
 
+    def set_lnh_limit(self, lnh_chunks):
+        self.lnh_limit = max(1, int(lnh_chunks))
+        while len(self.lnh) > self.lnh_limit:
+            self.lnh.popitem(last=False)
+
     def lnh_stats(self):
         return {"chunks": len(self.lnh), "limit": self.lnh_limit,
                 "cells": len(self.lnh) * 512}

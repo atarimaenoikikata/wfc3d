@@ -113,9 +113,13 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   resubscribe.  Settings stay the same.  A chunk already being solved on the
   GPC is allowed to finish first, then everything is cleared.
 - **Change world settings** — `preset`, `field`, `seed`, `solidity`,
-  `attempts`, `view_radius`, `memory_chunks`, `lnh_chunks`.  Applying settings
-  resets the world (the database identity changes; `preset`/`field` reload the
-  tileset).  Invalid values are rejected without touching the current world.
+  `attempts`, `view_radius`, `memory_chunks`, `lnh_chunks`.  Changing only the
+  runtime limits (`view_radius`, `memory_chunks`, `lnh_chunks`) applies live:
+  the canonical store, generated chunks, caches and LNH contents are kept, and
+  connected clients immediately add/remove chunks for the new view radius.
+  Changing any world-generation setting resets the world (the database identity
+  changes; `preset`/`field` reload the tileset).  Invalid values are rejected
+  without touching the current world.
 - **Shut down server** — notify all clients, stop accepting new work and send
   SIGTERM to the server process so aiohttp shuts down gracefully and releases
   the GPC.
@@ -136,7 +140,7 @@ shared world):
 | `--seed` | `20260214` | world seed |
 | `--solidity` | `0.30` | density field solidity |
 | `--attempts` | `4` | attempts per seam-tolerance step |
-| `--view-radius` | `1` | chunk radius around each camera (1 = 27 chunks) |
+| `--view-radius` | `1` | spherical chunk radius around each camera; fractional values allowed (0 = 1 chunk, 1 = 7, 1.5 = 19, 1.75 = 27) |
 | `--memory-chunks` | `2000` | hot voxel payloads kept in server RAM |
 | `--lnh-chunks` | `2000` | chunks kept in GPC LNH as seam constraints (notebook value) |
 | `--db` | `world-server/data/world.sqlite3` | SQLite canonical store |
@@ -174,9 +178,11 @@ flags/defaults, or use another `--db`.
 - **RAM cache.**  LRU of 4096-byte voxel payloads, bounded by
   `--memory-chunks`; hits/misses/evictions are reported.
 - **Per-user views.**  A camera message describes a chunk; the server keeps
-  the cube of radius `view-radius` around it, sends missing chunks and sends
-  `remove` for chunks that left the cube.  Chunks already in RAM/disk are
-  sent immediately.  Only missing chunks are scheduled.
+  the sphere of radius `view-radius` around it (Euclidean chunk distance, so
+  fractional radii select intermediate shells), sends missing chunks and sends
+  `remove` for chunks that left the sphere.  Chunks already in RAM/disk are
+  sent immediately.  Only missing chunks are scheduled.  Changing
+  `view-radius` live updates every connected user's view in place.
 - **Round-robin scheduler.**  The single GPC worker handles one chunk at a
   time.  At each step the next session (cyclically after the last served one)
   contributes its nearest missing chunk.  Concurrent requests for the same
@@ -211,7 +217,8 @@ Client -> server JSON:
   the kernel's ±32767 range.
 - `{"type":"admin","action":"reset_world"}` — admin only.
 - `{"type":"admin","action":"set_settings","settings":{"seed":99,...}}` — admin
-  only; partial patches are allowed.
+  only; partial patches are allowed.  A patch that changes only runtime limits
+  (`view_radius`, `memory_chunks`, `lnh_chunks`) is applied without a reset.
 - `{"type":"admin","action":"shutdown"}` — admin only.
 - `{"type":"ping"}` -> `{"type":"pong"}`.
 
@@ -220,6 +227,9 @@ Server -> client:
 - JSON `{"type":"welcome","protocol":1,"role":"user|admin","admin":false,"world":{...},"palette":[...],"env":{...}}`
   — also re-sent to every session after an admin reset/settings change.
 - JSON `{"type":"admin_result","action":"...","ok":true|false,"message":"...","error":"..."}`
+- JSON `{"type":"world_update","world":{...}}` — sent to every session after a
+  live runtime-settings change (no view reset; the server sends chunk
+  additions/removals as needed).
 - JSON `{"type":"server_shutdown","message":"..."}`
 - JSON `{"type":"status","busy":true,"current":[cx,cy,cz],"started":<unix>,"pending":N,"queue":M,"generated":G,"failed":F}`
   — `pending` is how many chunks this user's view still waits for; sent on

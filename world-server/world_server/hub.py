@@ -17,11 +17,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 
 from wfc3d.tileset import DEFAULT_ENV
-from wfc3d.world import chunks_around
 
 from .config import Config
 from .protocol import pack_chunk, palette_list, valid_coord
 from .settings import apply_patch
+from .view import chunks_in_view
 
 log = logging.getLogger("world_server.hub")
 
@@ -248,7 +248,13 @@ class WorldHub:
         self._admin_busy = True
         self._maintenance = True
         self.broadcast_status()
-        asyncio.create_task(self._apply_world_reset(session, action, new_config))
+        if (action == "set_settings"
+                and new_config.world_identity() == self.config.world_identity()):
+            # Only view/storage limits changed: keep the canonical world,
+            # chunks, caches and LNH contents, and update live.
+            asyncio.create_task(self._apply_live_settings(session, action, new_config))
+        else:
+            asyncio.create_task(self._apply_world_reset(session, action, new_config))
 
     def _call_shutdown(self) -> None:
         if self.shutdown_callback is None:
@@ -258,6 +264,52 @@ class WorldHub:
             self.shutdown_callback()
         except Exception:
             log.exception("shutdown callback failed")
+
+    async def _apply_live_settings(self, session: Session, action: str,
+                                   new_config: Config) -> None:
+        """Apply runtime-only settings without resetting the world."""
+        old_config = self.config
+        try:
+            if new_config.lnh_chunks != old_config.lnh_chunks:
+                # The GPC generator is owned by the single worker thread; let
+                # any in-flight chunk finish before changing its LNH limit.
+                if self._job_task is not None:
+                    try:
+                        await self._job_task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(
+                    self.executor, self.service.set_lnh_limit_blocking,
+                    int(new_config.lnh_chunks),
+                )
+            self.service.apply_runtime_config(new_config)
+        except Exception as exc:
+            log.exception("admin %s failed", action)
+            self._admin_busy = False
+            self._maintenance = False
+            self._admin_result(session, action, False,
+                               error=str(exc) or exc.__class__.__name__)
+            self.broadcast_status()
+            self.schedule()
+            return
+
+        self.config = new_config
+        if new_config.view_radius != old_config.view_radius:
+            for s in list(self.sessions.values()):
+                if not s.closed and s.camera is not None:
+                    self._refresh_view(s)
+        self._admin_busy = False
+        self._maintenance = False
+        self._admin_result(session, action, True,
+                           message="Settings applied without resetting the world.")
+        world = self.config.public_world()
+        for s in self.sessions.values():
+            if not s.closed:
+                s.send_json({"type": "world_update", "world": world})
+        self.broadcast_status()
+        self.broadcast_stats()
+        self.schedule()
 
     async def _apply_world_reset(self, session: Session, action: str,
                                  new_config: Config) -> None:
@@ -317,26 +369,32 @@ class WorldHub:
         self.broadcast_stats()
 
     # -- per-user view ------------------------------------------------------
+    def _refresh_view(self, session: Session) -> None:
+        """Recompute the desired view around the session's current camera."""
+        if session.camera is None:
+            return
+        desired = chunks_in_view(session.camera, self.config.view_radius)
+        desired_set = set(desired)
+        removed = [c for c in session.loaded if c not in desired_set]
+        for c in removed:
+            session.loaded.discard(c)
+        if removed:
+            session.send_json({"type": "remove",
+                               "chunks": [list(c) for c in sorted(removed)]})
+        session.desired = desired
+        for c in desired:
+            if c in session.loaded:
+                continue
+            payload = self.service.get_payload(c)
+            if payload is not None:
+                self._send_chunk(session, c, payload)
+
     def on_camera(self, session: Session, chunk: tuple[int, int, int]) -> None:
         if session.closed or self._maintenance:
             return
         if chunk != session.camera:
-            desired = chunks_around(chunk, self.config.view_radius)
-            desired_set = set(desired)
-            removed = [c for c in session.loaded if c not in desired_set]
-            for c in removed:
-                session.loaded.discard(c)
-            if removed:
-                session.send_json({"type": "remove",
-                                   "chunks": [list(c) for c in sorted(removed)]})
             session.camera = chunk
-            session.desired = desired
-            for c in desired:
-                if c in session.loaded:
-                    continue
-                payload = self.service.get_payload(c)
-                if payload is not None:
-                    self._send_chunk(session, c, payload)
+            self._refresh_view(session)
         self.broadcast_status()
         self.schedule()
 

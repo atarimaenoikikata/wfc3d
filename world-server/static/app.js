@@ -165,6 +165,14 @@
       if (!msg || typeof msg !== 'object') return;
       switch (msg.type) {
         case 'welcome': onWelcome(msg); break;
+        case 'world_update': {
+          if (msg.world && typeof msg.world === 'object') {
+            world = msg.world;
+            call('setWorld', world);
+            call('setAdmin', isAdmin, world);
+          }
+          break;
+        }
         case 'status': lastStatus = msg; updateLoading(); break;
         case 'stats': lastStats = msg; call('renderStats', msg); break;
         case 'remove': {
