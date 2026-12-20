@@ -210,7 +210,8 @@ flags/defaults, or use another `--db`.
   storage mode (`disk`/`memory`) with canonical chunks/bytes, disk chunks/bytes/WAL bytes
   (zero/disabled in ephemeral mode; collected with a metadata read and file
   stats; cheap), LNH chunks/limit/cells and uptime.  The page renders these in
-  the statistics panel.
+  the statistics panel.  The browser also sends a `ping` every 2 seconds and
+  shows the average round-trip time of the last 3 `pong` replies there.
 
 ## Protocol (version 1)
 

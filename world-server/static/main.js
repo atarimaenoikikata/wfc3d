@@ -124,9 +124,9 @@
     renderStats(st) {
       const set = (id, v) => { $(id).textContent = v; };
       if (!st) {
-        for (const id of ['stat-sessions', 'stat-gpc', 'stat-queue', 'stat-generated',
-          'stat-gen-avg', 'stat-mem', 'stat-cache', 'stat-storage', 'stat-disk',
-          'stat-lnh', 'stat-uptime']) set(id, '—');
+        for (const id of ['stat-sessions', 'stat-ping', 'stat-gpc', 'stat-queue',
+          'stat-generated', 'stat-gen-avg', 'stat-mem', 'stat-cache', 'stat-storage',
+          'stat-disk', 'stat-lnh', 'stat-uptime']) set(id, '—');
         return;
       }
       const mem = st.memory || {};
@@ -160,6 +160,9 @@
       set('stat-lnh', (lnh.chunks ?? '—') + ' / ' + (lnh.limit ?? '—') +
         ' · ' + Number(lnh.cells || 0).toLocaleString() + ' cells');
       set('stat-uptime', WFCApp.formatDuration((st.server || {}).uptime));
+    },
+    renderPing(ms) {
+      $('stat-ping').textContent = Number.isFinite(ms) ? Math.round(ms) + ' ms' : '—';
     },
   };
 
