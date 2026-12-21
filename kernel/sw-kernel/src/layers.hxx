@@ -259,10 +259,11 @@ static bool apply_csg(int op, uint64_t A, uint64_t B, uint64_t R) {
         for (;;) {
             const uint128_t k = lnh_core.result.key;
             const uint64_t v = lnh_core.result.value;
-            if (!lnh_search(A, k)) lnh_ins_async(R, k, v);
+            // Use a synchronous insert: mixing async inserts with sync
+            // search/next commands races on the LNH command registers.
+            if (!lnh_search(A, k)) lnh_ins_sync(R, k, v);
             if (!lnh_next(B, k)) break;
         }
-        lnh_sync();
         return true;
     }
     // NOT
@@ -279,10 +280,14 @@ static uint32_t extract_chunk(uint64_t str, int64_t cx, int64_t cy, int64_t cz,
     memset(out, 0, NV);
     uint32_t found = 0;
     const uint128_t base = chunk_base(cx, cy, cz);
-    uint128_t probe = base + (uint128_t)0x1000;
-    while (lnh_nsm(str, probe)) {
+    const uint128_t limit = base + (uint128_t)0x1000;
+    // Forward range walk: NGR(base-1) finds the first key >= base, then NEXT
+    // walks the chunk's contiguous key range.  (NSM/backward walks proved
+    // unreliable on structures produced by hardware set operations.)
+    if (!lnh_ngr(str, base - (uint128_t)1)) return 0;
+    for (;;) {
         const uint128_t k = lnh_core.result.key;
-        if (k < base) break;
+        if (k >= limit) break;
         const uint32_t idx = (uint32_t)(k & 0xFFFull);
         const uint32_t lx = (idx >> 8) & 15;
         const uint32_t lz = (idx >> 4) & 15;
@@ -290,7 +295,7 @@ static uint32_t extract_chunk(uint64_t str, int64_t cx, int64_t cy, int64_t cz,
         out[(lx << 8) | (ly << 4) | lz] =
             (uint8_t)(lnh_core.result.value & 0xFF);
         ++found;
-        probe = k;
+        if (!lnh_next(str, k)) break;
     }
     return found;
 }
