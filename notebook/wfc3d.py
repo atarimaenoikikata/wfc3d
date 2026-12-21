@@ -206,7 +206,7 @@ import matplotlib.pyplot as plt
 # Вид от первого лица: та же атмосфера (небо, туман, приземная дымка), что и в
 # браузерном рендерере.
 eye = [8.0, 10.0, 8.0]
-for y in range(18, 1, -1):
+for y in range(14, 1, -1):
     if world.voxels((0, 0, 0))[8, y, 8] == 0 and world.voxels((0, 0, 0))[8, y + 1, 8] == 0:
         eye = [8.0, float(y), 8.0]
         break
