@@ -309,8 +309,24 @@ print("исходный мир восстановлен:", len(world), "чанк
 # %%
 from wfc3d.render import WorldView
 
-view = WorldView(world, radius=1, height=520)
+view = WorldView(world, radius=1, height=400)
 view
+
+# %% [markdown]
+# **Проще и удобнее:** если нужен только просмотр мира, блокнот запускать не
+# обязательно — воспользуйтесь `world-server/` (см. `world-server/README.md`).
+# Это отдельный веб-сервер: он один владеет GPC и общим миром, а несколько
+# пользователей могут одновременно ходить по нему из браузера без Jupyter.
+# Запуск фоновым сервисом:
+#
+# ```bash
+# WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+#   ./world-server/world-server-service start --allow-insecure --host 0.0.0.0
+# ```
+#
+# Перед запуском блокнота сервер нужно остановить
+# (`./world-server/world-server-service stop`): GPC может принадлежать только
+# одному процессу.
 
 # %% [markdown]
 # ## 9. Экспорт в автономный HTML

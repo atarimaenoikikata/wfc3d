@@ -163,11 +163,11 @@ if _HAS_ANYWIDGET:
         # setEye([]) and the HUD threw on the first frame.  Use Any + None.
         recenter = traitlets.Any(None, allow_none=True).tag(sync=True)
         status_text = traitlets.Unicode("").tag(sync=True)
-        height = traitlets.Int(560).tag(sync=True)
+        height = traitlets.Int(420).tag(sync=True)
         canvas_id = traitlets.Unicode("wfc-view").tag(sync=True)
         closing = traitlets.Bool(False).tag(sync=True)
 
-        def __init__(self, world, *, radius: int = 2, height: int = 560, **kw):
+        def __init__(self, world, *, radius: int = 2, height: int = 420, **kw):
             super().__init__(**kw)
             self.world = world
             self.radius = radius
