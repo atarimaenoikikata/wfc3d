@@ -26,6 +26,17 @@ html, body {
 .world-line { display: flex; align-items: center; gap: 8px; }
 #world-title { color: var(--accent); font-size: 14px; }
 .muted { color: var(--muted); }
+.controls-hint {
+  display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 6px;
+  color: var(--muted); font-size: 11px;
+}
+.controls-hint span { white-space: nowrap; }
+.controls-hint kbd {
+  display: inline-block; min-width: 1.3em; margin-right: 2px; padding: 0 4px;
+  border: 1px solid #2a3a50; border-radius: 3px; background: #080c12;
+  color: var(--text); font: 10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: center;
+}
 .warn { color: var(--warn); margin-top: 4px; font-size: 11px; }
 .badge {
   font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border);
