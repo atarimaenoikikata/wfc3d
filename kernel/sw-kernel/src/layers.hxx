@@ -337,8 +337,9 @@ static uint32_t copy_structure(uint64_t src, uint64_t dst) {
 }
 
 // --- ordered chunk extraction ---------------------------------------------
-// Forward range walk: NGR(base-1) finds the first key >= base, then NEXT walks
-// the chunk's contiguous key range, filling a 16^3 material array indexed
+// Walk the structure in key order with get_first/next (the only traversal that
+// is reliable on set-operation results on this firmware), filter to the
+// chunk's contiguous key range, and fill a 16^3 material array indexed
 // x*256 + y*16 + z (the same order as the renderer payload).
 static uint32_t extract_chunk(uint64_t str, int64_t cx, int64_t cy, int64_t cz,
                               uint8_t *out) {
@@ -346,17 +347,19 @@ static uint32_t extract_chunk(uint64_t str, int64_t cx, int64_t cy, int64_t cz,
     uint32_t found = 0;
     const uint128_t base = chunk_base(cx, cy, cz);
     const uint128_t limit = base + (uint128_t)0x1000;
-    if (!lnh_ngr(str, base - (uint128_t)1)) return 0;
+    if (!lnh_get_first(str)) return 0;
     for (;;) {
         const uint128_t k = lnh_core.result.key;
         if (k >= limit) break;
-        const uint32_t idx = (uint32_t)(k & 0xFFFull);
-        const uint32_t lx = (idx >> 8) & 15;
-        const uint32_t lz = (idx >> 4) & 15;
-        const uint32_t ly = idx & 15;
-        out[(lx << 8) | (ly << 4) | lz] =
-            (uint8_t)(lnh_core.result.value & 0xFF);
-        ++found;
+        if (k >= base) {
+            const uint32_t idx = (uint32_t)(k & 0xFFFull);
+            const uint32_t lx = (idx >> 8) & 15;
+            const uint32_t lz = (idx >> 4) & 15;
+            const uint32_t ly = idx & 15;
+            out[(lx << 8) | (ly << 4) | lz] =
+                (uint8_t)(lnh_core.result.value & 0xFF);
+            ++found;
+        }
         if (!lnh_next(str, k)) break;
     }
     return found;
