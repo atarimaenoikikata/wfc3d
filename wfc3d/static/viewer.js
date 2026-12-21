@@ -122,8 +122,9 @@ const WFC = (() => {
     fragColor = vec4(mix(baseCol, u_fogColor, f), 1.0);
   }`;
 
-  // Semitransparent gray boxes drawn in place of chunks still waiting for the
-  // server/GPC.  The vertex shader expands a unit cube to a whole chunk.
+  // Semitransparent boxes drawn in place of chunks still waiting for the
+  // server/GPC (green-tinted for the chunk currently generating).  The vertex
+  // shader expands a unit cube to a whole chunk.
   const PENDING_VS = `#version 300 es
   precision highp float;
   layout(location=0) in vec3 a_pos;
@@ -656,7 +657,7 @@ const WFC = (() => {
           if (!inRange(c)) continue;
           const generating = kind === 'current';
           gl.uniform3f(puOrigin, c[0] * CP, c[1] * CP, c[2] * CP);
-          if (generating) gl.uniform3f(puColor, 0.82, 0.82, 0.85);
+          if (generating) gl.uniform3f(puColor, 0.72, 0.88, 0.76);
           else gl.uniform3f(puColor, 0.62, 0.62, 0.66);
           gl.uniform1f(puAlpha, generating ? 0.32 : 0.10);
           gl.drawArrays(gl.TRIANGLES, 0, 36);
