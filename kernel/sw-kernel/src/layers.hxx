@@ -213,7 +213,9 @@ static uint32_t emit_primitives_chunk(int64_t cx, int64_t cy, int64_t cz,
                     ++counts[1];
                 }
                 if (carve_hit) {
-                    lnh_ins_async(S_CARVE, key, 0);
+                    // Presence is encoded by the key; the value is non-zero so
+                    // host extraction can see the mask as a material array.
+                    lnh_ins_async(S_CARVE, key, 1);
                     ++counts[2];
                 }
                 if (detail_hit) {
@@ -229,11 +231,15 @@ static uint32_t emit_primitives_chunk(int64_t cx, int64_t cy, int64_t cz,
 
 // --- hardware CSG ----------------------------------------------------------
 // op: 0 = AND, 1 = OR, 2 = NOT.  Result goes to R after clearing it.
-// The hardware set instructions report an error when a source structure is
-// empty, so handle the empty-source identities explicitly:
-//   A AND empty = empty, A OR empty = A, empty OR B = B,
-//   A NOT empty = A, empty NOT B = empty.
-// OR(X, X, R) is used as a hardware copy (same-structure sources work).
+//
+// Hardware quirks observed on this firmware:
+//   * Set instructions report an error if a source structure is empty.
+//   * lnh_or_sync(POR) returns the right cardinality, but the resulting tree's
+//     ordered traversal (get_first/next and NSM) stops at the first leaf
+//     boundary.  AND and NOT trees traverse correctly.
+// We therefore implement OR as: copy A with AND(A,A,R), then walk B in order
+// and insert only keys not already in A (keeping A precedence on overlaps).
+// AND/NOT results are traversable, and the copy keeps R's tree valid.
 static bool apply_csg(int op, uint64_t A, uint64_t B, uint64_t R) {
     lnh_del_str_sync(R);
     const uint32_t na = lnh_get_num(A);
@@ -243,16 +249,25 @@ static bool apply_csg(int op, uint64_t A, uint64_t B, uint64_t R) {
         return lnh_and_sync(A, B, R);
     }
     if (op == 1) {                       // OR
-        if (!na && !nb) return true;
-        bool ok = (!na) ? lnh_or_sync(B, B, R)
-                        : (!nb) ? lnh_or_sync(A, A, R)
-                                : lnh_or_sync(A, B, R);
-        if (ok) ok = lnh_sq_sync(R);
-        return ok;
+        if (!na) {
+            if (!nb) return true;
+            return lnh_and_sync(B, B, R);
+        }
+        if (!nb) return lnh_and_sync(A, A, R);
+        if (!lnh_and_sync(A, A, R)) return false;   // copy A into R
+        if (!lnh_get_first(B)) return true;
+        for (;;) {
+            const uint128_t k = lnh_core.result.key;
+            const uint64_t v = lnh_core.result.value;
+            if (!lnh_search(A, k)) lnh_ins_async(R, k, v);
+            if (!lnh_next(B, k)) break;
+        }
+        lnh_sync();
+        return true;
     }
     // NOT
     if (!na) return true;
-    if (!nb) return lnh_or_sync(A, A, R);
+    if (!nb) return lnh_and_sync(A, A, R);
     return lnh_not_sync(A, B, R);
 }
 
