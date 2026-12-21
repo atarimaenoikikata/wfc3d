@@ -306,23 +306,19 @@ static uint32_t extract_chunk(uint64_t str, int64_t cx, int64_t cy, int64_t cz,
                               uint8_t *out) {
     memset(out, 0, NV);
     uint32_t found = 0;
-    const uint128_t base = chunk_base(cx, cy, cz);
-    const uint128_t limit = base + (uint128_t)0x1000;
-    // Forward range walk: NGR(base-1) finds the first key >= base, then NEXT
-    // walks the chunk's contiguous key range.  (NSM/backward walks proved
-    // unreliable on structures produced by hardware set operations.)
-    if (!lnh_ngr(str, base - (uint128_t)1)) return 0;
-    for (;;) {
-        const uint128_t k = lnh_core.result.key;
-        if (k >= limit) break;
-        const uint32_t idx = (uint32_t)(k & 0xFFFull);
-        const uint32_t lx = (idx >> 8) & 15;
-        const uint32_t lz = (idx >> 4) & 15;
-        const uint32_t ly = idx & 15;
-        out[(lx << 8) | (ly << 4) | lz] =
-            (uint8_t)(lnh_core.result.value & 0xFF);
-        ++found;
-        if (!lnh_next(str, k)) break;
+    // Point searches are reliable on structures produced by set operations
+    // (ordered NSM/NGR/NEXT walks can stop at leaf boundaries on this
+    // firmware).  4096 searches per 16^3 chunk is still only a few ms.
+    for (int lx = 0; lx < 16; ++lx) {
+        for (int ly = 0; ly < 16; ++ly) {
+            for (int lz = 0; lz < 16; ++lz) {
+                const uint128_t key = voxel_key(cx, cy, cz, lx, ly, lz);
+                if (!lnh_search(str, key)) continue;
+                out[local_index(lx, ly, lz)] =
+                    (uint8_t)(lnh_core.result.value & 0xFF);
+                ++found;
+            }
+        }
     }
     return found;
 }
