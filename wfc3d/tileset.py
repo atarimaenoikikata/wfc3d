@@ -142,11 +142,19 @@ class Tileset:
 
     # -- wire format -------------------------------------------------------
     def to_words(self, *, clear_world: bool = True) -> np.ndarray:
-        """Serialise for the kernel: compat masks, raw sockets, density priors."""
+        """Serialise for the kernel: compat, sockets, priors, tile materials."""
         words = [MAGIC, self.n, self.priors.shape[0], 1 if clear_world else 0]
         words += [int(v) for v in self.compat.reshape(-1)]
         words += [int(v) for v in self.sockets.reshape(-1)]
         words += [int(v) for v in self.priors.reshape(-1)]
+        # One word per tile: 8 material ids packed little-endian.  The kernel
+        # needs them to materialise WFC tiles into sparse LNH voxel layers.
+        mats = self.tile_materials()
+        for t in range(self.n):
+            word = 0
+            for i in range(8):
+                word |= int(mats[t, i] & 0xFF) << (8 * i)
+            words.append(word)
         return np.asarray(words, dtype=np.uint64)
 
     def describe(self) -> str:
