@@ -130,6 +130,9 @@ class LayeredWorld:
 
         if self.mode == "hybrid":
             if self.use_wfc:
+                # Start from a clean WFC structure so the generated chunks
+                # depend only on seed/order, not on whatever was left in LNH 1.
+                self.kernel.init_tileset(self.tileset)
                 world = World(self.kernel, self.tileset, seed=self.seed,
                               field=self.field, field_args=self.field_args,
                               max_chunks=self.max_chunks, attempts=self.attempts)
