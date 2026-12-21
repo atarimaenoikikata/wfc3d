@@ -156,21 +156,9 @@ class ChunkService:
             "chunks": st["chunks"],
             "payload_bytes": st["payload_bytes"],
             "bytes": st["total_bytes"],
+            "db_bytes": st["db_bytes"],
+            "wal_bytes": st["wal_bytes"],
         }
-
-    def disk_stats(self) -> dict:
-        if self.store.mode == "memory":
-            return {
-                "enabled": False,
-                "chunks": 0,
-                "payload_bytes": 0,
-                "db_bytes": 0,
-                "wal_bytes": 0,
-                "total_bytes": 0,
-            }
-        st = self.store.stats()
-        st["enabled"] = True
-        return st
 
     # -- live runtime settings ---------------------------------------------
     def set_lnh_limit_blocking(self, lnh_chunks: int) -> None:

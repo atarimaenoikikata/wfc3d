@@ -543,7 +543,6 @@ class WorldHub:
             },
             "memory": self.service.memory_stats(),
             "storage": self.service.storage_stats(),
-            "disk": self.service.disk_stats(),
             "lnh": self.service.lnh_stats(),
             "generation": {
                 "busy": self.inflight is not None,

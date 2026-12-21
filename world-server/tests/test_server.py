@@ -149,7 +149,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 # Stats eventually show bounded RAM/LNH and all 27 chunks on disk.
                 stats_seen = await a.wait_for(
                     lambda it: (it[0] == "json" and it[1].get("type") == "stats"
-                                and it[1]["disk"]["chunks"] == 27),
+                                and it[1]["storage"]["chunks"] == 27),
                     timeout=3,
                 )
                 st = stats_seen[-1][1]
@@ -157,8 +157,12 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(st["memory"]["limit"], 30)
                 self.assertEqual(st["memory"]["evictions"], 0)
                 self.assertEqual(st["memory"]["hits"], 0)
-                self.assertEqual(st["disk"]["chunks"], 27)
-                self.assertGreater(st["disk"]["total_bytes"], 0)
+                self.assertEqual(st["storage"]["mode"], "disk")
+                self.assertEqual(st["storage"]["chunks"], 27)
+                self.assertGreater(st["storage"]["bytes"], 0)
+                self.assertIn("db_bytes", st["storage"])
+                self.assertIn("wal_bytes", st["storage"])
+                self.assertNotIn("disk", st)
                 self.assertLessEqual(st["lnh"]["chunks"], 3)
                 self.assertEqual(st["lnh"]["limit"], 3)
                 self.assertEqual(st["generation"]["generated"], 27)
@@ -207,7 +211,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(calls_after_new, 54)
                 ev_seen = await a.wait_for(
                     lambda it: (it[0] == "json" and it[1].get("type") == "stats"
-                                and it[1]["disk"]["chunks"] == 54),
+                                and it[1]["storage"]["chunks"] == 54),
                     timeout=3,
                 )
                 ev = ev_seen[-1][1]
@@ -641,9 +645,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     timeout=3)
                 st = seen[-1][1]
                 self.assertEqual(st["storage"]["bytes"], 512)
-                self.assertFalse(st["disk"]["enabled"])
-                self.assertEqual(st["disk"]["total_bytes"], 0)
-                self.assertEqual(st["disk"]["chunks"], 0)
+                self.assertNotIn("disk", st)
                 self.assertFalse(db_path.exists())
                 self.assertFalse(db_path.parent.exists())
                 # Admin reset clears the in-memory canonical store.
