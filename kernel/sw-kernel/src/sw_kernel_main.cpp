@@ -313,7 +313,7 @@ void layer_csg() {
     const uint64_t t1 = TSC;
     mq_send(ok ? 0u : 4u);
     mq_send(t1 - t0);
-    mq_send(lnh_get_num(R));
+    mq_send(layers::count_records(R));
 }
 
 // Stream one chunk of a layer back to the host (512 words = 4096 materials).
@@ -378,11 +378,12 @@ void layer_debug_keys() {
     for (uint32_t i = 0; i < n * 3; ++i) mq_send(out[i]);
 }
 
-// Record counts of structures 1..7.
+// Record counts of structures 1..7 (ordered traversal; lnh_get_num is
+// unreliable after set operations on this firmware).
 void layer_stats() {
     wire::read(1);
     if (wire::words[0] != MAGIC) { mq_send(3); return; }
-    for (uint64_t s = 1; s <= 7; ++s) mq_send(lnh_get_num(s));
+    for (uint64_t s = 1; s <= 7; ++s) mq_send(layers::count_records(s));
 }
 
 int main() {

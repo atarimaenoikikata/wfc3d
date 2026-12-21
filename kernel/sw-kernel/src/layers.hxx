@@ -272,6 +272,20 @@ static bool apply_csg(int op, uint64_t A, uint64_t B, uint64_t R) {
     return lnh_not_sync(A, B, R);
 }
 
+// Count records by ordered traversal (the CARDINALITY register read by
+// lnh_get_num is unreliable after set operations / interleaved commands).
+static uint32_t count_records(uint64_t str) {
+    uint32_t n = 0;
+    if (!lnh_get_first(str)) return 0;
+    uint128_t k = lnh_core.result.key;
+    for (;;) {
+        ++n;
+        if (!lnh_next(str, k)) break;
+        k = lnh_core.result.key;
+    }
+    return n;
+}
+
 // --- ordered chunk extraction ---------------------------------------------
 // Walks the chunk's key range downward with NSM, filling a 16^3 material array
 // indexed x*256 + y*16 + z (the same order as the renderer payload).
