@@ -270,6 +270,14 @@ class Kernel:
         status, cycles, count = (int(v) for v in self._recv_words(3))
         return status, cycles, count
 
+    def layer_rebuild(self, src: int, dst: int) -> tuple[int, int, int]:
+        """Rebuild layer ``src`` into ``dst`` with ordinary inserts."""
+        self._start("layer_rebuild")
+        self._send_words([MAGIC, int(src), int(dst)])
+        self._finish()
+        status, cycles, count = (int(v) for v in self._recv_words(3))
+        return status, cycles, count
+
     def layer_extract(self, struct: int, cx: int, cy: int, cz: int
                       ) -> tuple[int, int, np.ndarray]:
         """Extract one 16^3 chunk from a layer via ordered LNH traversal."""
