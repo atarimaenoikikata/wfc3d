@@ -152,8 +152,8 @@ static uint32_t emit_primitives_chunk(int64_t cx, int64_t cy, int64_t cz,
             for (int lz = 0; lz < 16; ++lz) {
                 const int64_t wz = cz * 16 + lz;
 
-                // Ground slab y < 3.
-                bool base_hit = (wy < 3);
+                // Thin ground slab y in [0, 3).
+                bool base_hit = (wy >= 0 && wy < 3);
                 bool top_hit = (wy == 2);
 
                 // Solid blobs; top-facing shell gets grass.
@@ -172,17 +172,22 @@ static uint32_t emit_primitives_chunk(int64_t cx, int64_t cy, int64_t cz,
                     }
                 }
 
-                // Carve: an X tunnel and a vertical shaft.
+                // Carve: crossing tunnels through the ground and a shaft.
                 bool carve_hit = false;
                 {
-                    const int64_t dy = wy - 6;
+                    const int64_t dy = wy - 1;
                     const int64_t dz = wrap48(wz - 10);
-                    if (dy * dy + dz * dz <= 9) carve_hit = true;
+                    if (dy * dy + dz * dz <= 4) carve_hit = true;
+                }
+                {
+                    const int64_t dy = wy - 1;
+                    const int64_t dx = wrap48(wx - 14);
+                    if (dy * dy + dx * dx <= 4) carve_hit = true;
                 }
                 {
                     const int64_t dx = wrap48(wx - 24);
                     const int64_t dz = wrap48(wz - 24);
-                    if (dx * dx + dz * dz <= 16 && wy >= 0 && wy < 30)
+                    if (dx * dx + dz * dz <= 9 && wy >= 0 && wy < 24)
                         carve_hit = true;
                 }
 
