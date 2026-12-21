@@ -351,6 +351,26 @@ void layer_clear() {
     mq_send(0u);
 }
 
+// Debug: first few keys of a layer (lo, hi, value) for wire diagnostics.
+void layer_debug_keys() {
+    wire::read(2);
+    if (wire::words[0] != MAGIC) { mq_send(3); return; }
+    const uint64_t str = wire::words[1];
+    uint64_t out[12];
+    uint32_t n = 0;
+    if (lnh_get_first(str)) {
+        for (uint32_t i = 0; i < 4; ++i) {
+            out[n * 3 + 0] = (uint64_t)lnh_core.result.key;
+            out[n * 3 + 1] = (uint64_t)(lnh_core.result.key >> 64);
+            out[n * 3 + 2] = lnh_core.result.value;
+            ++n;
+            if (!lnh_next(str, lnh_core.result.key)) break;
+        }
+    }
+    mq_send(n);
+    for (uint32_t i = 0; i < n * 3; ++i) mq_send(out[i]);
+}
+
 // Record counts of structures 1..7.
 void layer_stats() {
     wire::read(1);
@@ -379,6 +399,7 @@ int main() {
         if (event_source == __event__(layer_csg)) layer_csg();
         if (event_source == __event__(layer_extract)) layer_extract();
         if (event_source == __event__(layer_clear)) layer_clear();
+        if (event_source == __event__(layer_debug_keys)) layer_debug_keys();
         if (event_source == __event__(layer_stats)) layer_stats();
         set_gpc_state(READY);
     }
