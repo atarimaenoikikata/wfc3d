@@ -48,6 +48,7 @@ static uint8_t  sockets[6][MAX_TILES];         // 4-bit face socket of tile t at
 static const int MAX_TOL = 4;
 static uint64_t socket_ok[MAX_TOL + 1][6][16];
 static uint64_t prior[MAX_BUCKETS][MAX_TILES]; // density-bucket weights
+static uint64_t tile_mats[MAX_TILES];          // 8 material bytes per tile
 static uint32_t n_tiles = 0;
 static uint32_t n_buckets = 1;
 static uint64_t full_mask = 0;

@@ -32,4 +32,14 @@ DECLARE_EVENT_HANDLER(seam_domains);
 // Generate deterministic 3D canopy arch/trunk overlay for one chunk (128 words, 2 bits/voxel).
 DECLARE_EVENT_HANDLER(canopy_mask);
 
+// Sparse LNH voxel layers (structures 2..7): emit, load, CSG, extract, clear.
+DECLARE_EVENT_HANDLER(layer_emit_wfc);
+DECLARE_EVENT_HANDLER(layer_emit_canopy);
+DECLARE_EVENT_HANDLER(layer_emit_primitives);
+DECLARE_EVENT_HANDLER(layer_load);
+DECLARE_EVENT_HANDLER(layer_csg);
+DECLARE_EVENT_HANDLER(layer_extract);
+DECLARE_EVENT_HANDLER(layer_clear);
+DECLARE_EVENT_HANDLER(layer_stats);
+
 #endif

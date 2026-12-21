@@ -201,6 +201,89 @@ class Kernel:
             raise KernelError(f"canopy_mask failed with status {status}")
         return self._recv_words(CANOPY_MASK_WORDS)
 
+    # -- sparse LNH voxel layers (structures 2..7) --------------------------
+    def layer_stats(self) -> tuple[int, ...]:
+        """Record counts of LNH structures 1..7."""
+        self._start("layer_stats")
+        self._send_words([MAGIC])
+        self._finish()
+        return tuple(int(v) for v in self._recv_words(7))
+
+    def layer_clear(self, struct: int = 0) -> int:
+        """Clear one layer (2..7) or all layers (0). Returns status."""
+        self._start("layer_clear")
+        self._send_words([MAGIC, int(struct)])
+        self._finish()
+        return int(self._recv_words(1)[0])
+
+    def layer_emit_wfc(self, cx: int, cy: int, cz: int) -> tuple[int, int]:
+        """Materialise the stored WFC chunk into layer BASE (struct 2)."""
+        self._start("layer_emit_wfc")
+        self._send_words([MAGIC, cx, cy, cz])
+        self._finish()
+        status, count = (int(v) for v in self._recv_words(2))
+        return status, count
+
+    def layer_emit_canopy(self, cx: int, cy: int, cz: int,
+                          seed: int) -> tuple[int, int]:
+        """Materialise the canopy overlay into layer DETAIL (struct 5)."""
+        self._start("layer_emit_canopy")
+        self._send_words([MAGIC, cx, cy, cz, int(seed) & 0xFFFFFFFFFFFFFFFF])
+        self._finish()
+        status, count = (int(v) for v in self._recv_words(2))
+        return status, count
+
+    def layer_emit_primitives(self, cx: int, cy: int, cz: int,
+                              seed: int = 0) -> tuple[int, int, int, int, int]:
+        """Emit synthetic integer primitives into layers 2..5.
+
+        Returns (status, base, top, carve, detail) record counts.
+        """
+        self._start("layer_emit_primitives")
+        self._send_words([MAGIC, cx, cy, cz, int(seed) & 0xFFFFFFFFFFFFFFFF])
+        self._finish()
+        status, b, t, c, d = (int(v) for v in self._recv_words(5))
+        return status, b, t, c, d
+
+    def layer_load(self, struct: int, cx: int, cy: int, cz: int,
+                   vox: np.ndarray) -> tuple[int, int]:
+        """Upload a host-provided (16,16,16) material array into one layer."""
+        arr = np.ascontiguousarray(vox, dtype=np.uint8).reshape(-1)
+        if arr.size != CANOPY_MASK_WORDS * 32:
+            raise ValueError(f"expected 4096 material bytes, got {arr.size}")
+        words = np.frombuffer(arr.tobytes(), dtype="<u8")
+        self._start("layer_load")
+        self._send_words([MAGIC, int(struct), cx, cy, cz,
+                          *[int(w) for w in words]])
+        self._finish()
+        status, count = (int(v) for v in self._recv_words(2))
+        return status, count
+
+    def layer_csg(self, op: int, a: int, b: int, r: int) -> tuple[int, int, int]:
+        """Hardware set algebra (0=AND, 1=OR, 2=NOT): R = A op B.
+
+        Returns (status, cycles, records_in_R).
+        """
+        self._start("layer_csg")
+        self._send_words([MAGIC, int(op), int(a), int(b), int(r)])
+        self._finish()
+        status, cycles, count = (int(v) for v in self._recv_words(3))
+        return status, cycles, count
+
+    def layer_extract(self, struct: int, cx: int, cy: int, cz: int
+                      ) -> tuple[int, int, np.ndarray]:
+        """Extract one 16^3 chunk from a layer via ordered LNH traversal."""
+        self._start("layer_extract")
+        self._send_words([MAGIC, int(struct), cx, cy, cz])
+        self._finish()
+        status, found = (int(v) for v in self._recv_words(2))
+        if status != 0:
+            raise KernelError(f"layer_extract failed with status {status}")
+        packed = self._recv_words(CANOPY_MASK_WORDS * 4)
+        vox = np.frombuffer(packed.tobytes(), dtype=np.uint8).reshape(
+            CHUNK_CELLS * 2, CHUNK_CELLS * 2, CHUNK_CELLS * 2).copy()
+        return status, found, vox
+
 
 CHUNK_CELLS = 8          # cells per chunk side
 N_CELLS = CHUNK_CELLS ** 3

@@ -5,6 +5,7 @@
 #include "gpc_handlers.h"
 #include "wfc.hxx"
 #include "canopy.hxx"
+#include "layers.hxx"
 
 extern lnh lnh_core;
 volatile unsigned int event_source;
@@ -73,6 +74,8 @@ void init_tileset() {
         for (uint32_t d = 0; d < 6; ++d) wfc::sockets[d][t] = (uint8_t)mq_receive();
     for (uint32_t b = 0; b < n_buckets; ++b)
         for (uint32_t t = 0; t < n_tiles; ++t) wfc::prior[b][t] = mq_receive();
+    // Per-tile 2x2x2 material layout (one word per tile, 8 bytes little-endian).
+    for (uint32_t t = 0; t < n_tiles; ++t) wfc::tile_mats[t] = mq_receive();
 
     wfc::n_tiles = n_tiles;
     wfc::n_buckets = n_buckets;
@@ -228,6 +231,133 @@ void canopy_mask() {
     for (int i = 0; i < canopy::MASK_WORDS; ++i) mq_send(out[i]);
 }
 
+// ---------------------------------------------------------------------------
+// Sparse LNH voxel layers (structures 2..7)
+// ---------------------------------------------------------------------------
+
+// Materialise a stored WFC chunk into the BASE layer (struct 2).
+void layer_emit_wfc() {
+    wire::read(4);
+    if (wire::words[0] != MAGIC) { mq_send(3); return; }
+    if (!wfc::n_tiles) { mq_send(2); return; }
+    const int64_t cx = wire::i32(1), cy = wire::i32(2), cz = wire::i32(3);
+    const uint32_t count = layers::emit_wfc_chunk(cx, cy, cz);
+    mq_send(0u);
+    mq_send(count);
+}
+
+// Materialise the canopy overlay into the DETAIL layer (struct 5).
+void layer_emit_canopy() {
+    wire::read(5);
+    if (wire::words[0] != MAGIC) { mq_send(3); return; }
+    const int64_t cx = wire::i32(1), cy = wire::i32(2), cz = wire::i32(3);
+    const uint64_t seed = wire::words[4];
+    const uint32_t count = layers::emit_canopy_chunk(cx, cy, cz, seed);
+    mq_send(0u);
+    mq_send(count);
+}
+
+// Synthetic integer primitives for the LNH-only ablation mode.
+void layer_emit_primitives() {
+    wire::read(5);
+    if (wire::words[0] != MAGIC) { mq_send(3); return; }
+    const int64_t cx = wire::i32(1), cy = wire::i32(2), cz = wire::i32(3);
+    uint32_t counts[4];
+    layers::emit_primitives_chunk(cx, cy, cz, counts);
+    mq_send(0u);
+    mq_send(counts[0]);
+    mq_send(counts[1]);
+    mq_send(counts[2]);
+    mq_send(counts[3]);
+}
+
+// Load a host-provided 16^3 material array into one layer (512 packed words).
+void layer_load() {
+    wire::read(5);
+    if (wire::words[0] != MAGIC) { mq_send(3); return; }
+    const uint64_t str = wire::words[1];
+    if (str < 2 || str > 7) { mq_send(3); return; }
+    const int64_t cx = wire::i32(2), cy = wire::i32(3), cz = wire::i32(4);
+    uint32_t count = 0;
+    for (uint32_t w = 0; w < layers::WORDS; ++w) {
+        const uint64_t word = mq_receive();
+        for (int b = 0; b < 8; ++b) {
+            const uint8_t mat = (uint8_t)((word >> (8 * b)) & 0xFF);
+            if (!mat) continue;
+            const uint32_t pos = w * 8 + b;
+            const int lx = (int)(pos >> 8);
+            const int ly = (int)((pos >> 4) & 15);
+            const int lz = (int)(pos & 15);
+            lnh_ins_async(str, layers::voxel_key(cx, cy, cz, lx, ly, lz), mat);
+            ++count;
+        }
+    }
+    lnh_sync();
+    mq_send(0u);
+    mq_send(count);
+}
+
+// Hardware set algebra: op 0=AND, 1=OR, 2=NOT; result in R.
+void layer_csg() {
+    wire::read(5);
+    if (wire::words[0] != MAGIC) { mq_send(3); return; }
+    const int op = (int)wire::i32(1);
+    const uint64_t A = wire::words[2], B = wire::words[3], R = wire::words[4];
+    if (op < 0 || op > 2 || A < 2 || A > 7 || B < 2 || B > 7 ||
+        R < 2 || R > 7 || R == A || R == B) {
+        mq_send(3);
+        return;
+    }
+    const uint64_t t0 = TSC;
+    const bool ok = layers::apply_csg(op, A, B, R);
+    const uint64_t t1 = TSC;
+    mq_send(ok ? 0u : 4u);
+    mq_send(t1 - t0);
+    mq_send(lnh_get_num(R));
+}
+
+// Stream one chunk of a layer back to the host (512 words = 4096 materials).
+void layer_extract() {
+    wire::read(5);
+    if (wire::words[0] != MAGIC) { mq_send(3); return; }
+    const uint64_t str = wire::words[1];
+    if (str < 2 || str > 7) { mq_send(3); return; }
+    const int64_t cx = wire::i32(2), cy = wire::i32(3), cz = wire::i32(4);
+    static uint8_t out[layers::NV];
+    const uint32_t found = layers::extract_chunk(str, cx, cy, cz, out);
+    mq_send(0u);
+    mq_send(found);
+    for (uint32_t w = 0; w < layers::WORDS; ++w) {
+        uint64_t word = 0;
+        for (int b = 0; b < 8; ++b)
+            word |= (uint64_t)out[w * 8 + b] << (8 * b);
+        mq_send(word);
+    }
+}
+
+// Clear one layer (2..7) or all layers when struct == 0.
+void layer_clear() {
+    wire::read(2);
+    if (wire::words[0] != MAGIC) { mq_send(3); return; }
+    const uint64_t str = wire::words[1];
+    if (str == 0) {
+        for (uint64_t s = 2; s <= 7; ++s) lnh_del_str_sync(s);
+    } else if (str >= 2 && str <= 7) {
+        lnh_del_str_sync(str);
+    } else {
+        mq_send(3);
+        return;
+    }
+    mq_send(0u);
+}
+
+// Record counts of structures 1..7.
+void layer_stats() {
+    wire::read(1);
+    if (wire::words[0] != MAGIC) { mq_send(3); return; }
+    for (uint64_t s = 1; s <= 7; ++s) mq_send(lnh_get_num(s));
+}
+
 int main() {
     lnh_init();
     for (;;) {
@@ -242,6 +372,14 @@ int main() {
         if (event_source == __event__(seam_domains)) seam_domains();
         if (event_source == __event__(bench_lnh)) bench_lnh();
         if (event_source == __event__(canopy_mask)) canopy_mask();
+        if (event_source == __event__(layer_emit_wfc)) layer_emit_wfc();
+        if (event_source == __event__(layer_emit_canopy)) layer_emit_canopy();
+        if (event_source == __event__(layer_emit_primitives)) layer_emit_primitives();
+        if (event_source == __event__(layer_load)) layer_load();
+        if (event_source == __event__(layer_csg)) layer_csg();
+        if (event_source == __event__(layer_extract)) layer_extract();
+        if (event_source == __event__(layer_clear)) layer_clear();
+        if (event_source == __event__(layer_stats)) layer_stats();
         set_gpc_state(READY);
     }
 }
