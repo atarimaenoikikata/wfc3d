@@ -49,8 +49,7 @@ still work in memory; shutting down loses all chunks and admin changes.
 Generated chunks stay in the in-memory canonical store until reset/exit, so RAM
 use grows with the number of unique chunks visited.  `--ephemeral` and
 `--reset-db` cannot be combined.  The statistics panel shows storage mode
-`memory`, disk store `disabled (ephemeral)`, and the in-memory canonical chunk
-count/bytes.
+`memory` and the in-memory canonical chunk count/bytes.
 
 ### Background service helper
 
@@ -207,9 +206,10 @@ flags/defaults, or use another `--db`.
   receive sessions, current GPC chunk, queue length, generation counters,
   last chunk time and running averages over the last 10/25/100 chunks
   (`generation.avg_ms`), RAM cache usage/limit/bytes/hits/misses/evictions,
-  storage mode (`disk`/`memory`) with canonical chunks/bytes, disk chunks/bytes/WAL bytes
-  (zero/disabled in ephemeral mode; collected with a metadata read and file
-  stats; cheap), LNH chunks/limit/cells and uptime.  The page renders these in
+  storage mode (`disk`/`memory`) with canonical chunks/payload bytes/total
+  bytes, plus DB and WAL byte breakdowns in disk mode (omitted in ephemeral
+  mode; collected from a metadata snapshot and file stats; cheap), LNH
+  chunks/limit/cells and uptime.  The page renders these in
   the statistics panel.  The browser also sends a `ping` every 2 seconds and
   shows the average round-trip time of the last 3 `pong` replies there.
 
@@ -276,7 +276,7 @@ node tests/check_client.js
 ```
 
 The Python tests use a fake generator/tileset (no GPC) and cover auth/TLS gate,
-rate limiting, per-user loading, dedup, RAM cache eviction, disk stats,
+rate limiting, per-user loading, dedup, RAM cache eviction, storage stats,
 round-robin fairness, failure cooldown, restart persistence, admin reset,
 settings validation/apply, persistence of admin settings across restarts,
 ephemeral mode (no files created, reset clears memory, restart starts empty)
