@@ -309,8 +309,10 @@ static uint32_t extract_chunk(uint64_t str, int64_t cx, int64_t cy, int64_t cz,
     if (!lnh_get_first(str)) return 0;
     for (;;) {
         const uint128_t k = lnh_core.result.key;
-        if (k >= limit) break;
-        if (k >= base) {
+        // Traversal of set-operation results is not guaranteed to be in
+        // global key order across leaf boundaries, so scan the whole
+        // structure and filter instead of stopping at the upper bound.
+        if (k >= base && k < limit) {
             const uint32_t idx = (uint32_t)(k & 0xFFFull);
             const uint32_t lx = (idx >> 8) & 15;
             const uint32_t lz = (idx >> 4) & 15;
