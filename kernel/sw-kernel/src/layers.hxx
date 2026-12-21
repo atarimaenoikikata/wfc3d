@@ -245,33 +245,19 @@ static bool apply_csg(int op, uint64_t A, uint64_t B, uint64_t R) {
         return lnh_and_sync(A, B, R);
     }
     if (op == 1) {                       // OR
-        if (!na) {
-            if (!nb) return true;
-            return lnh_and_sync(B, B, R);
-        }
+        if (!na && !nb) return true;
+        if (!na) return lnh_and_sync(B, B, R);
         if (!nb) return lnh_and_sync(A, A, R);
-        if (na <= nb) {
-            // Copy B, then overwrite/insert all A keys with A values.
-            if (!lnh_and_sync(B, B, R)) return false;
-            if (!lnh_get_first(A)) return true;
-            for (;;) {
-                const uint128_t k = lnh_core.result.key;
-                const uint64_t v = lnh_core.result.value;
-                lnh_ins_sync(R, k, v);
-                if (!lnh_next(A, k)) break;
-            }
-        } else {
-            // Copy A, then insert only B keys absent from A.
-            if (!lnh_and_sync(A, A, R)) return false;
-            if (!lnh_get_first(B)) return true;
-            for (;;) {
-                const uint128_t k = lnh_core.result.key;
-                const uint64_t v = lnh_core.result.value;
-                // Use a synchronous insert: mixing async inserts with sync
-                // search/next commands races on the LNH command registers.
-                if (!lnh_search(A, k)) lnh_ins_sync(R, k, v);
-                if (!lnh_next(B, k)) break;
-            }
+        // Copy B with hardware AND, then overwrite/insert every A key with
+        // its value.  No search is needed, which matters because point
+        // searches on set-operation results are not fully reliable.
+        if (!lnh_and_sync(B, B, R)) return false;
+        if (!lnh_get_first(A)) return true;
+        for (;;) {
+            const uint128_t k = lnh_core.result.key;
+            const uint64_t v = lnh_core.result.value;
+            lnh_ins_sync(R, k, v);
+            if (!lnh_next(A, k)) break;
         }
         return true;
     }
