@@ -351,24 +351,6 @@ void layer_clear() {
     mq_send(0u);
 }
 
-// Rebuild src into dst with ordinary inserts (restores the search index after
-// hardware set operations).
-void layer_rebuild() {
-    wire::read(3);
-    if (wire::words[0] != MAGIC) { mq_send(3); return; }
-    const uint64_t src = wire::words[1], dst = wire::words[2];
-    if (src < 2 || src > 7 || dst < 2 || dst > 7 || src == dst) {
-        mq_send(3);
-        return;
-    }
-    const uint64_t t0 = TSC;
-    const uint32_t count = layers::copy_structure(src, dst);
-    const uint64_t t1 = TSC;
-    mq_send(0u);
-    mq_send(t1 - t0);
-    mq_send(count);
-}
-
 // Record counts of structures 1..7 (ordered traversal; lnh_get_num is
 // unreliable after set operations on this firmware).
 void layer_stats() {
@@ -398,7 +380,6 @@ int main() {
         if (event_source == __event__(layer_csg)) layer_csg();
         if (event_source == __event__(layer_extract)) layer_extract();
         if (event_source == __event__(layer_clear)) layer_clear();
-        if (event_source == __event__(layer_rebuild)) layer_rebuild();
         if (event_source == __event__(layer_stats)) layer_stats();
         set_gpc_state(READY);
     }
