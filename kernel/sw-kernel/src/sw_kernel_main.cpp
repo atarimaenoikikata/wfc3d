@@ -351,33 +351,6 @@ void layer_clear() {
     mq_send(0u);
 }
 
-// Debug: first few keys of a layer (lo, hi, value) for wire diagnostics.
-void layer_debug_keys() {
-    wire::read(2);
-    if (wire::words[0] != MAGIC) { mq_send(3); return; }
-    const uint64_t str = wire::words[1];
-    uint64_t out[12];
-    uint32_t n = 0;
-    uint64_t total = 0;
-    if (lnh_get_first(str)) {
-        uint128_t key = lnh_core.result.key;
-        for (;;) {
-            ++total;
-            if (n < 4) {
-                out[n * 3 + 0] = (uint64_t)lnh_core.result.key;
-                out[n * 3 + 1] = (uint64_t)(lnh_core.result.key >> 64);
-                out[n * 3 + 2] = lnh_core.result.value;
-                ++n;
-            }
-            if (!lnh_next(str, key)) break;
-            key = lnh_core.result.key;
-        }
-    }
-    mq_send(n);
-    mq_send((uint32_t)total);
-    for (uint32_t i = 0; i < n * 3; ++i) mq_send(out[i]);
-}
-
 // Record counts of structures 1..7 (ordered traversal; lnh_get_num is
 // unreliable after set operations on this firmware).
 void layer_stats() {
@@ -407,7 +380,6 @@ int main() {
         if (event_source == __event__(layer_csg)) layer_csg();
         if (event_source == __event__(layer_extract)) layer_extract();
         if (event_source == __event__(layer_clear)) layer_clear();
-        if (event_source == __event__(layer_debug_keys)) layer_debug_keys();
         if (event_source == __event__(layer_stats)) layer_stats();
         set_gpc_state(READY);
     }
