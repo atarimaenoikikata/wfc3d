@@ -229,10 +229,28 @@ static uint32_t emit_primitives_chunk(int64_t cx, int64_t cy, int64_t cz,
 
 // --- hardware CSG ----------------------------------------------------------
 // op: 0 = AND, 1 = OR, 2 = NOT.  Result goes to R after clearing it.
+// The hardware set instructions report an error when a source structure is
+// empty, so handle the empty-source identities explicitly:
+//   A AND empty = empty, A OR empty = A, empty OR B = B,
+//   A NOT empty = A, empty NOT B = empty.
+// OR(X, X, R) is used as a hardware copy (same-structure sources work).
 static bool apply_csg(int op, uint64_t A, uint64_t B, uint64_t R) {
     lnh_del_str_sync(R);
-    if (op == 0) return lnh_and_sync(A, B, R);
-    if (op == 1) return lnh_or_sync(A, B, R);
+    const uint32_t na = lnh_get_num(A);
+    const uint32_t nb = lnh_get_num(B);
+    if (op == 0) {                       // AND
+        if (!na || !nb) return true;
+        return lnh_and_sync(A, B, R);
+    }
+    if (op == 1) {                       // OR
+        if (!na && !nb) return true;
+        if (!na) return lnh_or_sync(B, B, R);
+        if (!nb) return lnh_or_sync(A, A, R);
+        return lnh_or_sync(A, B, R);
+    }
+    // NOT
+    if (!na) return true;
+    if (!nb) return lnh_or_sync(A, A, R);
     return lnh_not_sync(A, B, R);
 }
 
