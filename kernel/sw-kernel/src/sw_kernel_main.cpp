@@ -358,16 +358,23 @@ void layer_debug_keys() {
     const uint64_t str = wire::words[1];
     uint64_t out[12];
     uint32_t n = 0;
+    uint64_t total = 0;
     if (lnh_get_first(str)) {
-        for (uint32_t i = 0; i < 4; ++i) {
-            out[n * 3 + 0] = (uint64_t)lnh_core.result.key;
-            out[n * 3 + 1] = (uint64_t)(lnh_core.result.key >> 64);
-            out[n * 3 + 2] = lnh_core.result.value;
-            ++n;
-            if (!lnh_next(str, lnh_core.result.key)) break;
+        uint128_t key = lnh_core.result.key;
+        for (;;) {
+            ++total;
+            if (n < 4) {
+                out[n * 3 + 0] = (uint64_t)lnh_core.result.key;
+                out[n * 3 + 1] = (uint64_t)(lnh_core.result.key >> 64);
+                out[n * 3 + 2] = lnh_core.result.value;
+                ++n;
+            }
+            if (!lnh_next(str, key)) break;
+            key = lnh_core.result.key;
         }
     }
     mq_send(n);
+    mq_send((uint32_t)total);
     for (uint32_t i = 0; i < n * 3; ++i) mq_send(out[i]);
 }
 
