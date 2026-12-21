@@ -36,7 +36,6 @@ from dataclasses import dataclass
 import numpy as np
 
 from .world import CHUNK_VOX, World, chunks_around
-from .samples import STONE, GRASS, MOSS, BARK
 
 # LNH structure map (structure 0 is reserved/empty; 1 is the WFC world).
 S_WFC = 1
@@ -139,13 +138,13 @@ class LayeredWorld:
                 self.stats["lookups"] += world.stats.get("lookups", 0)
                 self.stats["steps"] += world.stats.get("steps", 0)
                 n = 0
-                for c in coords:
+                for i, c in enumerate(coords):
                     status, count = self.kernel.layer_emit_wfc(*c)
                     if status:
                         raise RuntimeError(f"layer_emit_wfc failed: {status}")
                     n += count
                     if progress:
-                        progress(0, 1)
+                        progress(i + 1, len(coords))
                 self.emit_counts["wfc"] = n
             if self.use_canopy:
                 n = 0

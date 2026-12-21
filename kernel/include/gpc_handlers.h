@@ -40,7 +40,6 @@ DECLARE_EVENT_HANDLER(layer_load);
 DECLARE_EVENT_HANDLER(layer_csg);
 DECLARE_EVENT_HANDLER(layer_extract);
 DECLARE_EVENT_HANDLER(layer_clear);
-DECLARE_EVENT_HANDLER(layer_rebuild);
 DECLARE_EVENT_HANDLER(layer_stats);
 
 #endif

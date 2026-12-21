@@ -58,10 +58,6 @@ static inline uint128_t chunk_base(int64_t cx, int64_t cy, int64_t cz) {
     return voxel_key(cx, cy, cz, 0, 0, 0);
 }
 
-static inline uint32_t local_index(int lx, int ly, int lz) {
-    return (uint32_t)((lx << 8) | (ly << 4) | lz);
-}
-
 // Materialise the stored WFC cells of one chunk into the BASE layer.
 static uint32_t emit_wfc_chunk(int64_t cx, int64_t cy, int64_t cz) {
     uint32_t count = 0;
@@ -297,43 +293,6 @@ static uint32_t count_records(uint64_t str) {
         k = lnh_core.result.key;
     }
     return n;
-}
-
-// Copy all records of src into dst using ordinary inserts.  Structures built
-// by hardware set operations traverse via get_first/next but their search
-// index can be incomplete; rebuilding the composed world into a normal
-// insert-built structure makes range extraction and searches reliable again.
-static uint32_t copy_structure(uint64_t src, uint64_t dst) {
-    lnh_del_str_sync(dst);
-    if (!lnh_get_first(src)) return 0;
-    uint128_t cur_k = lnh_core.result.key;
-    uint64_t cur_v = lnh_core.result.value;
-    uint32_t total = 0;
-    for (;;) {
-        uint128_t keys[32];
-        uint64_t vals[32];
-        uint32_t n = 0;
-        bool more = true;
-        // Traverse a batch without any intervening insert commands (mixing
-        // inserts with traversal commands confuses the LNH command queue).
-        while (n < 32 && more) {
-            keys[n] = cur_k;
-            vals[n] = cur_v;
-            ++n;
-            if (lnh_next(src, cur_k)) {
-                cur_k = lnh_core.result.key;
-                cur_v = lnh_core.result.value;
-            } else {
-                more = false;
-            }
-        }
-        for (uint32_t i = 0; i < n; ++i)
-            lnh_ins_async(dst, keys[i], vals[i]);
-        lnh_sync();
-        total += n;
-        if (!more) break;
-    }
-    return total;
 }
 
 // --- ordered chunk extraction ---------------------------------------------

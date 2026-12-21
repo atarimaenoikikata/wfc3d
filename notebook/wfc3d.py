@@ -364,12 +364,66 @@ print(f"\nна один чанк: {world.stats['lookups']//max(len(coords),1)} �
       f"{world.stats['steps']//max(len(coords),1)} шагов распространения")
 
 # %% [markdown]
-# ## 11. Что получилось и чего не хватает
+# ## 11. Слои LNH: аппаратный CSG и режим «только LNH»
+#
+# Вторая, разреженная модель мира хранит воксели в структурах LNH 2..7 как
+# `key -> material`: ключ — координаты чанка + локальный индекс, причём
+# вертикальный столбец (`ly`) лежит в младших битах и является непрерывным
+# диапазоном ключей. Слои: **2 BASE** (твёрдые воксели), **3 TOP** (трава),
+# **4 CARVE** (маска вырезания), **5 DETAIL** (крона/лианы/мох),
+# **6 FINAL** (результат), **7 SCRATCH** (буфер).
+#
+# Композиция выполняется тремя аппаратными операциями над множествами ключей:
+# `OR(TOP, BASE)` (трава перекрывает камень), `NOT(..., CARVE)` (вырезание),
+# `OR(..., DETAIL)` (добавление деталей). В режиме `hybrid` в слои
+# материализуются WFC-чанки и canopy; в режиме `primitives` WFC и canopy
+# выключены — GPC рисует простые целочисленные примитивы, а всё остальное
+# (композиция, хранение, извлечение) делает LNH.
+
+# %%
+from wfc3d.layers import LayeredWorld
+
+hyb = LayeredWorld(kernel, tileset, seed=SEED, field=FIELD,
+                   field_args=FIELD_ARGS, mode="hybrid")
+hyb.generate_region(coords)
+parity = all(np.array_equal(hyb.voxels(c), world.voxels(c)) for c in coords)
+print("hybrid == WFC+canopy:", parity)
+print("  emit:", hyb.emit_counts)
+print("  CSG:", [(s["name"], s["records"], s["cycles"]) for s in hyb.csg_steps])
+print("  слои:", hyb.layer_counts())
+
+prim = LayeredWorld(kernel, tileset, seed=SEED, mode="primitives")
+prim.generate_region(coords)
+print("primitives (без WFC/canopy):", prim.emit_counts)
+print("  CSG:", [(s["name"], s["records"], s["cycles"]) for s in prim.csg_steps])
+print("  слои:", prim.layer_counts())
+
+fig, axes = plt.subplots(1, 2, figsize=(11, 5.2), facecolor="#0a0d12")
+for ax, w, title in ((axes[0], hyb, "hybrid: WFC + canopy + CSG LNH"),
+                     (axes[1], prim, "только LNH: примитивы + CSG")):
+    ax.imshow(plot.iso_render(w, coords, size=420, yaw=-0.72, pitch=0.55),
+              interpolation="nearest")
+    ax.set_title(title, color="#9fc4e8", fontsize=10)
+    ax.set_xticks([]); ax.set_yticks([]); ax.set_facecolor("#0a0d12")
+fig.tight_layout()
+fig.savefig(ROOT / "results" / "lnh_csg.png", dpi=110,
+            facecolor=fig.get_facecolor())
+plt.show()
+
+out_l = export_html(prim, coords, ROOT / "results" / "lnh_csg.html",
+                    title="LNH-only CSG voxels",
+                    subtitle=f"primitives, {len(coords)} chunks, hardware AND/OR/NOT",
+                    eye=(8.0, 26.0, 8.0))
+print("записано:", out_l, f"({out_l.stat().st_size/1024:.0f} КБ)")
+
+# %% [markdown]
+# ## 12. Что получилось и чего не хватает
 #
 # **Работает:** бесконечный воксельный мир (все шесть направлений), WFC на GPC
 # (~0,3 с на чанк 16³ вокселей), настраиваемые образец/поле/seed, состояние мира
-# в LNH, отрисовка на клиенте, автономный HTML, бит-в-бит совпадение с
-# CPU-эталоном.
+# в LNH, разреженные слои вокселей в LNH с аппаратной композицией CSG
+# (`AND`/`OR`/`NOT`), режим без WFC/canopy, отрисовка на клиенте, автономный
+# HTML, бит-в-бит совпадение с CPU-эталоном.
 #
 # **Ограничение швов.** У граничной ячейки нового чанка бывает 1, 2 или 3
 # внешние грани, и все они зафиксированы соседями, сгенерированными
