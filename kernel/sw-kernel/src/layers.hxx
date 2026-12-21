@@ -244,9 +244,11 @@ static bool apply_csg(int op, uint64_t A, uint64_t B, uint64_t R) {
     }
     if (op == 1) {                       // OR
         if (!na && !nb) return true;
-        if (!na) return lnh_or_sync(B, B, R);
-        if (!nb) return lnh_or_sync(A, A, R);
-        return lnh_or_sync(A, B, R);
+        bool ok = (!na) ? lnh_or_sync(B, B, R)
+                        : (!nb) ? lnh_or_sync(A, A, R)
+                                : lnh_or_sync(A, B, R);
+        if (ok) ok = lnh_sq_sync(R);
+        return ok;
     }
     // NOT
     if (!na) return true;
