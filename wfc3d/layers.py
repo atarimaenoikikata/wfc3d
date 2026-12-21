@@ -191,9 +191,9 @@ class LayeredWorld:
         """
         steps = []
         plan = (
-            ("top_over_base", OP_OR, S_TOP, S_BASE, S_SCRATCH),
-            ("carve", OP_NOT, S_SCRATCH, S_CARVE, S_FINAL),
-            ("add_detail", OP_OR, S_FINAL, S_DETAIL, S_SCRATCH),
+            ("top_over_base", OP_OR, S_TOP, S_BASE, S_FINAL),
+            ("carve", OP_NOT, S_FINAL, S_CARVE, S_SCRATCH),
+            ("add_detail", OP_OR, S_SCRATCH, S_DETAIL, S_FINAL),
         )
         for name, op, a, b, r in plan:
             status, cycles, count = self.kernel.layer_csg(op, a, b, r)
@@ -203,15 +203,6 @@ class LayeredWorld:
                     "cycles": cycles, "records": count}
             steps.append(step)
             self.stats["csg_cycles"] += cycles
-        # Set-operation trees traverse via get_first/next but their search
-        # index can be incomplete; rebuild the composed world with ordinary
-        # inserts so ordered chunk extraction is reliable.
-        status, cycles, count = self.kernel.layer_rebuild(S_SCRATCH, S_FINAL)
-        if status:
-            raise RuntimeError(f"layer_rebuild failed: {status}")
-        steps.append({"name": "normalize", "op": -1, "a": S_SCRATCH,
-                      "b": 0, "r": S_FINAL, "cycles": cycles, "records": count})
-        self.stats["csg_cycles"] += cycles
         self.csg_steps = steps
         self._vox.clear()
         return steps
