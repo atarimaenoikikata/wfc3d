@@ -19,7 +19,7 @@ html, body {
 
 .panel {
   position: fixed; z-index: 5; background: var(--panel); border: 1px solid var(--border);
-  border-radius: 8px; padding: 9px 11px; backdrop-filter: blur(6px);
+  border-radius: 8px; padding: 9px 11px;
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
 }
 #world-info { top: 10px; left: 10px; max-width: min(460px, calc(100vw - 310px)); }
@@ -107,7 +107,6 @@ html, body {
 .modal {
   position: fixed; inset: 0; z-index: 15; display: flex; align-items: center;
   justify-content: center; padding: 18px; background: rgba(6, 9, 14, 0.78);
-  backdrop-filter: blur(3px);
 }
 .modal-card {
   width: min(440px, 100%); max-height: calc(100vh - 36px); overflow: auto;

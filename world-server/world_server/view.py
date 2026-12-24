@@ -2,23 +2,46 @@
 
 The view radius is measured in chunks and may be fractional.  A chunk belongs
 to a view when the Euclidean distance between its coordinates and the camera
-chunk is at most ``radius`` (a sphere, not a cube).  Chunks are returned
-nearest-first so the scheduler generates the most visible ones first.
+chunk is at most ``radius`` (a sphere, not a cube).  Chunks are returned in
+scheduling order: near the camera first, and when a look direction is known,
+chunks in front of the camera before chunks behind it.
 """
 from __future__ import annotations
 
 import math
 
 
-def chunks_in_view(center, radius: float) -> list[tuple[int, int, int]]:
-    """All chunk coordinates within Euclidean distance ``radius``, nearest first."""
+def normalize_forward(forward) -> tuple[float, float, float] | None:
+    """Return a unit look vector, or ``None`` when absent/invalid/zero."""
+    if not isinstance(forward, (list, tuple)) or len(forward) != 3:
+        return None
+    try:
+        x, y, z = (float(v) for v in forward)
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in (x, y, z)):
+        return None
+    n = math.sqrt(x * x + y * y + z * z)
+    if n <= 1e-9:
+        return None
+    return (x / n, y / n, z / n)
+
+
+def chunks_in_view(center, radius: float, forward=None) -> list[tuple[int, int, int]]:
+    """All chunk coordinates within Euclidean distance ``radius``, in priority order.
+
+    With a ``forward`` look vector, chunks in front of the camera are ranked
+    ahead of equally distant chunks behind it while keeping very near chunks
+    first; without one, ordering is nearest-first (then coordinates).
+    """
     cx, cy, cz = (int(v) for v in center)
     r = float(radius)
     if not math.isfinite(r) or r < 0:
         raise ValueError("view radius must be a finite non-negative number")
+    fwd = normalize_forward(forward)
     limit = int(math.floor(r + 1e-9))
     r2 = r * r + 1e-9
-    out: list[tuple[int, int, int, int]] = []
+    out: list[tuple[float, int, int, int, int]] = []
     for dx in range(-limit, limit + 1):
         dx2 = dx * dx
         for dy in range(-limit, limit + 1):
@@ -28,6 +51,14 @@ def chunks_in_view(center, radius: float) -> list[tuple[int, int, int]]:
             for dz in range(-limit, limit + 1):
                 d2 = dxy2 + dz * dz
                 if d2 <= r2:
-                    out.append((cx + dx, cy + dy, cz + dz, d2))
-    out.sort(key=lambda item: (item[3], item[0], item[1], item[2]))
-    return [(x, y, z) for x, y, z, _d2 in out]
+                    priority = float(d2)
+                    if fwd is not None and d2 > 0:
+                        d = math.sqrt(d2)
+                        front = (dx * fwd[0] + dy * fwd[1] + dz * fwd[2]) / d
+                        front = max(-1.0, min(1.0, front))
+                        # Front (factor 0.5) ranks ahead of side (1.0) and
+                        # behind (1.5) at similar distances.
+                        priority = d * (1.0 - 0.5 * front)
+                    out.append((priority, d2, cx + dx, cy + dy, cz + dz))
+    out.sort(key=lambda item: (item[0], item[1], item[2], item[3], item[4]))
+    return [(x, y, z) for _priority, _d2, x, y, z in out]

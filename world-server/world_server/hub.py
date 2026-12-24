@@ -21,7 +21,7 @@ from wfc3d.tileset import DEFAULT_ENV
 from .config import Config
 from .protocol import pack_chunk, palette_list, valid_coord
 from .settings import apply_patch
-from .view import chunks_in_view
+from .view import chunks_in_view, normalize_forward
 
 log = logging.getLogger("world_server.hub")
 
@@ -35,6 +35,7 @@ class Session:
     writer: asyncio.Task | None = None
     camera: tuple[int, int, int] | None = None
     eye: list[float] | None = None
+    forward: tuple[float, float, float] | None = None
     desired: list[tuple[int, int, int]] = field(default_factory=list)
     loaded: set[tuple[int, int, int]] = field(default_factory=set)
     closed: bool = False
@@ -238,7 +239,8 @@ class WorldHub:
                 and v == v and abs(v) != float("inf") for v in eye
             ):
                 session.eye = [float(v) for v in eye]
-            self.on_camera(session, tuple(int(v) for v in chunk))
+            forward = normalize_forward(msg.get("forward"))
+            self.on_camera(session, tuple(int(v) for v in chunk), forward=forward)
         elif kind == "admin":
             self._handle_admin(session, msg)
         elif kind == "ping":
@@ -421,6 +423,7 @@ class WorldHub:
             s.loaded.clear()
             s.desired = []
             s.camera = None
+            s.forward = None
         self._admin_busy = False
         self._maintenance = False
         if action == "set_settings":
@@ -445,7 +448,8 @@ class WorldHub:
         """
         if session.camera is None:
             return
-        desired = chunks_in_view(session.camera, self.config.view_radius)
+        desired = chunks_in_view(session.camera, self.config.view_radius,
+                                 forward=session.forward)
         desired_set = set(desired)
         removed = [c for c in session.loaded if c not in desired_set]
         for c in removed:
@@ -506,11 +510,22 @@ class WorldHub:
         self.broadcast_status()
         self.schedule()
 
-    def on_camera(self, session: Session, chunk: tuple[int, int, int]) -> None:
+    def on_camera(self, session: Session, chunk: tuple[int, int, int],
+                  forward=None) -> None:
         if session.closed or self._maintenance:
             return
-        if chunk != session.camera:
+        changed = chunk != session.camera
+        if changed:
             session.camera = chunk
+        direction_changed = False
+        if forward is not None:
+            if session.forward is None or sum(
+                    a * b for a, b in zip(session.forward, forward)) < 0.98:
+                direction_changed = True
+            session.forward = forward
+        if changed or direction_changed:
+            # Turning inside the same chunk also reorders the pending queue so
+            # front-facing chunks are generated before ones behind the camera.
             self._refresh_view(session)
         self.broadcast_status()
         self.schedule()
