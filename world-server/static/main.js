@@ -36,8 +36,8 @@
   if (location.protocol !== 'https:') tlsWarning.classList.remove('hidden');
 
   function eyeKey(world) {
-    return 'wfc-eye:' + [world.preset, world.field, world.seed,
-      world.solidity, world.attempts].join('|');
+    return 'wfc-eye:' + [world.preset, world.field, world.mode || 'wfc',
+      world.seed, world.solidity, world.attempts].join('|');
   }
   function loadEye(world) {
     try {
@@ -77,11 +77,13 @@
       else if (state === 'offline') disconnectBtn.classList.add('hidden');
     },
     setWorld(world) {
-      worldTitle.textContent = world.preset + ' / ' + world.field;
+      const mode = world.mode || 'wfc';
+      worldTitle.textContent = world.preset + ' / ' + world.field + ' · ' + mode;
       const radius = Number(world.view_radius);
       worldSub.textContent = 'seed ' + world.seed + ' · view radius ' +
         (Number.isFinite(radius) ? radius : world.view_radius) +
         ' · chunk ' + world.chunk_size + '³ voxels' +
+        (mode !== 'wfc' ? ' · LNH ' + mode : '') +
         (world.ephemeral ? ' · ephemeral (RAM only)' : '');
     },
     showLoading(text) {
@@ -108,6 +110,7 @@
       const setVal = (id, v) => { if (v !== undefined && v !== null) $(id).value = String(v); };
       setVal('admin-preset', world.preset);
       setVal('admin-field', world.field);
+      setVal('admin-mode', world.mode || 'wfc');
       setVal('admin-seed', world.seed);
       setVal('admin-solidity', world.solidity);
       setVal('admin-attempts', world.attempts);
@@ -148,8 +151,20 @@
         (mem.evictions ?? 0) + ' evict');
       set('stat-storage', (storage.mode || 'disk') + ' · ' + (storage.chunks ?? '—') +
         ' chunks · ' + WFCApp.formatBytes(storage.bytes));
-      set('stat-lnh', (lnh.chunks ?? '—') + ' / ' + (lnh.limit ?? '—') +
-        ' · ' + Number(lnh.cells || 0).toLocaleString() + ' cells');
+      if (lnh.mode && lnh.mode !== 'wfc') {
+        const parts = [lnh.mode];
+        if (lnh.mode === 'hybrid') {
+          parts.push((lnh.chunks ?? '—') + ' / ' + (lnh.limit ?? '—') + ' wfc');
+        }
+        parts.push(Number(lnh.layer_records || 0).toLocaleString() + ' rec');
+        if (lnh.csg_cycles) {
+          parts.push('CSG ' + Number(lnh.csg_cycles).toLocaleString() + ' cyc');
+        }
+        set('stat-lnh', parts.join(' · '));
+      } else {
+        set('stat-lnh', (lnh.chunks ?? '—') + ' / ' + (lnh.limit ?? '—') +
+          ' · ' + Number(lnh.cells || 0).toLocaleString() + ' cells');
+      }
       set('stat-uptime', WFCApp.formatDuration((st.server || {}).uptime));
     },
     renderPing(ms) {
@@ -187,6 +202,7 @@
     return {
       preset: $('admin-preset').value,
       field: $('admin-field').value,
+      mode: $('admin-mode').value,
       seed: num('admin-seed'),
       solidity: num('admin-solidity'),
       attempts: num('admin-attempts'),

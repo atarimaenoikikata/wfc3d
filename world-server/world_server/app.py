@@ -147,6 +147,7 @@ def create_app(config: Config, *, generator=None, tileset=None,
             field_args=config.field_args,
             attempts=config.attempts,
             lnh_chunks=config.lnh_chunks,
+            mode=config.mode,
         )
     if tileset is None:
         raise ValueError("tileset is required when a generator is supplied")

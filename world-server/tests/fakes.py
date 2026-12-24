@@ -22,23 +22,26 @@ class FakeTileset:
 
 
 class FakeGenerator:
-    def __init__(self, lnh_chunks=2000, delay=0.0, fail=()):
+    def __init__(self, lnh_chunks=2000, delay=0.0, fail=(), mode="wfc"):
         self.calls: list[tuple[int, int, int]] = []
         self.lnh: "OrderedDict[tuple[int,int,int], None]" = OrderedDict()
         self.lnh_limit = int(lnh_chunks)
         self.delay = float(delay)
         self.fail = {tuple(c) for c in fail}
         self.seed = 1
+        self.mode = mode
         self.reconfigures: list[dict] = []
 
-    def reconfigure(self, tileset, *, seed, field, field_args, attempts, lnh_chunks):
+    def reconfigure(self, tileset, *, seed, field, field_args, attempts, lnh_chunks,
+                    mode="wfc"):
         self.lnh.clear()
         self.seed = int(seed)
         self.lnh_limit = int(lnh_chunks)
+        self.mode = mode
         self.reconfigures.append({
             "tileset": tileset, "seed": seed, "field": field,
             "field_args": dict(field_args), "attempts": attempts,
-            "lnh_chunks": lnh_chunks,
+            "lnh_chunks": lnh_chunks, "mode": mode,
         })
 
     def generate(self, coords):
@@ -50,12 +53,15 @@ class FakeGenerator:
             raise RuntimeError("fake WFC failure")
         h = hashlib.blake2b(repr((coords, self.seed)).encode(), digest_size=8).digest()
         rng = np.random.default_rng(int.from_bytes(h, "little"))
-        tiles = rng.integers(0, 3, size=512, dtype=np.uint8).tobytes()
+        if self.mode == "wfc":
+            payload = rng.integers(0, 3, size=512, dtype=np.uint8).tobytes()
+        else:
+            payload = rng.integers(0, 3, size=4096, dtype=np.uint8).tobytes()
         self.lnh[coords] = None
         self.lnh.move_to_end(coords)
         while len(self.lnh) > self.lnh_limit:
             self.lnh.popitem(last=False)
-        return tiles, {"tolerance": 0, "attempts": 1}
+        return payload, {"tolerance": 0, "attempts": 1, "mode": self.mode}
 
     def set_lnh_limit(self, lnh_chunks):
         self.lnh_limit = max(1, int(lnh_chunks))
@@ -63,8 +69,12 @@ class FakeGenerator:
             self.lnh.popitem(last=False)
 
     def lnh_stats(self):
-        return {"chunks": len(self.lnh), "limit": self.lnh_limit,
-                "cells": len(self.lnh) * 512}
+        out = {"chunks": len(self.lnh), "limit": self.lnh_limit,
+               "cells": len(self.lnh) * 512, "mode": self.mode}
+        if self.mode != "wfc":
+            out.update({"layer_records": 42, "emit_records": 64,
+                        "csg_cycles": 1234, "csg_steps": 3})
+        return out
 
     def close(self):
         pass

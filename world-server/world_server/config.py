@@ -8,9 +8,11 @@ from pathlib import Path
 # Settings that define a world and can be changed by the admin panel.  They are
 # persisted in the SQLite store so a restart without world flags resumes the
 # world the admin configured.
+WORLD_MODES = ("wfc", "hybrid", "primitives")
 WORLD_DEFAULTS = {
     "preset": "caves",
     "field": "caverns",
+    "mode": "wfc",
     "seed": 20260214,
     "solidity": 0.30,
     "attempts": 4,
@@ -18,7 +20,7 @@ WORLD_DEFAULTS = {
     "memory_chunks": 2000,
     "lnh_chunks": 2000,
 }
-GENERATION_KEYS = ("preset", "field", "seed", "solidity", "attempts")
+GENERATION_KEYS = ("preset", "field", "mode", "seed", "solidity", "attempts")
 RUNTIME_KEYS = ("view_radius", "memory_chunks", "lnh_chunks")
 WORLD_KEYS = GENERATION_KEYS + RUNTIME_KEYS
 
@@ -26,13 +28,18 @@ WORLD_KEYS = GENERATION_KEYS + RUNTIME_KEYS
 def world_identity_for(settings: dict) -> dict:
     """The part of the settings that determines canonical chunk contents."""
     s = {**WORLD_DEFAULTS, **settings}
-    return {
+    identity = {
         "preset": s["preset"],
         "field": s["field"],
         "seed": int(s["seed"]),
         "field_args": {"solidity": float(s["solidity"])},
         "attempts": int(s["attempts"]),
     }
+    # Keep the legacy WFC identity byte-compatible with databases created
+    # before layer modes existed; only non-default modes add a field.
+    if s["mode"] != "wfc":
+        identity["mode"] = s["mode"]
+    return identity
 
 
 def resolve_world_settings(cli: dict, db_meta: dict | None) -> dict:
@@ -88,6 +95,7 @@ class Config:
     # One shared world, fixed at startup.
     preset: str = "caves"
     field: str = "caverns"
+    mode: str = "wfc"
     seed: int = 20260214
     solidity: float = 0.30
     attempts: int = 4
@@ -118,6 +126,8 @@ class Config:
         self.lnh_chunks = int(self.lnh_chunks)
         self.db_path = Path(self.db_path)
         self.kernel_dir = Path(self.kernel_dir)
+        if self.mode not in WORLD_MODES:
+            raise ValueError("mode must be one of: " + ", ".join(WORLD_MODES))
         if not self.password:
             raise ValueError("a server password is required")
         if self.admin_password and self.admin_password == self.password:
@@ -149,6 +159,7 @@ class Config:
         return {
             "preset": self.preset,
             "field": self.field,
+            "mode": self.mode,
             "seed": self.seed,
             "solidity": self.solidity,
             "attempts": self.attempts,

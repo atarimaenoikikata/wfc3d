@@ -93,20 +93,27 @@ class StoreTests(unittest.TestCase):
         new = apply_patch(cfg, {"seed": 5, "preset": "islands", "view_radius": 1.5})
         self.assertEqual((new.seed, new.preset, new.view_radius), (5, "islands", 1.5))
         self.assertEqual((new.password, new.admin_password), ("user", "admin"))
-        for bad in ({"field": "nope"}, {"preset": "nope"}, {"seed": -1},
+        for bad in ({"field": "nope"}, {"preset": "nope"}, {"mode": "nope"},
+                    {"mode": 1}, {"seed": -1},
                     {"seed": True}, {"solidity": 2}, {"attempts": 0},
                     {"view_radius": 7}, {"view_radius": -0.1},
                     {"view_radius": True}, {"view_radius": float("nan")},
                     {"memory_chunks": 0}, {"nope": 1}):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 apply_patch(cfg, bad)
+        new_mode = apply_patch(cfg, {"mode": "primitives"})
+        self.assertEqual(new_mode.mode, "primitives")
+        self.assertEqual(new_mode.world_identity()["mode"], "primitives")
+        # Default WFC identity stays compatible with pre-mode databases.
+        self.assertNotIn("mode", cfg.world_identity())
 
     def test_store_reset_clears_chunks_and_identity(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "w.sqlite3"
             store = ChunkStore(path, {"seed": 1}, settings={"seed": 1, "preset": "caves"})
             store.put_tiles((0, 0, 0), bytes([1]) * 512)
-            new_settings = {"preset": "islands", "field": "terrain", "seed": 2,
+            new_settings = {"preset": "islands", "field": "terrain",
+                            "mode": "wfc", "seed": 2,
                             "solidity": 0.4, "attempts": 2, "view_radius": 0,
                             "memory_chunks": 7, "lnh_chunks": 3}
             store.reset({"preset": "islands", "field": "terrain", "seed": 2,
@@ -139,8 +146,9 @@ class StoreTests(unittest.TestCase):
             store.close()
             meta = read_world_meta(path)
             empty_cli = {k: None for k in
-                         ("preset", "field", "seed", "solidity", "attempts",
-                          "view_radius", "memory_chunks", "lnh_chunks")}
+                         ("preset", "field", "mode", "seed", "solidity",
+                          "attempts", "view_radius", "memory_chunks",
+                          "lnh_chunks")}
             # A restart without world flags resumes the stored admin settings.
             resolved = resolve_world_settings(empty_cli, meta)
             self.assertEqual(resolved, cfg.persisted_settings())
@@ -200,6 +208,39 @@ class StoreTests(unittest.TestCase):
         })
         with self.assertRaises(ValueError):
             chunks_in_view((0, 0, 0), -1)
+
+    def test_layer_payload_roundtrip_and_stats(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "layers.sqlite3"
+            ident = {"preset": "grove", "field": "canopy", "mode": "primitives",
+                     "seed": 1}
+            store = ChunkStore(path, ident, settings={"mode": "primitives"})
+            payload = bytes((i * 7) % 5 for i in range(4096))
+            self.assertEqual(store.put_payload((1, 2, 3), payload), payload)
+            self.assertEqual(store.get_payload((1, 2, 3)), payload)
+            self.assertEqual(store.get_tiles((1, 2, 3)), payload)
+            self.assertEqual(store.get_payload_many([(1, 2, 3)])[(1, 2, 3)], payload)
+            self.assertEqual(store.stats()["payload_bytes"], 4096)
+            with self.assertRaises(ValueError):
+                store.put_payload((0, 0, 0), b"x" * 123)
+            with self.assertRaises(ValueError):
+                store.put_tiles((0, 0, 0), payload)
+            store.close()
+            meta = read_world_meta(path)
+            self.assertEqual(meta["identity"]["mode"], "primitives")
+            self.assertEqual(meta["settings"]["mode"], "primitives")
+            with self.assertRaises(StoreError):
+                ChunkStore(path, {"preset": "grove", "field": "canopy", "seed": 1})
+
+    def test_memory_store_layer_payload(self):
+        store = MemoryStore()
+        payload = bytes([2]) * 4096
+        self.assertEqual(store.put_payload((0, 0, 0), payload), payload)
+        self.assertEqual(store.stats()["bytes"], 4096)
+        self.assertEqual(store.get_payload((0, 0, 0)), payload)
+        with self.assertRaises(ValueError):
+            store.put_payload((1, 0, 0), b"x" * 3)
+        store.close()
 
     def test_tiles_to_voxels_layout(self):
         ids = (np.arange(512) % 3).astype(np.uint8)

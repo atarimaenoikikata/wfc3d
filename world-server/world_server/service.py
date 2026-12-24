@@ -43,14 +43,18 @@ class ChunkService:
         return s
 
     def generate_blocking(self, coords) -> bytes:
-        """Return the canonical tiles of ``coords``, generating if absent."""
+        """Return the canonical payload of ``coords``, generating if absent.
+
+        Standard WFC mode stores 512 tile ids; LNH layer modes store the
+        already composed 4096-byte voxel payload.
+        """
         coords = tuple(int(c) for c in coords)
-        existing = self.store.get_tiles(coords)
+        existing = self.store.get_payload(coords)
         if existing is not None:
             return existing
-        tiles, meta = self.generator.generate(coords)
-        canonical = self.store.put_tiles(
-            coords, tiles,
+        payload, meta = self.generator.generate(coords)
+        canonical = self.store.put_payload(
+            coords, payload,
             tolerance=int(meta.get("tolerance", 0)),
             attempts=int(meta.get("attempts", 1)),
         )
@@ -68,6 +72,10 @@ class ChunkService:
         return None, 0
 
     def payload_from_tiles(self, tiles: bytes, coords=None) -> bytes:
+        if len(tiles) == CHUNK_VOXELS:
+            # LNH layer modes already return final 16^3 material bytes (the
+            # canopy/detail layer was composed by hardware CSG on the GPC).
+            return bytes(tiles)
         raw = tiles_to_voxels(tiles, self._materials)
         field, seed = self._canopy_settings()
         if coords is not None and field == "canopy":
@@ -113,9 +121,9 @@ class ChunkService:
         from the returned mapping.
         """
         wanted = [tuple(int(v) for v in c) for c in coords]
-        tiles_by_coord = self.store.get_tiles_many(wanted)
-        return {c: self.payload_from_tiles(tiles, c)
-                for c, tiles in tiles_by_coord.items()}
+        payloads = self.store.get_payload_many(wanted)
+        return {c: self.payload_from_tiles(payload, c)
+                for c, payload in payloads.items()}
 
     def get_payload(self, coords) -> bytes | None:
         """Payload from RAM, else disk; ``None`` if the chunk was never made."""
@@ -124,10 +132,10 @@ class ChunkService:
         if payload is not None:
             return payload
         self.note_misses(1)
-        tiles = self.store.get_tiles(coords)
-        if tiles is None:
+        stored = self.store.get_payload(coords)
+        if stored is None:
             return None
-        payload = self.payload_from_tiles(tiles, coords)
+        payload = self.payload_from_tiles(stored, coords)
         self._cache_put(coords, payload)
         return payload
 
@@ -192,7 +200,7 @@ class ChunkService:
         self.generator.reconfigure(
             tileset, seed=config.seed, field=config.field,
             field_args=config.field_args, attempts=config.attempts,
-            lnh_chunks=config.lnh_chunks,
+            lnh_chunks=config.lnh_chunks, mode=config.mode,
         )
         self.store.reset(config.world_identity(), settings=config.persisted_settings())
         self.tileset = tileset

@@ -13,7 +13,38 @@ browser (viewer.js + static/app.js + static/main.js)
 world-server (aiohttp)
    ├─ sessions / per-user camera, view subscriptions, round-robin scheduler
    ├─ RAM payload cache + SQLite canonical chunk store
-   └─ one GPC worker thread (wfc3d.world.World on the kernel)
+   └─ one GPC worker thread (World or LayeredWorld on the kernel)
+```
+
+## Generation modes
+
+`--mode` (or the admin panel **Mode** selector) chooses how each chunk is
+built:
+
+- `wfc` (default) — standard WFC on the GPC, optional Python canopy overlay;
+  canonical chunks store 512 tile ids.
+- `hybrid` — WFC + canopy are materialised into sparse LNH layers (struct 2–7)
+  and composed by the kernel's hardware CSG (`layer_csg`); chunks are
+  bit-identical to `wfc` for the same generation order and store the final
+  4096-byte voxel payload.
+- `primitives` — the LNH-only ablation: **no WFC and no canopy**; tiny integer
+  primitives (ground slab, blobs, grass shell, carved tunnels, moss details)
+  are emitted on the GPC into LNH layers, composed by hardware CSG, and
+  extracted back.  This is the mode that shows what LNH alone contributes.
+
+All three modes stream arbitrary chunks on demand; layer modes clear the
+scratch structures 2–7 per chunk, so LNH memory stays bounded by one chunk
+(plus WFC seam domains in structure 1 for `hybrid`).  The mode is part of the
+world identity: switching modes resets the canonical store.  Existing
+`wfc` databases keep their legacy identity and resume unchanged.
+
+```bash
+# Show the LNH-only primitives world in the browser:
+WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+  ./world-server/world-server-service start --allow-insecure --host 0.0.0.0 \
+  --preset grove --field canopy --mode primitives
+
+# Or start normally and switch Mode to "hybrid" / "primitives" in the admin panel.
 ```
 
 ## Run
@@ -126,14 +157,15 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   all caches, then tell every connected client to clear its view and
   resubscribe.  Settings stay the same.  A chunk already being solved on the
   GPC is allowed to finish first, then everything is cleared.
-- **Change world settings** — `preset`, `field`, `seed`, `solidity`,
+- **Change world settings** — `preset`, `field`, `mode`, `seed`, `solidity`,
   `attempts`, `view_radius`, `memory_chunks`, `lnh_chunks`.  Changing only the
   runtime limits (`view_radius`, `memory_chunks`, `lnh_chunks`) applies live:
   the canonical store, generated chunks, caches and LNH contents are kept, and
   connected clients immediately add/remove chunks for the new view radius.
-  Changing any world-generation setting resets the world (the database identity
-  changes; `preset`/`field` reload the tileset).  Invalid values are rejected
-  without touching the current world.
+  Changing any world-generation setting (`preset`, `field`, `mode`, `seed`,
+  `solidity`, `attempts`) resets the world (the database identity changes;
+  `preset`/`field` reload the tileset).  Invalid values are rejected without
+  touching the current world.
 - **Shut down server** — notify all clients, stop accepting new work and send
   SIGTERM to the server process so aiohttp shuts down gracefully and releases
   the GPC.
@@ -151,6 +183,7 @@ shared world):
 |---|---|---|
 | `--preset` | `caves` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`, `grove`) |
 | `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `canopy`) |
+| `--mode` | `wfc` | generation mode (`wfc`, `hybrid`, `primitives`) |
 | `--seed` | `20260214` | world seed |
 | `--solidity` | `0.30` | density field solidity |
 | `--attempts` | `4` | attempts per seam-tolerance step |
@@ -173,22 +206,25 @@ RAM cache and LNH retention are independent: evicting either never deletes the
 canonical chunk from disk.
 
 The SQLite database records the world identity (`preset`, `field`, `seed`,
-`solidity`, `attempts`) and the full admin-editable settings (including
-`view_radius`, `memory_chunks`, `lnh_chunks`).  On restart, world flags are
-optional: without them the server resumes the settings stored in the DB, so
-admin changes survive a restart.  Runtime-limit flags (`--view-radius`,
-`--memory-chunks`, `--lnh-chunks`) may override the stored values while
-resuming the same world.  Passing generation flags (`--preset`, `--field`,
-`--seed`, `--solidity`, `--attempts`) that describe a different world than the
-DB is refused; use `--reset-db` to wipe the DB and start fresh from the CLI
-flags/defaults, or use another `--db`.
+`solidity`, `attempts`, plus `mode` when it is not the default `wfc`) and the
+full admin-editable settings (including `mode`, `view_radius`, `memory_chunks`,
+`lnh_chunks`).  On restart, world flags are optional: without them the server
+resumes the settings stored in the DB, so admin changes survive a restart.
+Runtime-limit flags (`--view-radius`, `--memory-chunks`, `--lnh-chunks`) may
+override the stored values while resuming the same world.  Passing generation
+flags (`--preset`, `--field`, `--mode`, `--seed`, `--solidity`, `--attempts`)
+that describe a different world than the DB is refused; use `--reset-db` to
+wipe the DB and start fresh from the CLI flags/defaults, or use another
+`--db`.
 
 ## Storage, determinism and scheduling
 
-- **Canonical store.**  A chunk is generated once; its 512 tile ids (voxels
-  are derived on read) are stored immutably in SQLite (WAL mode).  It is never
-  regenerated, so eviction, restarts and concurrent users cannot change a
-  chunk a client has already seen.
+- **Canonical store.**  A chunk is generated once and stored immutably in
+  SQLite (WAL mode).  In `wfc` mode the row holds 512 tile ids (voxels are
+  derived on read); in `hybrid`/`primitives` modes it holds the final
+  4096-byte voxel payload produced by LNH CSG.  It is never regenerated, so
+  eviction, restarts and concurrent users cannot change a chunk a client has
+  already seen.
 - **RAM cache.**  LRU of 4096-byte voxel payloads, bounded by
   `--memory-chunks`; hits/misses/evictions are reported.
 - **Per-user views.**  A camera message describes a chunk; the server keeps
@@ -209,7 +245,8 @@ flags/defaults, or use another `--db`.
   storage mode (`disk`/`memory`) with canonical chunks/payload bytes/total
   bytes, plus DB and WAL byte breakdowns in disk mode (omitted in ephemeral
   mode; collected from a metadata snapshot and file stats; cheap), LNH
-  chunks/limit/cells and uptime.  The page renders these in
+  chunks/limit/cells (plus mode, composed layer records and last-chunk CSG
+  cycles in layer modes) and uptime.  The page renders these in
   the statistics panel.  The browser also sends a `ping` every 2 seconds and
   shows the average round-trip time of the last 3 `pong` replies there.
 

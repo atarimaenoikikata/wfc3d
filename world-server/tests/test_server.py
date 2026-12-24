@@ -506,9 +506,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(service.store.stats()["chunks"], 1)
 
                 new_settings = {
-                    "preset": "islands", "field": "terrain", "seed": 99,
-                    "solidity": 0.4, "attempts": 2, "view_radius": 0,
-                    "memory_chunks": 7, "lnh_chunks": 3,
+                    "preset": "islands", "field": "terrain", "mode": "wfc",
+                    "seed": 99, "solidity": 0.4, "attempts": 2,
+                    "view_radius": 0, "memory_chunks": 7, "lnh_chunks": 3,
                 }
                 await admin.send({"type": "admin", "action": "set_settings",
                                   "settings": new_settings})
@@ -521,6 +521,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 world = seen_a[-1][1]["world"]
                 self.assertEqual(world["preset"], "islands")
                 self.assertEqual(world["field"], "terrain")
+                self.assertEqual(world["mode"], "wfc")
                 self.assertEqual(world["seed"], 99)
                 self.assertEqual(world["solidity"], 0.4)
                 self.assertEqual(world["attempts"], 2)
@@ -538,6 +539,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 rec = gen.reconfigures[-1]
                 self.assertEqual(rec["seed"], 99)
                 self.assertEqual(rec["field"], "terrain")
+                self.assertEqual(rec["mode"], "wfc")
                 self.assertEqual(rec["field_args"], {"solidity": 0.4})
                 self.assertEqual(rec["attempts"], 2)
                 self.assertEqual(rec["lnh_chunks"], 3)
@@ -567,9 +569,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as td:
             cfg = make_config(td, view_radius=0, stats_interval=0.05)
             new_settings = {
-                "preset": "islands", "field": "terrain", "seed": 99,
-                "solidity": 0.4, "attempts": 2, "view_radius": 0,
-                "memory_chunks": 7, "lnh_chunks": 3,
+                "preset": "islands", "field": "terrain", "mode": "wfc",
+                "seed": 99, "solidity": 0.4, "attempts": 2,
+                "view_radius": 0, "memory_chunks": 7, "lnh_chunks": 3,
             }
             gen1 = FakeGenerator()
             async with run_server(cfg, gen1) as (_http, ws_url, _app):
@@ -611,6 +613,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 world = seen[-1][1]["world"]
                 self.assertEqual(world["preset"], "islands")
                 self.assertEqual(world["field"], "terrain")
+                self.assertEqual(world["mode"], "wfc")
                 self.assertEqual(world["seed"], 99)
                 self.assertEqual(world["lnh_chunks"], 3)
                 await user.send({"type": "camera", "chunk": [0, 0, 0]})
@@ -620,6 +623,65 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(chunks[0], first)
                 self.assertEqual(gen2.calls, [])
                 await user.close()
+
+    async def test_lnh_layer_modes_stream_and_switch(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, mode="primitives", view_radius=0,
+                              stats_interval=0.05)
+            gen = FakeGenerator(mode="primitives")
+            async with run_server(cfg, gen) as (http, ws_url, app):
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(http + "/") as r:
+                        text = await r.text()
+                        self.assertIn('id="admin-mode"', text)
+                        self.assertIn('value="primitives"', text)
+                admin = await connect(ws_url, "admin")
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                world = seen[-1][1]["world"]
+                self.assertEqual(world["mode"], "primitives")
+                self.assertIn("mode", seen[-1][1]["world"])
+
+                await admin.send({"type": "camera", "chunk": [0, 0, 0]})
+                chunks, _ = await admin.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 1 and statuses
+                    and statuses[-1]["pending"] == 0)
+                self.assertEqual(len(chunks[0][1]), 4096)
+                service = app[SERVICE_KEY]
+                self.assertEqual(service.store.stats()["chunks"], 1)
+                self.assertEqual(service.store.stats()["payload_bytes"], 4096)
+                self.assertEqual(service.store.get_payload((0, 0, 0)),
+                                 chunks[0][1])
+                # Cached/disk payload is already final voxels, not re-overlaid.
+                self.assertEqual(service.get_payload((0, 0, 0)), chunks[0][1])
+                st = service.lnh_stats()
+                self.assertEqual(st["mode"], "primitives")
+                self.assertEqual(st["layer_records"], 42)
+                self.assertEqual(st["csg_cycles"], 1234)
+
+                # Switch to hybrid live through the admin settings path.
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": {"mode": "hybrid"}})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertTrue(seen[-1][1]["ok"])
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertEqual(seen[-1][1]["world"]["mode"], "hybrid")
+                rec = gen.reconfigures[-1]
+                self.assertEqual(rec["mode"], "hybrid")
+                self.assertEqual(service.store.stats()["chunks"], 0)
+                self.assertEqual(service.store.stats()["payload_bytes"], 0)
+                self.assertEqual(service.lnh_stats()["mode"], "hybrid")
+
+                await admin.send({"type": "camera", "chunk": [0, 0, 0]})
+                chunks, _ = await admin.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 1 and statuses
+                    and statuses[-1]["pending"] == 0)
+                self.assertEqual(len(chunks[0][1]), 4096)
+                self.assertEqual(service.store.get_payload((0, 0, 0)),
+                                 chunks[0][1])
+                await admin.close()
 
     async def test_ephemeral_mode_never_touches_disk(self):
         with tempfile.TemporaryDirectory() as td:
