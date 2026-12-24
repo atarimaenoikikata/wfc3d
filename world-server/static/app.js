@@ -90,6 +90,7 @@
     let lastStatus = null;
     let lastStats = null;
     let lastSentCamera = null;
+    let lastSentForward = null;
     let lastLoading = null;
 
     function call(name, ...args) {
@@ -289,6 +290,7 @@
       loaded.clear();
       errors.clear();
       lastSentCamera = null;
+      lastSentForward = null;
       world = msg.world || {};
       isAdmin = msg.admin === true;
       const env = msg.env || {};
@@ -303,6 +305,8 @@
         eye = initialEye(world);
         viewer.setCameraChunkListener(() => { sendCamera(false); });
       }
+      if (typeof viewer.setCameraLookListener === 'function')
+        viewer.setCameraLookListener(() => { sendCamera(false); });
       viewer.setEye(eye);
       call('setWorld', world);
       call('setAdmin', isAdmin, world);
@@ -333,11 +337,29 @@
       const c = viewer.cameraChunk();
       if (!validChunk(c)) return;
       const k = keyOf(c);
-      if (!force && k === lastSentCamera) return;
+      let forward = null;
+      if (typeof viewer.forward === 'function') {
+        const f = viewer.forward();
+        if (Array.isArray(f) && f.length === 3 && f.every(Number.isFinite))
+          forward = f;
+      }
+      const sameChunk = k === lastSentCamera;
+      let sameForward = true;
+      if (forward && lastSentForward) {
+        const dot = forward[0] * lastSentForward[0] +
+          forward[1] * lastSentForward[1] + forward[2] * lastSentForward[2];
+        sameForward = dot >= 0.99;
+      } else {
+        sameForward = !forward && !lastSentForward;
+      }
+      if (!force && sameChunk && sameForward) return;
       lastSentCamera = k;
+      lastSentForward = forward ? forward.slice() : null;
       const eye = viewer.eye();
+      const msg = { type: 'camera', chunk: c, eye };
+      if (forward) msg.forward = forward;
       try {
-        socket.send(JSON.stringify({ type: 'camera', chunk: c, eye }));
+        socket.send(JSON.stringify(msg));
       } catch (_) { return; }
       onEye(eye, world);
     }
@@ -418,7 +440,8 @@
       closeSocket();
       if (viewer) { try { viewer.clear(); } catch (_) {} }
       loaded.clear(); errors.clear();
-      lastStatus = null; lastStats = null; lastSentCamera = null; lastLoading = null;
+      lastStatus = null; lastStats = null; lastSentCamera = null;
+      lastSentForward = null; lastLoading = null;
       isAdmin = false;
       call('showLoading', '');
       call('setAdmin', false, null);

@@ -447,6 +447,14 @@ const WFC = (() => {
     const keys = new Set();
     let lastCamChunk = null;
     let onCameraChunk = null;
+    let onCameraLook = null;
+    let lastLookForward = null;
+    let lastLookAt = 0;
+
+    function forwardVec() {
+      return [Math.cos(pitch) * Math.cos(yaw), Math.sin(pitch),
+        Math.cos(pitch) * Math.sin(yaw)];
+    }
 
     const doc = typeof document !== 'undefined' ? document : null;
     const isLocked = () => !!doc && doc.pointerLockElement === canvas;
@@ -560,7 +568,7 @@ const WFC = (() => {
 
     function stepCamera(dt) {
       let speed = cam.speed * (keys.has('shift') ? 3 : 1) * dt;
-      const forward = [Math.cos(pitch) * Math.cos(yaw), Math.sin(pitch), Math.cos(pitch) * Math.sin(yaw)];
+      const forward = forwardVec();
       const right = norm(cross(forward, [0, 1, 0]));
       let moved = false;
       const move = (v, k) => { if (!k) return; eye[0] += v[0] * k; eye[1] += v[1] * k; eye[2] += v[2] * k; moved = true; };
@@ -601,17 +609,31 @@ const WFC = (() => {
         lastCamChunk = cc;
         if (onCameraChunk) onCameraChunk(cc);
       }
+      if (onCameraLook) {
+        const f = forwardVec();
+        if (!lastLookForward) {
+          lastLookForward = f;
+        } else {
+          const dot = f[0] * lastLookForward[0] + f[1] * lastLookForward[1] +
+            f[2] * lastLookForward[2];
+          if (dot < 0.98 && now - lastLookAt >= 150) {
+            lastLookForward = f;
+            lastLookAt = now;
+            onCameraLook(f);
+          }
+        }
+      }
+      resize();
       if (!dirtyView) return;
       dirtyView = false;
 
-      resize();
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clearColor(opts.sky[0], opts.sky[1], opts.sky[2], 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
       const aspect = canvas.width / canvas.height;
       const proj = M4.perspective(opts.fov, aspect, 0.1, 2000);
-      const forward = [Math.cos(pitch) * Math.cos(yaw), Math.sin(pitch), Math.cos(pitch) * Math.sin(yaw)];
+      const forward = forwardVec();
       const view = M4.lookAt(eye, [eye[0] + forward[0], eye[1] + forward[1], eye[2] + forward[2]], [0, 1, 0]);
       const vp = M4.mul(proj, view);
       gl.useProgram(prog);
@@ -698,6 +720,8 @@ const WFC = (() => {
       clear,
       cameraChunk,
       setCameraChunkListener(fn) { onCameraChunk = fn; },
+      setCameraLookListener(fn) { onCameraLook = fn; },
+      forward: () => forwardVec(),
       setEye(p) {
         // Defensive: a malformed payload (empty list, null, ...) must not put
         // NaN/undefined into the camera, the HUD would then throw every frame.

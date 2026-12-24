@@ -153,6 +153,8 @@ propagation steps per chunk; kernel RAM ~26 KB / 64 KB.
 - Python 3, NumPy; keep modules importable without anywidget/GPC where possible
   (render.py handles missing anywidget; reference/plot/density are CPU-only).
 - Keep the viewer self-contained: inline JS, no CDN (must work offline).
+- Do not use CSS blur effects (`filter: blur`, `backdrop-filter`): they can
+  cause lag over the WebGL canvas.
 - Keep kernel and reference bit-exact; validate with `scripts/check_kernel.py`
   (0 adjacency violations, GPC == NumPy) after kernel/tileset changes.
 - Keep `notebook/wfc3d.py` as jupytext source; regenerate `.ipynb` and results

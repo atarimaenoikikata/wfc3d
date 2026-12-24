@@ -323,6 +323,51 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 await a.close()
                 await b.close()
 
+    async def test_front_facing_chunks_are_prioritized(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, view_radius=1, stats_interval=0.05)
+            gen = FakeGenerator(delay=0.005)
+            async with run_server(cfg, gen) as (_http, ws_url, _app):
+                a = await connect(ws_url)
+                await a.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                await a.send({"type": "camera", "chunk": [0, 0, 0],
+                              "eye": [8, 26, 8], "forward": [1, 0, 0]})
+                await a.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 7 and statuses
+                    and statuses[-1]["pending"] == 0 and statuses[-1]["busy"] is False)
+                self.assertEqual(set(gen.calls), set(chunks_in_view((0, 0, 0), 1)))
+                # Centre first, then the chunk we look at; the one directly
+                # behind the camera is generated last.
+                self.assertEqual(gen.calls[0], (0, 0, 0))
+                self.assertEqual(gen.calls[1], (1, 0, 0))
+                self.assertEqual(gen.calls[-1], (-1, 0, 0))
+                await a.close()
+
+    async def test_turning_reorders_pending_queue_without_chunk_change(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, view_radius=1, stats_interval=0.05)
+            gen = FakeGenerator(delay=0.2)
+            async with run_server(cfg, gen) as (_http, ws_url, _app):
+                a = await connect(ws_url)
+                await a.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                await a.send({"type": "camera", "chunk": [0, 0, 0],
+                              "forward": [1, 0, 0]})
+                await a.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "status"
+                    and it[1].get("current") == [0, 0, 0])
+                # Turn around in place: same chunk, new look direction.  The
+                # pending list is re-sorted so the new front chunk is first.
+                await a.send({"type": "camera", "chunk": [0, 0, 0],
+                              "forward": [-1, 0, 0]})
+                seen = await a.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "status"
+                    and it[1].get("pending_chunks")
+                    and it[1]["pending_chunks"][0] == [-1, 0, 0])
+                self.assertIn([-1, 0, 0], seen[-1][1]["pending_chunks"])
+                await a.close()
+
     async def test_live_view_radius_and_runtime_limits_without_reset(self):
         with tempfile.TemporaryDirectory() as td:
             cfg = make_config(td, view_radius=1, stats_interval=0.05)

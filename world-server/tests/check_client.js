@@ -55,6 +55,7 @@ class FakeViewer {
   constructor(palette, env) {
     this.palette = palette; this.env = env; this.chunks = new Map();
     this.eyePos = [16, 20, 16]; this.listener = null; this.clears = 0;
+    this.lookListener = null; this.forwardVec = null;
     this.pending = []; this.current = null; this.pendingCalls = 0;
   }
   setPalette(p) { this.palette = p; }
@@ -79,7 +80,10 @@ class FakeViewer {
   }
   cameraChunk() { return this.eyePos.map((v) => Math.floor(v / 16)); }
   setCameraChunkListener(fn) { this.listener = fn; }
+  setCameraLookListener(fn) { this.lookListener = fn; }
+  forward() { return this.forwardVec ? this.forwardVec.slice() : null; }
   fireCamera() { if (this.listener) this.listener(this.cameraChunk()); }
+  fireLook() { if (this.lookListener) this.lookListener(this.forward()); }
   setEye(p) { this.eyePos = p.slice(); }
   eye() { return this.eyePos.slice(); }
 }
@@ -223,6 +227,27 @@ check('binary chunks, stats, removal, camera changes and errors', () => {
   ws().receive(JSON.stringify({ type: 'chunk_error', chunk: [2, 1, 0], message: 'boom' }));
   assert(ui.calls.toast[ui.calls.toast.length - 1].includes('boom'));
   assert.strictEqual(controller.getState().errors, 1);
+});
+
+check('camera look updates resend direction without moving chunks', () => {
+  const { controller, viewers, ws } = setup();
+  controller.start('pw'); ws().open(); ws().receive(WELCOME);
+  const viewer = viewers[0];
+  const sent = () => ws().sent.filter((m) => m.type === 'camera');
+  const before = sent().length;
+  viewer.forwardVec = [1, 0, 0];
+  viewer.fireLook();
+  assert.strictEqual(sent().length, before + 1);
+  assert.deepStrictEqual(sent()[sent().length - 1].forward, [1, 0, 0]);
+  // Same direction is deduplicated.
+  viewer.fireLook();
+  assert.strictEqual(sent().length, before + 1);
+  // A noticeable turn within the same chunk is sent.
+  viewer.forwardVec = [-1, 0, 0];
+  viewer.fireLook();
+  assert.strictEqual(sent().length, before + 2);
+  assert.deepStrictEqual(sent()[sent().length - 1].forward, [-1, 0, 0]);
+  assert.deepStrictEqual(sent()[sent().length - 1].chunk, [0, 1, 0]);
 });
 
 check('ping runs every 2s and reports average RTT of last 3 pongs', () => {

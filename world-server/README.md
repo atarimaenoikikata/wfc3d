@@ -248,11 +248,15 @@ wipe the DB and start fresh from the CLI flags/defaults, or use another
   browser viewer's `drawDistance` and `fogFar` are expanded automatically when
   the view radius exceeds the preset's default, so chunks out to the selected
   radius are actually drawn.
-- **Round-robin scheduler.**  The single GPC worker handles one chunk at a
-  time.  At each step the next session (cyclically after the last served one)
-  contributes its nearest missing chunk.  Concurrent requests for the same
-  chunk produce one generation; every interested session receives it.  Failed
-  chunks are reported once and skipped for a cooldown instead of spinning.
+- **Round-robin scheduler with view priority.**  The single GPC worker handles
+  one chunk at a time.  At each step the next session (cyclically after the
+  last served one) contributes its highest-priority missing chunk: chunks in
+  front of that user's camera (when a look direction is known) are queued
+  ahead of chunks behind it, and near chunks come before far ones.  Turning in
+  place updates the priority order even without crossing a chunk boundary.
+  Concurrent requests for the same chunk produce one generation; every
+  interested session receives it.  Failed chunks are reported once and skipped
+  for a cooldown instead of spinning.
 - **Stats.**  Every `--stats-interval` seconds (and right after login) clients
   receive sessions, current GPC chunk, queue length, generation counters,
   last chunk time and running averages over the last 10/25/100 chunks
@@ -283,9 +287,10 @@ first frame, 4408 timeout, 4429 rate-limited).
 
 Client -> server JSON:
 
-- `{"type":"camera","chunk":[cx,cy,cz],"eye":[x,y,z]}` — camera moved to a new
-  chunk (the eye is informational).  Coordinates are int32 chunk indices in
-  the kernel's ±32767 range.
+- `{"type":"camera","chunk":[cx,cy,cz],"eye":[x,y,z],"forward":[x,y,z]}` —
+  camera moved to a new chunk or turned; `forward` is an optional look vector
+  used to prioritize chunks in front of the camera.  The eye is informational.
+  Coordinates are int32 chunk indices in the kernel's ±32767 range.
 - `{"type":"admin","action":"reset_world"}` — admin only.
 - `{"type":"admin","action":"set_settings","settings":{"seed":99,...}}` — admin
   only; partial patches are allowed.  A patch that changes only runtime limits
@@ -332,8 +337,9 @@ node tests/check_client.js
 
 The Python tests use a fake generator/tileset (no GPC) and cover auth/TLS gate,
 rate limiting, per-user loading, dedup, RAM cache eviction, storage stats,
-round-robin fairness, failure cooldown, restart persistence, admin reset,
-settings validation/apply, persistence of admin settings across restarts,
+round-robin fairness, look-direction queue priority, failure cooldown, restart
+persistence, admin reset, settings validation/apply, persistence of admin
+settings across restarts,
 ephemeral mode (no files created, reset clears memory, restart starts empty)
 and shutdown.  The Node test covers the browser
 controller (auth, admin role/actions, binary chunks, loading text, reconnect,
