@@ -90,8 +90,9 @@ class WorldHub:
         self.config = config
         self.world_palette = world_palette
         env = getattr(service.tileset, "env", None) or DEFAULT_ENV
-        self.world_env = {k: (list(v) if isinstance(v, (list, tuple)) else v)
-                          for k, v in env.items()}
+        self.base_env = {k: (list(v) if isinstance(v, (list, tuple)) else v)
+                         for k, v in env.items()}
+        self.world_env = self._env_for_view(self.base_env, config.view_radius)
         self.tileset_factory = tileset_factory
         self.shutdown_callback = shutdown_callback
         self._maintenance = False
@@ -150,6 +151,38 @@ class WorldHub:
         self._disk_tasks.clear()
         self.executor.shutdown(wait=True, cancel_futures=True)
         self._disk_executor.shutdown(wait=True, cancel_futures=True)
+
+    @staticmethod
+    def _env_for_view(base_env: dict, view_radius: float) -> dict:
+        """Ensure the browser draws/fogs at least out to ``view_radius``.
+
+        The server view radius is in chunks while the viewer's cull distance
+        is a chunk count from the camera and fog distances are in world
+        units.  Keep the preset's atmosphere for small radii, but expand
+        drawDistance/fogFar when the admin raises the view radius.
+        """
+        env = {k: (list(v) if isinstance(v, (list, tuple)) else v)
+               for k, v in base_env.items()}
+        need = float(view_radius) + 2.0
+        dd = env.get("drawDistance")
+        if isinstance(dd, (int, float)) and not isinstance(dd, bool):
+            env["drawDistance"] = max(float(dd), need)
+        else:
+            env["drawDistance"] = need
+        voxel_scale = env.get("voxelScale", 1.0)
+        try:
+            voxel_scale = float(voxel_scale)
+        except (TypeError, ValueError):
+            voxel_scale = 1.0
+        if not (voxel_scale > 0):
+            voxel_scale = 1.0
+        min_fog_far = need * 16.0 * voxel_scale
+        fog_far = env.get("fogFar")
+        if isinstance(fog_far, (int, float)) and not isinstance(fog_far, bool):
+            env["fogFar"] = max(float(fog_far), min_fog_far)
+        else:
+            env["fogFar"] = min_fog_far
+        return env
 
     # -- sessions -----------------------------------------------------------
     def add_session(self, ws, role: str = "user") -> Session:
@@ -311,6 +344,8 @@ class WorldHub:
 
         self.config = new_config
         if new_config.view_radius != old_config.view_radius:
+            self.world_env = self._env_for_view(
+                self.base_env, new_config.view_radius)
             for s in list(self.sessions.values()):
                 if not s.closed and s.camera is not None:
                     self._refresh_view(s)
@@ -321,7 +356,10 @@ class WorldHub:
         world = self.config.public_world()
         for s in self.sessions.values():
             if not s.closed:
-                s.send_json({"type": "world_update", "world": world})
+                update = {"type": "world_update", "world": world}
+                if new_config.view_radius != old_config.view_radius:
+                    update["env"] = self.world_env
+                s.send_json(update)
         self.broadcast_status()
         self.broadcast_stats()
         self.schedule()
@@ -357,8 +395,9 @@ class WorldHub:
         self.config = new_config
         self.world_palette = palette_list(self.service.tileset.palette)
         env = getattr(self.service.tileset, "env", None) or DEFAULT_ENV
-        self.world_env = {k: (list(v) if isinstance(v, (list, tuple)) else v)
-                          for k, v in env.items()}
+        self.base_env = {k: (list(v) if isinstance(v, (list, tuple)) else v)
+                         for k, v in env.items()}
+        self.world_env = self._env_for_view(self.base_env, new_config.view_radius)
         self.generated = 0
         self.failed = 0
         self.last_ms = None
