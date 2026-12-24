@@ -149,6 +149,13 @@ check('formatBytes / formatDuration', () => {
   assert.strictEqual(App.formatDuration(3720), '1h 2m');
 });
 
+check('modeUsesWfc identifies WFC-backed generation modes', () => {
+  assert.strictEqual(App.modeUsesWfc('wfc'), true);
+  assert.strictEqual(App.modeUsesWfc('hybrid'), true);
+  assert.strictEqual(App.modeUsesWfc('primitives'), false);
+  assert.strictEqual(App.modeUsesWfc('pruned'), false);
+});
+
 check('auth is the first WebSocket message; welcome creates the viewer', () => {
   const { controller, ui, viewers, ws } = setup();
   controller.start('secret');

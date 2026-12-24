@@ -21,6 +21,12 @@
     return Array.isArray(c) && c.length === 3 && c.every(Number.isInteger);
   }
 
+  // WFC-only world settings apply to wfc/hybrid; primitives/pruned emit fixed
+  // integer geometry and do not use field/seed/solidity/attempts.
+  function modeUsesWfc(mode) {
+    return mode === 'wfc' || mode === 'hybrid';
+  }
+
   // Binary chunk frame: "WCH1" + int32 LE cx,cy,cz + 4096 material bytes.
   function decodeChunk(buffer) {
     let u8;
@@ -478,5 +484,6 @@
     };
   }
 
-  return { createController, decodeChunk, formatBytes, formatDuration, keyOf };
+  return { createController, decodeChunk, formatBytes, formatDuration, keyOf,
+           modeUsesWfc };
 });

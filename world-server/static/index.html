@@ -89,8 +89,8 @@
           <option value="arches">arches</option>
           <option value="grove">grove</option>
         </select>
-        <label for="admin-field">Field</label>
-        <select id="admin-field">
+        <label for="admin-field" data-wfc-only>Field</label>
+        <select id="admin-field" data-wfc-only>
           <option value="uniform">uniform</option>
           <option value="terrain">terrain</option>
           <option value="caverns">caverns</option>
@@ -105,13 +105,16 @@
           <option value="primitives">primitives — LNH only (no WFC)</option>
           <option value="pruned">pruned — primitives + LNH BFS debris pruning</option>
         </select>
-        <label for="admin-seed">Seed</label>
-        <input id="admin-seed" type="number" step="1" min="0" required>
-        <label for="admin-solidity">Solidity</label>
-        <input id="admin-solidity" type="number" step="0.01" min="0" max="1" required>
-        <label for="admin-attempts">Attempts</label>
-        <input id="admin-attempts" type="number" step="1" min="1" max="32" required>
+        <label for="admin-seed" data-wfc-only>Seed</label>
+        <input id="admin-seed" type="number" step="1" min="0" required data-wfc-only>
+        <label for="admin-solidity" data-wfc-only>Solidity</label>
+        <input id="admin-solidity" type="number" step="0.01" min="0" max="1" required data-wfc-only>
+        <label for="admin-attempts" data-wfc-only>Attempts</label>
+        <input id="admin-attempts" type="number" step="1" min="1" max="32" required data-wfc-only>
       </div>
+      <p id="gen-mode-note" class="muted hidden">primitives/pruned use fixed integer
+        geometry: field, seed, solidity and attempts are WFC-only and are not sent.
+        Preset still selects the palette and atmosphere.</p>
       <div class="modal-actions">
         <button id="gen-apply" type="submit">Apply &amp; Reset</button>
         <button id="gen-cancel" type="button" class="secondary">Cancel</button>
