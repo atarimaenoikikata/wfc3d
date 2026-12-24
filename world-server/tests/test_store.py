@@ -106,6 +106,9 @@ class StoreTests(unittest.TestCase):
         new_mode = apply_patch(cfg, {"mode": "primitives"})
         self.assertEqual(new_mode.mode, "primitives")
         self.assertEqual(new_mode.world_identity()["mode"], "primitives")
+        pruned = apply_patch(cfg, {"mode": "pruned"})
+        self.assertEqual(pruned.mode, "pruned")
+        self.assertEqual(pruned.world_identity()["mode"], "pruned")
         # Default WFC identity stays compatible with pre-mode databases.
         self.assertNotIn("mode", cfg.world_identity())
 

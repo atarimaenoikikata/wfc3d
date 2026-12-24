@@ -74,6 +74,8 @@ class FakeGenerator:
         if self.mode != "wfc":
             out.update({"layer_records": 42, "emit_records": 64,
                         "csg_cycles": 1234, "csg_steps": 3})
+        if self.mode == "pruned":
+            out.update({"prune_cycles": 99, "pruned": 7, "kept": 35})
         return out
 
     def close(self):

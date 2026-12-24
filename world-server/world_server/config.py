@@ -8,7 +8,7 @@ from pathlib import Path
 # Settings that define a world and can be changed by the admin panel.  They are
 # persisted in the SQLite store so a restart without world flags resumes the
 # world the admin configured.
-WORLD_MODES = ("wfc", "hybrid", "primitives")
+WORLD_MODES = ("wfc", "hybrid", "primitives", "pruned")
 MAX_VIEW_RADIUS = 12.0
 WORLD_DEFAULTS = {
     "preset": "caves",

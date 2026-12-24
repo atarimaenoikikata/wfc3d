@@ -116,7 +116,8 @@ def parse_args(argv=None):
     ap.add_argument("--mode", default=None, choices=WORLD_MODES,
                     help="generation mode: wfc (standard WFC+canopy), hybrid "
                          "(WFC+canopy composed via LNH CSG), primitives "
-                         "(LNH-only, no WFC/canopy) (default: stored, else wfc)")
+                         "(LNH-only, no WFC/canopy), pruned (primitives + "
+                         "LNH BFS debris pruning) (default: stored, else wfc)")
     ap.add_argument("--seed", type=int, default=None,
                     help="world seed (default: stored world, else 20260214)")
     ap.add_argument("--solidity", type=float, default=None,

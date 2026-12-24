@@ -7,8 +7,8 @@ structure 1.  This module adds a second, sparse representation:
   struct 3  TOP     top-facing grass shell
   struct 4  CARVE   erosion / tunnel mask
   struct 5  DETAIL  canopy / vines / moss
-  struct 6  FINAL   composed result (also used as CSG scratch)
-  struct 7  SCRATCH CSG scratch
+  struct 6  FINAL   composed result (also used as CSG scratch / BFS visited)
+  struct 7  SCRATCH CSG scratch / BFS frontier queue
 
 A voxel key is chunk-major with a vertical-contiguous local index:
 
@@ -17,7 +17,9 @@ A voxel key is chunk-major with a vertical-contiguous local index:
 so one 16^3 chunk is the contiguous range ``[base, base + 0xFFF]`` and the
 value is the material id.  Composition uses the hardware key-set operations
 ``lnh_and_sync`` / ``lnh_or_sync`` / ``lnh_not_sync``; extraction uses ordered
-``lnh_nsm`` traversal.
+``lnh_nsm`` traversal.  Optional reachability pruning is an LNH BFS over the
+sparse keys (``SEARCH`` / ``INS`` / ``DEL`` / ``FST`` / ``NEXT``) that keeps
+only voxels connected to ground/support seeds.
 
 Modes:
   ``hybrid``     WFC chunks (and optionally canopy) materialised into layers,
@@ -26,11 +28,14 @@ Modes:
   ``primitives`` no WFC and no canopy: tiny integer spheres/slab/tunnels are
                  emitted on the GPC and composed by LNH.  This isolates what
                  LNH itself contributes.
+  ``pruned``     same as ``primitives``, then runs the LNH BFS reachability
+                 pass on FINAL to delete disconnected floating debris.
   ``external``   the host uploads arbitrary (16,16,16) material arrays into
                  layers; the kernel only stores/composes/extracts them.
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
@@ -61,6 +66,84 @@ LAYER_NAMES = {
     S_SCRATCH: "scratch",
 }
 
+_DIRS6 = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
+_BOUNDARY_MASK = np.zeros((CHUNK_VOX, CHUNK_VOX, CHUNK_VOX), dtype=bool)
+_BOUNDARY_MASK[0, :, :] = True
+_BOUNDARY_MASK[-1, :, :] = True
+_BOUNDARY_MASK[:, 0, :] = True
+_BOUNDARY_MASK[:, -1, :] = True
+_BOUNDARY_MASK[:, :, 0] = True
+_BOUNDARY_MASK[:, :, -1] = True
+
+
+def reference_reachable(chunks: dict[tuple[int, int, int], np.ndarray], *,
+                        seed_y: int, boundary: bool = False
+                        ) -> dict[tuple[int, int, int], np.ndarray]:
+    """NumPy/Python reference for the kernel's LNH BFS pruning.
+
+    ``chunks`` maps chunk coordinates to a 16^3 material array indexed
+    ``[lx, ly, lz]``.  Returns a dict of boolean reachability masks.  Seeds are
+    occupied voxels with global ``wy <= seed_y`` (and, if ``boundary``, voxels
+    on any chunk face).  Connectivity is 6-neighbour and may cross chunk
+    boundaries when both chunks are present in ``chunks``.
+    """
+    occupied: dict[tuple[int, int, int], np.ndarray] = {}
+    visited: dict[tuple[int, int, int], np.ndarray] = {}
+    queue: deque[tuple[int, int, int, int, int, int]] = deque()
+    for coords, vox in chunks.items():
+        c = tuple(int(v) for v in coords)
+        arr = np.asarray(vox)
+        if arr.shape != (CHUNK_VOX, CHUNK_VOX, CHUNK_VOX):
+            raise ValueError(f"chunk {c} must be 16^3, got {arr.shape}")
+        occ = arr != 0
+        occupied[c] = occ
+        visited[c] = np.zeros_like(occ, dtype=bool)
+        cx, cy, cz = c
+        ys = np.arange(CHUNK_VOX) + cy * CHUNK_VOX
+        seeds = occ & (ys[None, :, None] <= int(seed_y))
+        if boundary:
+            seeds = seeds | (occ & _BOUNDARY_MASK)
+        for lx, ly, lz in np.argwhere(seeds):
+            lx, ly, lz = int(lx), int(ly), int(lz)
+            if not visited[c][lx, ly, lz]:
+                visited[c][lx, ly, lz] = True
+                queue.append((cx, cy, cz, lx, ly, lz))
+    while queue:
+        cx, cy, cz, lx, ly, lz = queue.popleft()
+        for dx, dy, dz in _DIRS6:
+            nx, ny, nz = lx + dx, ly + dy, lz + dz
+            ncx, ncy, ncz = cx, cy, cz
+            if nx < 0:
+                nx += CHUNK_VOX; ncx -= 1
+            elif nx >= CHUNK_VOX:
+                nx -= CHUNK_VOX; ncx += 1
+            if ny < 0:
+                ny += CHUNK_VOX; ncy -= 1
+            elif ny >= CHUNK_VOX:
+                ny -= CHUNK_VOX; ncy += 1
+            if nz < 0:
+                nz += CHUNK_VOX; ncz -= 1
+            elif nz >= CHUNK_VOX:
+                nz -= CHUNK_VOX; ncz += 1
+            nc = (ncx, ncy, ncz)
+            occ = occupied.get(nc)
+            if occ is None or not occ[nx, ny, nz]:
+                continue
+            vis = visited[nc]
+            if vis[nx, ny, nz]:
+                continue
+            vis[nx, ny, nz] = True
+            queue.append((ncx, ncy, ncz, nx, ny, nz))
+    return visited
+
+
+def reference_reachable_chunk(vox: np.ndarray, coords=(0, 0, 0), *,
+                              seed_y: int = 2, boundary: bool = False
+                              ) -> np.ndarray:
+    """Reference reachability mask for one chunk."""
+    c = tuple(int(v) for v in coords)
+    return reference_reachable({c: vox}, seed_y=seed_y, boundary=boundary)[c]
+
 
 @dataclass
 class LayerChunk:
@@ -74,8 +157,9 @@ class LayeredWorld:
                  field: str = "canopy", field_args: dict | None = None,
                  mode: str = "hybrid", use_wfc: bool | None = None,
                  use_canopy: bool | None = None, max_chunks: int = 10000,
-                 attempts: int = 4):
-        if mode not in ("hybrid", "primitives", "external"):
+                 attempts: int = 4, prune: bool | None = None,
+                 prune_seed_y: int = 2, prune_boundary: bool | None = None):
+        if mode not in ("hybrid", "primitives", "pruned", "external"):
             raise ValueError(f"unknown mode {mode!r}")
         self.kernel = kernel
         self.tileset = tileset
@@ -83,6 +167,12 @@ class LayeredWorld:
         self.field = field
         self.field_args = dict(field_args or {})
         self.mode = mode
+        # The ``pruned`` mode enables BFS pruning and boundary seeds by
+        # default; callers can override either explicitly.
+        self.prune = (mode == "pruned") if prune is None else bool(prune)
+        self.prune_seed_y = int(prune_seed_y)
+        self.prune_boundary = ((mode == "pruned") if prune_boundary is None
+                               else bool(prune_boundary))
         if mode == "hybrid":
             self.use_wfc = True if use_wfc is None else bool(use_wfc)
             self.use_canopy = (field == "canopy") if use_canopy is None else bool(use_canopy)
@@ -99,10 +189,13 @@ class LayeredWorld:
         self._chunks: dict[tuple[int, int, int], LayerChunk] = {}
         self.wfc_world: World | None = None
         self.csg_steps: list[dict] = []
+        self.prune_stats: dict | None = None
         self.emit_counts: dict[str, int] = {}
         self.stats = {"generated": 0, "reused": 0, "evicted": 0,
                       "lookups": 0, "steps": 0, "csg_cycles": 0,
-                      "emit_records": 0}
+                      "emit_records": 0, "prune_cycles": 0,
+                      "pruned": 0, "kept": 0, "prune_searches": 0,
+                      "prune_inserts": 0}
 
     # -- lifecycle ----------------------------------------------------------
     def clear(self) -> None:
@@ -112,10 +205,13 @@ class LayeredWorld:
         self._found.clear()
         self._chunks.clear()
         self.csg_steps = []
+        self.prune_stats = None
         self.emit_counts = {}
         self.stats.update({"generated": 0, "reused": 0, "evicted": 0,
                            "lookups": 0, "steps": 0, "csg_cycles": 0,
-                           "emit_records": 0})
+                           "emit_records": 0, "prune_cycles": 0,
+                           "pruned": 0, "kept": 0, "prune_searches": 0,
+                           "prune_inserts": 0})
 
     def layer_counts(self) -> dict[str, int]:
         counts = self.kernel.layer_stats()
@@ -157,7 +253,7 @@ class LayeredWorld:
                         raise RuntimeError(f"layer_emit_canopy failed: {status}")
                     n += count
                 self.emit_counts["canopy"] = n
-        elif self.mode == "primitives":
+        elif self.mode in ("primitives", "pruned"):
             totals = [0, 0, 0, 0]
             for c in coords:
                 status, b, t, ca, d = self.kernel.layer_emit_primitives(*c, self.seed)
@@ -171,6 +267,8 @@ class LayeredWorld:
 
         self.stats["emit_records"] = int(sum(self.emit_counts.values()))
         self.compose()
+        if self.prune:
+            self.prune_layer()
         self._chunks = {c: LayerChunk(c) for c in coords}
         self.stats["generated"] = len(coords)
         return [self._chunks[c] for c in coords]
@@ -215,7 +313,7 @@ class LayeredWorld:
                 if status:
                     raise RuntimeError(f"layer_emit_canopy failed: {status}")
                 self.emit_counts["canopy"] = int(count)
-        elif self.mode == "primitives":
+        elif self.mode in ("primitives", "pruned"):
             status, b, t, c, d = self.kernel.layer_emit_primitives(*coords, self.seed)
             if status:
                 raise RuntimeError(f"layer_emit_primitives failed: {status}")
@@ -227,6 +325,11 @@ class LayeredWorld:
 
         self.stats["emit_records"] = int(sum(self.emit_counts.values()))
         self.compose()
+        if self.prune:
+            pstats = self.prune_layer(coords=coords)
+            meta["prune_cycles"] = int(pstats["cycles"])
+            meta["pruned"] = int(pstats["pruned"])
+            meta["kept"] = int(pstats["kept"])
         self.stats["generated"] += 1
         if self.csg_steps:
             meta["csg_cycles"] = int(sum(s["cycles"] for s in self.csg_steps))
@@ -266,6 +369,31 @@ class LayeredWorld:
         self.csg_steps = steps
         self._vox.clear()
         return steps
+
+    def prune_layer(self, *, struct: int = S_FINAL,
+                    seed_y: int | None = None,
+                    coords=None, boundary: bool | None = None) -> dict:
+        """Run the LNH BFS reachability pruning on one layer.
+
+        ``coords=None`` prunes the whole structure (components can connect
+        across chunks present in the layer); passing ``coords`` restricts the
+        operation to that chunk.  Seeds are voxels with world ``y <= seed_y``
+        (default ``prune_seed_y``), optionally plus voxels touching a chunk
+        boundary (default ``prune_boundary``).
+        """
+        sy = self.prune_seed_y if seed_y is None else int(seed_y)
+        bd = self.prune_boundary if boundary is None else bool(boundary)
+        res = self.kernel.layer_prune(struct, seed_y=sy, coords=coords,
+                                      boundary=bd)
+        self.prune_stats = res
+        self.stats["prune_cycles"] += int(res["cycles"])
+        self.stats["pruned"] += int(res["pruned"])
+        self.stats["kept"] += int(res["kept"])
+        self.stats["prune_searches"] += int(res["searches"])
+        self.stats["prune_inserts"] += int(res["inserts"])
+        self._vox.clear()
+        self._found.clear()
+        return res
 
     # -- world-like interface (for plot.py / render.py) ---------------------
     def coords(self):

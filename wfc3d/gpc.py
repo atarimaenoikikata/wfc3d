@@ -274,6 +274,34 @@ class Kernel:
         status, cycles, count = (int(v) for v in self._recv_words(3))
         return status, cycles, count
 
+    def layer_prune(self, struct: int, *, seed_y: int = 2,
+                    coords: tuple[int, int, int] | None = None,
+                    scratch: int = 7, boundary: bool = False) -> dict:
+        """LNH BFS reachability pruning on one layer.
+
+        Keeps voxels reachable (6-connected) from seeds with world ``y <=
+        seed_y`` (and optionally from voxels touching a chunk boundary) and
+        deletes the rest.  With ``coords`` only that chunk is pruned; without
+        it the whole structure is traversed, so components can connect across
+        chunk boundaries present in the layer.  ``scratch`` (default struct 7)
+        is used as the LNH BFS frontier and is left empty.
+        """
+        single = coords is not None
+        cx, cy, cz = (int(v) for v in coords) if single else (0, 0, 0)
+        flags = (1 if single else 0) | (2 if boundary else 0)
+        self._start("layer_prune")
+        self._send_words([MAGIC, int(struct), int(scratch), cx, cy, cz,
+                          int(seed_y), flags])
+        self._finish()
+        status = int(self._recv_words(1)[0])
+        if status != 0:
+            raise KernelError(f"layer_prune failed with status {status}")
+        cycles, total, kept, pruned, seeds, searches, inserts = (
+            int(v) for v in self._recv_words(7))
+        return {"cycles": cycles, "total": total, "kept": kept,
+                "pruned": pruned, "seeds": seeds, "searches": searches,
+                "inserts": inserts}
+
     def layer_extract(self, struct: int, cx: int, cy: int, cz: int
                       ) -> tuple[int, int, np.ndarray]:
         """Extract one 16^3 chunk from a layer via ordered LNH traversal."""

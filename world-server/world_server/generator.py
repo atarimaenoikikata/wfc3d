@@ -9,6 +9,8 @@ Modes:
                   by hardware CSG (4096-byte voxel payloads stored).
   ``primitives``  LNH-only ablation: no WFC and no canopy, integer primitives
                   emitted on the GPC and composed by hardware CSG.
+  ``pruned``      ``primitives`` plus the LNH BFS reachability pass: floating
+                  debris disconnected from the ground is deleted from FINAL.
 """
 from __future__ import annotations
 
@@ -36,7 +38,7 @@ class GpcGenerator:
 
     def _setup(self, tileset, *, seed: int, field: str, field_args: dict,
                attempts: int, lnh_chunks: int, mode: str) -> None:
-        if mode not in ("wfc", "hybrid", "primitives"):
+        if mode not in ("wfc", "hybrid", "primitives", "pruned"):
             raise ValueError(f"unknown mode {mode!r}")
         self.tileset = tileset
         self.mode = mode
@@ -121,6 +123,10 @@ class GpcGenerator:
         out["csg_cycles"] = int(meta.get("csg_cycles", 0))
         out["csg_steps"] = int(len(self.layers.csg_steps)
                                if self.layers is not None else 0)
+        if "prune_cycles" in meta:
+            out["prune_cycles"] = int(meta.get("prune_cycles", 0))
+            out["pruned"] = int(meta.get("pruned", 0))
+            out["kept"] = int(meta.get("kept", 0))
         return out
 
     def close(self) -> None:

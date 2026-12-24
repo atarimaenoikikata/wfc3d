@@ -417,13 +417,77 @@ out_l = export_html(prim, coords, ROOT / "results" / "lnh_csg.html",
 print("записано:", out_l, f"({out_l.stat().st_size/1024:.0f} КБ)")
 
 # %% [markdown]
-# ## 12. Что получилось и чего не хватает
+# ## 12. LNH BFS: достижимость и чистка парящих обломков
+#
+# После аппаратного CSG в `FINAL` могут остаться компоненты, не связанные с
+# землёй (в режиме `primitives` это маленькие парящие камни). Ядро умеет
+# выполнять BFS прямо по разреженным ключам LNH:
+#
+# * `FINAL` нормализуется в структуру, построенную `INS` (поиск по результату
+#   set-операций на этой прошивке ненадёжен), и хранит флаг посещения в
+#   старшем бите значения;
+# * `SCRATCH` служит очередью-фронтиром (`FST`/`DEL`/`INS`);
+# * соседи получаются арифметикой ключа: `ly ±1`, `lz ±16`, `lx ±256`, а при
+#   выходе локальной координаты за 0..15 — переход в соседний чанк;
+# * seed-воксели — земля/опоры (`world y <= seed_y`), а при поточном режиме
+#   одного чанка дополнительно его граничные воксели (чтобы части конструкций,
+#   пересекающих границу чанка, не удалялись);
+# * недостижимые ключи удаляются `DEL`.
+#
+# Эталон на NumPy/Python (`reference_reachable`) повторяет те же правила
+# 6-связности; ниже сверяем с ним все чанки области.
+
+# %%
+from wfc3d.layers import reference_reachable
+
+raw_prim = LayeredWorld(kernel, tileset, seed=SEED, mode="primitives")
+raw_prim.generate_region(coords)
+raw_vox = {c: raw_prim.voxels(c).copy() for c in coords}
+
+pruned = LayeredWorld(kernel, tileset, seed=SEED, mode="pruned")
+pruned.generate_region(coords)
+ref_mask = reference_reachable(raw_vox, seed_y=2, boundary=True)
+bfs_match = all(
+    np.array_equal(pruned.voxels(c), np.where(ref_mask[c], raw_vox[c], 0))
+    for c in coords
+)
+raw_n = sum(int((v != 0).sum()) for v in raw_vox.values())
+pruned_n = sum(int((pruned.voxels(c) != 0).sum()) for c in coords)
+print("BFS == NumPy:", bfs_match)
+print("  prune:", pruned.prune_stats)
+print(f"  вокселей: {raw_n} -> {pruned_n} "
+      f"(удалено {raw_n - pruned_n} парящих)")
+print("  CSG:", [(s["name"], s["records"], s["cycles"]) for s in pruned.csg_steps])
+print("  слои:", pruned.layer_counts())
+
+fig, axes = plt.subplots(1, 2, figsize=(11, 5.2), facecolor="#0a0d12")
+for ax, w, title in ((axes[0], raw_prim, "primitives: CSG + парящие обломки"),
+                     (axes[1], pruned, "pruned: LNH BFS удалил недостижимое")):
+    ax.imshow(plot.iso_render(w, coords, size=420, yaw=-0.72, pitch=0.55),
+              interpolation="nearest")
+    ax.set_title(title, color="#9fc4e8", fontsize=10)
+    ax.set_xticks([]); ax.set_yticks([]); ax.set_facecolor("#0a0d12")
+fig.tight_layout()
+fig.savefig(ROOT / "results" / "lnh_bfs.png", dpi=110,
+            facecolor=fig.get_facecolor())
+plt.show()
+
+out_p = export_html(pruned, coords, ROOT / "results" / "lnh_bfs.html",
+                    title="LNH primitives + BFS pruning",
+                    subtitle=f"primitives, {len(coords)} chunks, LNH CSG + BFS reachability",
+                    eye=(8.0, 26.0, 8.0))
+print("записано:", out_p, f"({out_p.stat().st_size/1024:.0f} КБ)")
+
+# %% [markdown]
+# ## 13. Что получилось и чего не хватает
 #
 # **Работает:** бесконечный воксельный мир (все шесть направлений), WFC на GPC
 # (~0,3 с на чанк 16³ вокселей), настраиваемые образец/поле/seed, состояние мира
 # в LNH, разреженные слои вокселей в LNH с аппаратной композицией CSG
-# (`AND`/`OR`/`NOT`), режим без WFC/canopy, отрисовка на клиенте, автономный
-# HTML, бит-в-бит совпадение с CPU-эталоном.
+# (`AND`/`OR`/`NOT`), LNH BFS достижимости с чисткой парящих обломков
+# (`SEARCH`/`INS`/`DEL`/`FST`/`NEXT` по разреженным ключам), режимы без
+# WFC/canopy, отрисовка на клиенте, автономный HTML, бит-в-бит совпадение с
+# CPU-эталоном (включая BFS).
 #
 # **Ограничение швов.** У граничной ячейки нового чанка бывает 1, 2 или 3
 # внешние грани, и все они зафиксированы соседями, сгенерированными

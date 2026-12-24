@@ -635,6 +635,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                         text = await r.text()
                         self.assertIn('id="admin-mode"', text)
                         self.assertIn('value="primitives"', text)
+                        self.assertIn('value="pruned"', text)
                 admin = await connect(ws_url, "admin")
                 seen = await admin.wait_for(
                     lambda it: it[0] == "json" and it[1].get("type") == "welcome")
@@ -681,6 +682,27 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(chunks[0][1]), 4096)
                 self.assertEqual(service.store.get_payload((0, 0, 0)),
                                  chunks[0][1])
+
+                # Switch to pruned (primitives + LNH BFS debris pruning).
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": {"mode": "pruned"}})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertTrue(seen[-1][1]["ok"])
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertEqual(seen[-1][1]["world"]["mode"], "pruned")
+                self.assertEqual(gen.reconfigures[-1]["mode"], "pruned")
+                self.assertEqual(service.store.stats()["chunks"], 0)
+                self.assertEqual(service.lnh_stats()["mode"], "pruned")
+                await admin.send({"type": "camera", "chunk": [0, 0, 0]})
+                chunks, _ = await admin.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 1 and statuses
+                    and statuses[-1]["pending"] == 0)
+                self.assertEqual(len(chunks[0][1]), 4096)
+                st = service.lnh_stats()
+                self.assertEqual(st["prune_cycles"], 99)
+                self.assertEqual(st["pruned"], 7)
                 await admin.close()
 
     async def test_ephemeral_mode_never_touches_disk(self):
