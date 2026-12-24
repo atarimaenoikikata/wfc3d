@@ -160,6 +160,10 @@
         if (lnh.csg_cycles) {
           parts.push('CSG ' + Number(lnh.csg_cycles).toLocaleString() + ' cyc');
         }
+        if (lnh.prune_cycles !== undefined) {
+          parts.push('BFS ' + Number(lnh.prune_cycles || 0).toLocaleString() + ' cyc');
+          parts.push(Number(lnh.pruned || 0).toLocaleString() + ' pruned');
+        }
         set('stat-lnh', parts.join(' · '));
       } else {
         set('stat-lnh', (lnh.chunks ?? '—') + ' / ' + (lnh.limit ?? '—') +

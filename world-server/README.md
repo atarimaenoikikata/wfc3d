@@ -28,15 +28,21 @@ built:
   bit-identical to `wfc` for the same generation order and store the final
   4096-byte voxel payload.
 - `primitives` — the LNH-only ablation: **no WFC and no canopy**; tiny integer
-  primitives (ground slab, blobs, grass shell, carved tunnels, moss details)
-  are emitted on the GPC into LNH layers, composed by hardware CSG, and
-  extracted back.  This is the mode that shows what LNH alone contributes.
+  primitives (ground slab, rooted blobs, grass shell, carved tunnels, moss
+  details and small floating debris rocks) are emitted on the GPC into LNH
+  layers, composed by hardware CSG, and extracted back.  This is the mode that
+  shows what LNH alone contributes.
+- `pruned` — `primitives` plus an LNH BFS reachability pass (`layer_prune`):
+  FINAL is normalised in place, a frontier queue in SCRATCH grows from
+  ground/support seeds (and chunk-boundary seeds when streaming one chunk at a
+  time) using sparse key arithmetic, and unreachable floating debris is
+  deleted.  The stats panel shows BFS cycles and pruned voxel counts.
 
-All three modes stream arbitrary chunks on demand; layer modes clear the
-scratch structures 2–7 per chunk, so LNH memory stays bounded by one chunk
-(plus WFC seam domains in structure 1 for `hybrid`).  The mode is part of the
-world identity: switching modes resets the canonical store.  Existing
-`wfc` databases keep their legacy identity and resume unchanged.
+All modes stream arbitrary chunks on demand; layer modes clear the scratch
+structures 2–7 per chunk, so LNH memory stays bounded by one chunk (plus WFC
+seam domains in structure 1 for `hybrid`).  The mode is part of the world
+identity: switching modes resets the canonical store.  Existing `wfc`
+databases keep their legacy identity and resume unchanged.
 
 ```bash
 # Show the LNH-only primitives world in the browser:
@@ -44,7 +50,8 @@ WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   ./world-server/world-server-service start --allow-insecure --host 0.0.0.0 \
   --preset grove --field canopy --mode primitives
 
-# Or start normally and switch Mode to "hybrid" / "primitives" in the admin panel.
+# Or start normally and switch Mode to "hybrid" / "primitives" / "pruned"
+# in the admin panel.
 ```
 
 ## Run
@@ -183,7 +190,7 @@ shared world):
 |---|---|---|
 | `--preset` | `caves` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`, `grove`) |
 | `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `canopy`) |
-| `--mode` | `wfc` | generation mode (`wfc`, `hybrid`, `primitives`) |
+| `--mode` | `wfc` | generation mode (`wfc`, `hybrid`, `primitives`, `pruned`) |
 | `--seed` | `20260214` | world seed |
 | `--solidity` | `0.30` | density field solidity |
 | `--attempts` | `4` | attempts per seam-tolerance step |

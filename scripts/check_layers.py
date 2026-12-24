@@ -13,6 +13,7 @@ from wfc3d.gpc import Kernel
 from wfc3d.tileset import get as get_tileset
 from wfc3d.layers import (
     LayeredWorld, S_BASE, S_TOP, S_CARVE, S_DETAIL, S_FINAL,
+    reference_reachable, reference_reachable_chunk,
 )
 from wfc3d.world import chunks_around
 
@@ -105,6 +106,106 @@ def main() -> int:
             fails += 1
 
         print("layer counts:", lp.layer_counts(), flush=True)
+
+        # 5. LNH BFS reachability: keep ground + connected pillar, prune a
+        #    disconnected floating blob.  Compare with the NumPy reference.
+        k.layer_clear(0)
+        vox = np.zeros((16, 16, 16), np.uint8)
+        vox[:, 0:2, :] = 1                  # ground slab y=0..1
+        vox[4, 2:6, 4] = 2                  # pillar connected to ground
+        vox[10:12, 8:10, 10:12] = 3         # floating debris
+        st, loaded = k.layer_load(S_FINAL, 0, 0, 0, vox)
+        ref_mask = reference_reachable_chunk(vox, (0, 0, 0), seed_y=1)
+        ref_vox = np.where(ref_mask, vox, 0)
+        p = k.layer_prune(S_FINAL, seed_y=1, coords=(0, 0, 0))
+        _, found, got = k.layer_extract(S_FINAL, 0, 0, 0)
+        bfs_ok = (st == 0 and np.array_equal(got, ref_vox)
+                  and p["kept"] == int((ref_vox != 0).sum())
+                  and p["pruned"] == int(((vox != 0) & ~ref_mask).sum())
+                  and got[4, 5, 4] == 2 and got[10, 8, 10] == 0)
+        print(f"LNH BFS single chunk: match={bfs_ok} kept={p['kept']} "
+              f"pruned={p['pruned']} seeds={p['seeds']} "
+              f"cycles={p['cycles']} searches={p['searches']} "
+              f"inserts={p['inserts']}", flush=True)
+        if not bfs_ok:
+            fails += 1
+
+        # 6. Cross-chunk reachability via chunk-boundary key arithmetic, and
+        #    the boundary-seed option for streaming a single chunk.
+        a = np.zeros((16, 16, 16), np.uint8)
+        a[:, 0:2, :] = 1
+        a[15, 1:3, 3] = 2                   # bridge leaves chunk 0 at x=15
+        b = np.zeros((16, 16, 16), np.uint8)
+        b[0, 2:9, 3] = 2                    # ... and enters chunk 1 at x=0
+        b[8, 8, 8] = 3                      # floating debris in chunk 1
+        chunks = {(0, 0, 0): a, (1, 0, 0): b}
+        k.layer_clear(0)
+        for c, v in chunks.items():
+            k.layer_load(S_FINAL, *c, v)
+        ref = reference_reachable(chunks, seed_y=1)
+        p = k.layer_prune(S_FINAL, seed_y=1)
+        _, _, ga = k.layer_extract(S_FINAL, 0, 0, 0)
+        _, _, gb = k.layer_extract(S_FINAL, 1, 0, 0)
+        cross_ok = (np.array_equal(ga, np.where(ref[(0, 0, 0)], a, 0))
+                    and np.array_equal(gb, np.where(ref[(1, 0, 0)], b, 0))
+                    and gb[0, 8, 3] == 2 and gb[8, 8, 8] == 0)
+        print(f"LNH BFS cross-chunk: match={cross_ok} kept={p['kept']} "
+              f"pruned={p['pruned']}", flush=True)
+        if not cross_ok:
+            fails += 1
+
+        k.layer_clear(0)
+        for c, v in chunks.items():
+            k.layer_load(S_FINAL, *c, v)
+        p = k.layer_prune(S_FINAL, seed_y=1, coords=(1, 0, 0), boundary=True)
+        _, _, ga = k.layer_extract(S_FINAL, 0, 0, 0)
+        _, _, gb = k.layer_extract(S_FINAL, 1, 0, 0)
+        ref_b = reference_reachable(
+            chunks, seed_y=1, boundary=True)[(1, 0, 0)]
+        # Chunk 0 must stay untouched when pruning chunk 1 only.
+        bound_ok = (np.array_equal(ga, a)
+                    and np.array_equal(gb, np.where(ref_b, b, 0))
+                    and gb[8, 8, 8] == 0 and gb[0, 8, 3] == 2)
+        print(f"LNH BFS single-chunk boundary seeds: match={bound_ok} "
+              f"kept={p['kept']} pruned={p['pruned']}", flush=True)
+        if not bound_ok:
+            fails += 1
+
+        # 7. LayeredWorld external mode: upload FINAL and call prune_layer().
+        k.layer_clear(0)
+        lw_ext = LayeredWorld(k, ts, mode="external", prune_seed_y=1)
+        lw_ext.load_layer(S_FINAL, (0, 0, 0), vox)
+        pe = lw_ext.prune_layer()
+        ext_ok = (np.array_equal(lw_ext.voxels((0, 0, 0)), ref_vox)
+                  and lw_ext.layer_counts()["scratch"] == 0
+                  and pe["kept"] == int((ref_vox != 0).sum())
+                  and pe["pruned"] == int(((vox != 0) & ~ref_mask).sum()))
+        print(f"LayeredWorld external prune: match={ext_ok} "
+              f"kept={pe['kept']} pruned={pe['pruned']}", flush=True)
+        if not ext_ok:
+            fails += 1
+
+        # 8. Primitives + LNH BFS mode: floating debris is removed while the
+        #    grounded blobs/roots/moss survive (matches the NumPy reference).
+        raw_p = LayeredWorld(k, ts, seed=seed, mode="primitives")
+        raw_p.generate_region([(0, 1, 0)])
+        raw_v = raw_p.voxels((0, 1, 0)).copy()
+        pr_p = LayeredWorld(k, ts, seed=seed, mode="pruned")
+        pr_p.generate_region([(0, 1, 0)])
+        pr_v = pr_p.voxels((0, 1, 0)).copy()
+        ref_pr = reference_reachable({(0, 1, 0): raw_v}, seed_y=2,
+                                     boundary=True)[(0, 1, 0)]
+        exp_pr = np.where(ref_pr, raw_v, 0)
+        pr_ok = (np.array_equal(pr_v, exp_pr)
+                 and int((raw_v != 0).sum()) > int((pr_v != 0).sum())
+                 and int(raw_v[6, 11, 6]) != 0
+                 and int(pr_v[6, 11, 6]) == 0)  # debris at world (6,27,6)
+        print(f"primitives + LNH BFS pruning: match={pr_ok} "
+              f"raw={int((raw_v != 0).sum())} kept={int((pr_v != 0).sum())} "
+              f"pruned={int(((raw_v != 0) & ~ref_pr).sum())}", flush=True)
+        if not pr_ok:
+            fails += 1
+
         print("OK" if fails == 0 else f"{fails} failure(s)", flush=True)
         return 1 if fails else 0
     finally:

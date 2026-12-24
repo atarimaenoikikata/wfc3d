@@ -316,6 +316,44 @@ void layer_csg() {
     mq_send(layers::count_records(R));
 }
 
+// LNH BFS reachability pruning on a layer (normally FINAL, struct 6).
+// Request: MAGIC, str, scratch, cx, cy, cz, seed_y, flags
+//   flags bit0 = restrict to the chunk (cx,cy,cz)
+//   flags bit1 = also seed voxels touching a chunk boundary
+// Reply: status, cycles, total, kept, pruned, seeds, searches, inserts
+void layer_prune() {
+    wire::read(8);
+    if (wire::words[0] != MAGIC) { mq_send(3); return; }
+    const uint64_t str = wire::words[1];
+    const uint64_t scratch = wire::words[2];
+    if (str < 2 || str > 7 || scratch < 2 || scratch > 7 || str == scratch) {
+        mq_send(3);
+        return;
+    }
+    const int64_t cx = wire::i32(3), cy = wire::i32(4), cz = wire::i32(5);
+    const int64_t seed_y = wire::i32(6);
+    const uint64_t flags = wire::words[7];
+    const bool single_chunk = (flags & 1ull) != 0;
+    const bool boundary_seeds = (flags & 2ull) != 0;
+    layers::PruneStats st;
+    const uint64_t t0 = TSC;
+    const bool ok = layers::prune_reachable(
+        str, scratch, single_chunk, cx, cy, cz, seed_y, boundary_seeds, st);
+    const uint64_t t1 = TSC;
+    if (!ok) {
+        mq_send(4u);
+        return;
+    }
+    mq_send(0u);
+    mq_send(t1 - t0);
+    mq_send(st.total);
+    mq_send(st.kept);
+    mq_send(st.pruned);
+    mq_send(st.seeds);
+    mq_send(st.searches);
+    mq_send(st.inserts);
+}
+
 // Stream one chunk of a layer back to the host (512 words = 4096 materials).
 void layer_extract() {
     wire::read(5);
@@ -378,6 +416,7 @@ int main() {
         if (event_source == __event__(layer_emit_primitives)) layer_emit_primitives();
         if (event_source == __event__(layer_load)) layer_load();
         if (event_source == __event__(layer_csg)) layer_csg();
+        if (event_source == __event__(layer_prune)) layer_prune();
         if (event_source == __event__(layer_extract)) layer_extract();
         if (event_source == __event__(layer_clear)) layer_clear();
         if (event_source == __event__(layer_stats)) layer_stats();

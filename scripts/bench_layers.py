@@ -54,6 +54,14 @@ def main() -> int:
                 print(f"  csg {s['name']:14s} records={s['records']:>7d} "
                       f"cycles={s['cycles']:>10d} "
                       f"({s['cycles']/145e6*1e3:.2f} ms @145MHz)", flush=True)
+            if lw.prune_stats:
+                p = lw.prune_stats
+                print(f"  prune: total={p['total']} kept={p['kept']} "
+                      f"pruned={p['pruned']} seeds={p['seeds']} "
+                      f"cycles={p['cycles']} "
+                      f"({p['cycles']/145e6*1e3:.2f} ms @145MHz) "
+                      f"searches={p['searches']} inserts={p['inserts']}",
+                      flush=True)
             print("  counts:", lw.layer_counts(), flush=True)
         return 0
     finally:

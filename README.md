@@ -72,17 +72,26 @@ proj/
 `FINAL`, `SCRATCH`. Ключ — чанк + локальный индекс `16³` с вертикальным
 столбцом в младших битах; значение — материал. Композиция слоёв выполняется
 аппаратными операциями над множествами ключей `AND`/`OR`/`NOT`; извлечение
-чанка — обходом B+дерева. Есть три режима:
+чанка — обходом B+дерева. Режимы:
 
 * `hybrid` — WFC + canopy материализуются в слои (результат совпадает с
   обычным миром бит в бит);
 * `primitives` — WFC и canopy выключены, GPC рисует простые целочисленные
-  примитивы, а всё остальное делает LNH (демонстрация «только LNH»);
+  примитивы (земля, связанные корнями шары, мох, туннели и парящие обломки),
+  а всё остальное делает LNH (демонстрация «только LNH»);
+* `pruned` — то же, что `primitives`, плюс LNH BFS достижимости: обход
+  разреженных ключей `FINAL` от земли/опор (и, при поточном режиме, от границ
+  чанка) с очередью-фронтиром в `SCRATCH`; недостижимые парящие обломки
+  удаляются. Соседи считаются арифметикой ключа (`ly ±1`, `lz ±16`, `lx ±256`
+  и переходы через границы чанков); используются `SEARCH`, `INS`, `DEL`,
+  `FST`, `NEXT`. Есть NumPy-эталон `reference_reachable`;
 * `external` — слои загружает хост (`layer_load`), ядро только хранит,
-  компонует и извлекает.
+  компонует, при необходимости чистит BFS и извлекает.
 
-Проверка: `python3 scripts/check_layers.py grove 20260214`, бенчмарк:
-`python3 scripts/bench_layers.py primitives 1`.
+Проверка: `python3 scripts/check_layers.py grove 20260214` (включая
+бит-в-бит сверку BFS с NumPy на одном чанке, через границу чанков и с
+граничными seed-вокселями), бенчмарк:
+`python3 scripts/bench_layers.py primitives 1` (или `pruned 1`).
 
 ## Запуск
 
@@ -124,13 +133,18 @@ WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
 WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   python3 world-server/server.py --allow-insecure --preset grove --field canopy \
   --mode primitives
+# то же + LNH BFS-чистка парящих обломков
+WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+  python3 world-server/server.py --allow-insecure --preset grove --field canopy \
+  --mode pruned
 ```
 
-В браузере режим выбирается флагом `--mode` (`wfc`, `hybrid`, `primitives`)
-или переключателем **Mode** в админ-панели (смена режима сбрасывает мир).
-`hybrid` собирает WFC + canopy слоями LNH и аппаратным CSG, `primitives` —
-абляция без WFC/canopy, где всё делает LNH; в панели статистики видны
-режим, число записей слоёв и такты CSG.
+В браузере режим выбирается флагом `--mode` (`wfc`, `hybrid`, `primitives`,
+`pruned`) или переключателем **Mode** в админ-панели (смена режима сбрасывает
+мир). `hybrid` собирает WFC + canopy слоями LNH и аппаратным CSG,
+`primitives` — абляция без WFC/canopy, где всё делает LNH, `pruned` добавляет
+к ней LNH BFS и удаляет парящие обломки; в панели статистики видны режим,
+число записей слоёв, такты CSG и BFS, число удалённых вокселей.
 
 ## Использование как библиотеки
 
