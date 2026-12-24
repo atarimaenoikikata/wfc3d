@@ -104,6 +104,10 @@ impl Lnh {
         (((self.key_hi as u128) << 64) | self.key_lo as u128) & KEY_MASK
     }
 
+    fn grls_key(&self) -> u128 {
+        (((self.grls_hi as u128) << 64) | self.val_or_grls_lo as u128) & KEY_MASK
+    }
+
     fn status_word(&self) -> u64 {
         let mut s = BASE_STATUS;
         if self.last_error {
@@ -138,6 +142,7 @@ impl Lnh {
         let op_raw = ((cmd >> LNH_CMD_SHIFT) & 0x7f) as u8;
         let op = op_raw & 0x1f;
         let is_queue = (op_raw & 0x20) != 0;
+        let reset_queue = (op_raw & 0x40) != 0;
         let key_mreg = ((cmd >> MBOX_KEY_SHIFT) & 0x7) as usize;
         let val_mreg = ((cmd >> MBOX_VAL_SHIFT) & 0x7) as usize;
         let st_mreg = ((cmd >> MBOX_ST_SHIFT) & 0x7) as usize;
@@ -145,6 +150,14 @@ impl Lnh {
 
         let key = self.current_key();
         let value = self.val_or_grls_lo;
+
+        if reset_queue {
+            // `*R` / `*QR` variants reset the queued result state before
+            // executing the command.
+            self.queue_key = 0;
+            self.queue_value = 0;
+            self.queue_status = BASE_STATUS;
+        }
 
         let mut ok = true;
         let mut res_key = 0u128;
@@ -170,7 +183,9 @@ impl Lnh {
             OP_DELSTR => {
                 self.structs[str_idx].clear();
             }
-            OP_SQUIZ => {}
+            OP_SQUIZ => {
+                // Compaction is a no-op for the BTreeMap model.
+            }
             OP_SEARCH => {
                 if let Some(v) = self.structs[str_idx].get(&key) {
                     res_key = key;
@@ -273,9 +288,58 @@ impl Lnh {
                 }
             }
             OP_LSEQ | OP_LS | OP_GREQ | OP_GR | OP_GRLS => {
-                // Range helpers are not used by the WFC kernel; keep the
-                // command interface responsive and report success.
-                let _ = self.grls_hi;
+                // Command layout from lnh64.c:
+                //   str = (A << lnh_s) | R
+                // with lnh_s = 3, so A is in bits 3..5 and R is str_idx.
+                let a = ((cmd >> 3) & 0x7) as usize;
+                if a >= 8 || str_idx >= 8 {
+                    ok = false;
+                } else {
+                    // Snapshot the source so R == A is safe.
+                    let src = self.structs[a].clone();
+                    let mut out = BTreeMap::new();
+                    match op {
+                        OP_LSEQ => {
+                            for (k, v) in src.range(..=key) {
+                                out.insert(*k, *v);
+                            }
+                        }
+                        OP_LS => {
+                            for (k, v) in src.range(..key) {
+                                out.insert(*k, *v);
+                            }
+                        }
+                        OP_GREQ => {
+                            for (k, v) in src.range(key..) {
+                                out.insert(*k, *v);
+                            }
+                        }
+                        OP_GR => {
+                            for (k, v) in src.range((
+                                std::ops::Bound::Excluded(key),
+                                std::ops::Bound::Unbounded,
+                            )) {
+                                out.insert(*k, *v);
+                            }
+                        }
+                        OP_GRLS => {
+                            // GRLS keeps first_bound < key < second_bound.
+                            let upper = self.grls_key();
+                            if key < upper {
+                                for (k, v) in src.range((
+                                    std::ops::Bound::Excluded(key),
+                                    std::ops::Bound::Excluded(upper),
+                                )) {
+                                    out.insert(*k, *v);
+                                }
+                            }
+                        }
+                        _ => unreachable!(),
+                    }
+                    self.structs[str_idx] = out;
+                    self.cardinality = self.structs[str_idx].len() as u64;
+                    extra_cardinality = Some(self.cardinality);
+                }
             }
             _ => {
                 ok = false;
@@ -352,8 +416,18 @@ impl Lnh {
             0x18 => self.grls_hi = value,
             0x20 => self.execute(value),
             0x28 => {
-                // LNH_CNTL: RESET_TSC is bit 52; RESET_GPN/RESET_SPU bits
-                // are harmless for our model.
+                // LNH_CNTL: bits 32..39 are RESET_MAILBOX_0..7.
+                let reset_mbox = ((value >> MBOX_VFLAG_BASE) & 0xff) as u8;
+                if reset_mbox != 0 {
+                    for id in 0..8 {
+                        if reset_mbox & (1 << id) != 0 {
+                            self.mailbox[id] = [0, 0];
+                            self.mailbox_valid &= !(1 << id);
+                        }
+                    }
+                }
+                // RESET_TSC is bit 52; RESET_GPN/RESET_SPU bits are harmless
+                // for our model.
                 if value & (1 << 52) != 0 {
                     self.tsc = 0;
                 }

@@ -19,6 +19,7 @@ edu06-message-processor-range
 edu07-range-iterator
 edu08-long-key-iterator
 edu09-json-long-key
+sw-kernel-lib-tests
 "
 
 for d in $EXAMPLES; do
@@ -28,7 +29,7 @@ for d in $EXAMPLES; do
         -o "$OUT/$d"
 done
 
-for d in edu01-gpc-hello edu02-key-fields edu03-btree-range edu04-message-processor edu09-json-long-key; do
+for d in edu01-gpc-hello edu02-key-fields edu03-btree-range edu04-message-processor edu09-json-long-key sw-kernel-lib-tests; do
     echo "== $d"
     LD_LIBRARY_PATH="$LIBDIR" "$OUT/$d" fixtures/"$d"/sw_kernel.rawbinary
 done
