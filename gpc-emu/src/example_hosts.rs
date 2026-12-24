@@ -19,6 +19,7 @@ pub const EXAMPLES: &[&str] = &[
     "edu07-range-iterator",
     "edu08-long-key-iterator",
     "edu09-json-long-key",
+    "sw-kernel-lib-tests",
 ];
 
 pub fn fixture_root() -> PathBuf {
@@ -56,6 +57,7 @@ pub fn run_example(name: &str) -> Result<Vec<String>, String> {
         "edu07-range-iterator" | "edu07" => edu07(),
         "edu08-long-key-iterator" | "edu08" => edu08(),
         "edu09-json-long-key" | "edu09" => edu09(),
+        "sw-kernel-lib-tests" => sw_kernel_lib_tests(),
         _ => Err(format!("unknown example: {name}")),
     }
 }
@@ -357,4 +359,18 @@ fn edu09() -> Result<Vec<String>, String> {
     Ok(vec![
         "edu09: insert/duplicate/lookup/byte-identity/invalid PASS".into(),
     ])
+}
+
+fn sw_kernel_lib_tests() -> Result<Vec<String>, String> {
+    let name = "sw-kernel-lib-tests";
+    let emu = Emulator::new();
+    emu.load_swk_file(fixture(name, "sw_kernel.rawbinary"))
+        .map_err(|e| format!("{name}: load_swk: {e}"))?;
+    emu.start(1)?;
+    let failure = emu.recv_word();
+    emu.finish()?;
+    if failure != 0 {
+        return Err(format!("LNH: FAIL, stage={failure}"));
+    }
+    Ok(vec!["LNH: PASS".into()])
 }

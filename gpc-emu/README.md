@@ -114,7 +114,8 @@ g++ -std=gnu++20 -O2 -Icpp/include fixtures/edu01-gpc-hello/host_main.cpp \
 ```
 
 Run the end-to-end shim test (compiles and executes the unmodified example
-`host_main.cpp` binaries plus a C ABI smoke test):
+`host_main.cpp` binaries, the official `sw-kernel-lib/tests` kernel, plus a
+C ABI smoke test):
 
 ```bash
 make test-shim
@@ -125,10 +126,11 @@ Building the C++ shim requires `g++`, `linux-headers` and `make` (on Alpine:
 
 ## Limitations / next steps
 
-- The LNH set operations `POR`, `PAND` and `PNOT` are implemented on the
-  ordered key maps (A-precedence on overlapping keys, matching the kernel's
-  layer CSG); range helpers (`LSEQ`, `LS`, `GREQ`, `GR`, `GRLS`) are still
-  accepted as stubs.
+- The LNH set operations `POR`, `PAND`, `PNOT` and range cuts `LSEQ`, `LS`,
+  `GREQ`, `GR`, `GRLS` are implemented on the ordered key maps (A-precedence on
+  overlapping keys; `GRLS` keeps `KEY2LNH < key < GRLSKEY2LNH`). Queue-reset
+  (`*R`/`*QR`) and mailbox-reset control bits are modelled; `SQUIZ` is a no-op
+  because the `BTreeMap` model needs no compaction.
 - Exact LNH capacity limits, queue credits and hardware timing are not modelled.
   `TSC`/`CSC` simply count guest instructions.
 - The CUSE device frontend is **not included**; the `liblnh64.so` shim is the
