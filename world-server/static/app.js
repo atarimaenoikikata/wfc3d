@@ -220,6 +220,9 @@
         case 'world_update': {
           if (msg.world && typeof msg.world === 'object') {
             world = msg.world;
+            if (msg.env && typeof msg.env === 'object' && viewer) {
+              try { viewer.setEnvironment(msg.env); } catch (_) {}
+            }
             call('setWorld', world);
             call('setAdmin', isAdmin, world);
           }

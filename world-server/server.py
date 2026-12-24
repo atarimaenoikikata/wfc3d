@@ -124,8 +124,9 @@ def parse_args(argv=None):
     ap.add_argument("--attempts", type=int, default=None,
                     help="attempts per seam-tolerance step (default: stored world, else 4)")
     ap.add_argument("--view-radius", type=float, default=None,
-                    help="spherical chunk radius around each camera; fractional "
-                         "values allowed (default: stored, else 1 = 7 chunks)")
+                    help="spherical chunk radius around each camera (0..12); "
+                         "fractional values allowed (default: stored, else "
+                         "1 = 7 chunks)")
     ap.add_argument("--memory-chunks", type=int, default=None,
                     help="hot chunk payloads kept in server RAM (default: stored, else 2000)")
     ap.add_argument("--lnh-chunks", type=int, default=None,

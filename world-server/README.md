@@ -187,7 +187,7 @@ shared world):
 | `--seed` | `20260214` | world seed |
 | `--solidity` | `0.30` | density field solidity |
 | `--attempts` | `4` | attempts per seam-tolerance step |
-| `--view-radius` | `1` | spherical chunk radius around each camera; fractional values allowed (0 = 1 chunk, 1 = 7, 1.5 = 19, 1.75 = 27) |
+| `--view-radius` | `1` | spherical chunk radius around each camera, `0..12`; fractional values allowed (0 = 1 chunk, 1 = 7, 1.5 = 19, 1.75 = 27) |
 | `--memory-chunks` | `2000` | hot voxel payloads kept in server RAM |
 | `--lnh-chunks` | `2000` | chunks kept in GPC LNH as seam constraints (notebook value) |
 | `--db` | `world-server/data/world.sqlite3` | SQLite canonical store |
@@ -232,7 +232,10 @@ wipe the DB and start fresh from the CLI flags/defaults, or use another
   fractional radii select intermediate shells), sends missing chunks and sends
   `remove` for chunks that left the sphere.  Chunks already in RAM/disk are
   sent immediately.  Only missing chunks are scheduled.  Changing
-  `view-radius` live updates every connected user's view in place.
+  `view-radius` live updates every connected user's view in place.  The
+  browser viewer's `drawDistance` and `fogFar` are expanded automatically when
+  the view radius exceeds the preset's default, so chunks out to the selected
+  radius are actually drawn.
 - **Round-robin scheduler.**  The single GPC worker handles one chunk at a
   time.  At each step the next session (cyclically after the last served one)
   contributes its nearest missing chunk.  Concurrent requests for the same

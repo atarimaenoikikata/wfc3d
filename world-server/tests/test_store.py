@@ -96,11 +96,13 @@ class StoreTests(unittest.TestCase):
         for bad in ({"field": "nope"}, {"preset": "nope"}, {"mode": "nope"},
                     {"mode": 1}, {"seed": -1},
                     {"seed": True}, {"solidity": 2}, {"attempts": 0},
-                    {"view_radius": 7}, {"view_radius": -0.1},
+                    {"view_radius": 13}, {"view_radius": -0.1},
                     {"view_radius": True}, {"view_radius": float("nan")},
                     {"memory_chunks": 0}, {"nope": 1}):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 apply_patch(cfg, bad)
+        big_view = apply_patch(cfg, {"view_radius": 12})
+        self.assertEqual(big_view.view_radius, 12.0)
         new_mode = apply_patch(cfg, {"mode": "primitives"})
         self.assertEqual(new_mode.mode, "primitives")
         self.assertEqual(new_mode.world_identity()["mode"], "primitives")
@@ -208,6 +210,18 @@ class StoreTests(unittest.TestCase):
         })
         with self.assertRaises(ValueError):
             chunks_in_view((0, 0, 0), -1)
+
+    def test_view_env_expands_with_radius(self):
+        from world_server.hub import WorldHub
+        base = {"drawDistance": 9, "fogFar": 72.0, "voxelScale": 0.5}
+        same = WorldHub._env_for_view(base, 3)
+        self.assertEqual(same["drawDistance"], 9)
+        self.assertEqual(same["fogFar"], 72.0)
+        far = WorldHub._env_for_view(base, 10)
+        self.assertEqual(far["drawDistance"], 12.0)
+        self.assertEqual(far["fogFar"], 12.0 * 16.0 * 0.5)
+        self.assertEqual(base["drawDistance"], 9)
+        self.assertEqual(base["fogFar"], 72.0)
 
     def test_layer_payload_roundtrip_and_stats(self):
         with tempfile.TemporaryDirectory() as td:

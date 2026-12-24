@@ -9,6 +9,7 @@ from pathlib import Path
 # persisted in the SQLite store so a restart without world flags resumes the
 # world the admin configured.
 WORLD_MODES = ("wfc", "hybrid", "primitives")
+MAX_VIEW_RADIUS = 12.0
 WORLD_DEFAULTS = {
     "preset": "caves",
     "field": "caverns",
@@ -133,8 +134,9 @@ class Config:
         if self.admin_password and self.admin_password == self.password:
             raise ValueError("the admin password must differ from the user password")
         if (not math.isfinite(self.view_radius)
-                or self.view_radius < 0 or self.view_radius > 6):
-            raise ValueError("view_radius must be a number between 0 and 6")
+                or self.view_radius < 0 or self.view_radius > MAX_VIEW_RADIUS):
+            raise ValueError(
+                f"view_radius must be a number between 0 and {MAX_VIEW_RADIUS:g}")
         if self.memory_chunks < 1:
             raise ValueError("memory_chunks must be at least 1")
         if self.lnh_chunks < 1:
