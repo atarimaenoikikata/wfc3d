@@ -233,6 +233,16 @@
     setVal('admin-seed', world.seed);
     setVal('admin-solidity', world.solidity);
     setVal('admin-attempts', world.attempts);
+    syncGenModeFields();
+  }
+  function syncGenModeFields() {
+    const showWfc = WFCApp.modeUsesWfc($('admin-mode').value);
+    for (const el of genForm.querySelectorAll('[data-wfc-only]')) {
+      el.classList.toggle('hidden', !showWfc);
+      if ('disabled' in el) el.disabled = !showWfc;
+    }
+    const note = $('gen-mode-note');
+    if (note) note.classList.toggle('hidden', showWfc);
   }
   function genModalOpen() {
     return !genModal.classList.contains('hidden');
@@ -257,14 +267,15 @@
   }
   function readGenSettings() {
     const num = (id) => Number($(id).value);
-    return {
-      preset: $('admin-preset').value,
-      field: $('admin-field').value,
-      mode: $('admin-mode').value,
-      seed: num('admin-seed'),
-      solidity: num('admin-solidity'),
-      attempts: num('admin-attempts'),
-    };
+    const mode = $('admin-mode').value;
+    const settings = { preset: $('admin-preset').value, mode };
+    if (WFCApp.modeUsesWfc(mode)) {
+      settings.field = $('admin-field').value;
+      settings.seed = num('admin-seed');
+      settings.solidity = num('admin-solidity');
+      settings.attempts = num('admin-attempts');
+    }
+    return settings;
   }
   function readLiveSettings() {
     const num = (id) => Number($(id).value);
@@ -289,6 +300,7 @@
   });
   genOpenBtn.addEventListener('click', openGenModal);
   genCancelBtn.addEventListener('click', cancelGenModal);
+  $('admin-mode').addEventListener('change', syncGenModeFields);
   genForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
     pendingAdminSource = 'gen';

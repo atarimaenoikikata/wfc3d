@@ -170,7 +170,10 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   generated chunks, caches and LNH contents are kept, and connected clients
   immediately add/remove chunks for the new view radius.
 - **World gen settings** — a button in the Admin panel opens a modal with
-  `preset`, `field`, `mode`, `seed`, `solidity` and `attempts`.  **Apply &
+  `preset`, `field`, `mode`, `seed`, `solidity` and `attempts`.  In
+  `primitives`/`pruned` modes the WFC-only fields (`field`, `seed`, `solidity`,
+  `attempts`) are hidden, disabled and omitted from the payload; `preset`
+  remains because it still selects the palette/atmosphere.  **Apply &
   Reset** always resets the world, even if no value changed (the database
   identity changes when generation settings differ; `preset`/`field` reload
   the tileset).  **Cancel** (also Escape/backdrop) discards edits and closes
