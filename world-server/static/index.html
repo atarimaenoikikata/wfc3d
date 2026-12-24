@@ -53,6 +53,33 @@
     <summary>Admin</summary>
     <form id="admin-form" autocomplete="off">
       <div class="admin-grid">
+        <label for="admin-view-radius">View radius</label>
+        <input id="admin-view-radius" type="number" step="0.1" min="0" max="12" required>
+        <label for="admin-memory">RAM chunks</label>
+        <input id="admin-memory" type="number" step="1" min="1" required>
+        <label for="admin-lnh">LNH chunks</label>
+        <input id="admin-lnh" type="number" step="1" min="1" required>
+      </div>
+      <div class="admin-actions">
+        <button id="admin-apply" type="submit">Apply settings</button>
+        <button id="admin-gen-open" type="button">World gen settings</button>
+        <button id="admin-reset" type="button">Reset world</button>
+        <button id="admin-shutdown" type="button" class="danger">Shut down server</button>
+      </div>
+      <p class="muted admin-hint">View radius, RAM chunks and LNH chunks apply live
+        without resetting the world. Preset, field, mode, seed, solidity and attempts
+        are in World gen settings and reset the world.</p>
+      <p id="admin-status" class="admin-status" role="status"></p>
+    </form>
+  </details>
+
+  <div id="gen-modal" class="modal hidden" role="dialog" aria-modal="true"
+       aria-labelledby="gen-modal-title" aria-describedby="gen-modal-desc">
+    <form id="gen-form" class="modal-card" autocomplete="off">
+      <h2 id="gen-modal-title">World generation settings</h2>
+      <p id="gen-modal-desc" class="muted">Changing these settings resets the world
+        for all users and deletes every generated chunk.</p>
+      <div class="admin-grid">
         <label for="admin-preset">Preset</label>
         <select id="admin-preset">
           <option value="caves">caves</option>
@@ -84,23 +111,14 @@
         <input id="admin-solidity" type="number" step="0.01" min="0" max="1" required>
         <label for="admin-attempts">Attempts</label>
         <input id="admin-attempts" type="number" step="1" min="1" max="32" required>
-        <label for="admin-view-radius">View radius</label>
-        <input id="admin-view-radius" type="number" step="0.1" min="0" max="12" required>
-        <label for="admin-memory">RAM chunks</label>
-        <input id="admin-memory" type="number" step="1" min="1" required>
-        <label for="admin-lnh">LNH chunks</label>
-        <input id="admin-lnh" type="number" step="1" min="1" required>
       </div>
-      <div class="admin-actions">
-        <button id="admin-apply" type="submit">Apply settings</button>
-        <button id="admin-reset" type="button">Reset world</button>
-        <button id="admin-shutdown" type="button" class="danger">Shut down server</button>
+      <div class="modal-actions">
+        <button id="gen-apply" type="submit">Apply &amp; Reset</button>
+        <button id="gen-cancel" type="button" class="secondary">Cancel</button>
       </div>
-      <p class="muted admin-hint">View radius, RAM chunks and LNH chunks apply live;
-        changing preset, field, mode, seed, solidity or attempts resets the world.</p>
-      <p id="admin-status" class="admin-status" role="status"></p>
+      <p id="gen-status" class="admin-status" role="status"></p>
     </form>
-  </details>
+  </div>
 
   <div id="toast" class="toast hidden" role="alert"></div>
 

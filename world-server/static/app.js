@@ -434,10 +434,11 @@
       closeSocket();
     }
 
-    function admin(action, settings) {
+    function admin(action, settings, options) {
       if (!socket || socket.readyState !== 1 || !authenticated || !isAdmin) return false;
       const msg = { type: 'admin', action };
       if (settings !== undefined) msg.settings = settings;
+      if (options && typeof options.reset === 'boolean') msg.reset = options.reset;
       try { socket.send(JSON.stringify(msg)); }
       catch (_) { return false; }
       return true;

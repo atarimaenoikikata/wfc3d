@@ -565,6 +565,71 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 await admin.close()
                 await user.close()
 
+    async def test_admin_set_settings_reset_flag(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, view_radius=0, stats_interval=0.05)
+            gen = FakeGenerator()
+            async with run_server(cfg, gen) as (_http, ws_url, app):
+                service = app[SERVICE_KEY]
+                admin = await connect(ws_url, "admin")
+                await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                await admin.send({"type": "camera", "chunk": [0, 0, 0]})
+                chunks, _ = await admin.collect_until(
+                    lambda chunks, statuses, last: len(chunks) == 1 and statuses
+                    and statuses[-1]["pending"] == 0)
+                self.assertEqual(len(chunks[0][1]), 4096)
+                self.assertEqual(service.store.stats()["chunks"], 1)
+                self.assertEqual(gen.reconfigures, [])
+
+                same_settings = {
+                    "preset": cfg.preset, "field": cfg.field, "mode": cfg.mode,
+                    "seed": cfg.seed, "solidity": cfg.solidity,
+                    "attempts": cfg.attempts,
+                }
+                # Unchanged world-generation settings without the reset flag
+                # keep the existing live path (no reset).
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": same_settings})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertTrue(seen[-1][1]["ok"])
+                self.assertIn("without resetting", seen[-1][1]["message"])
+                self.assertNotIn("welcome",
+                                 [d.get("type") for k, d in seen if k == "json"])
+                self.assertEqual(service.store.stats()["chunks"], 1)
+                self.assertEqual(gen.reconfigures, [])
+
+                # A non-boolean reset flag is rejected without touching the world.
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": same_settings, "reset": "yes"})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertFalse(seen[-1][1]["ok"])
+                self.assertIn("reset", seen[-1][1]["error"])
+                self.assertEqual(service.store.stats()["chunks"], 1)
+                self.assertEqual(gen.reconfigures, [])
+
+                # With "reset": true the same unchanged settings still reset the
+                # world, store, caches and LNH state.
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": same_settings, "reset": True})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertTrue(seen[-1][1]["ok"])
+                self.assertEqual(seen[-1][1]["message"],
+                                 "Settings applied; world reset.")
+                await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertEqual(service.store.stats()["chunks"], 0)
+                self.assertEqual(service.memory_stats()["chunks"], 0)
+                self.assertEqual(len(gen.reconfigures), 1)
+                rec = gen.reconfigures[-1]
+                self.assertEqual(rec["seed"], cfg.seed)
+                self.assertEqual(rec["field"], cfg.field)
+                self.assertEqual(rec["mode"], cfg.mode)
+                await admin.close()
+
     async def test_admin_settings_persist_across_restart(self):
         with tempfile.TemporaryDirectory() as td:
             cfg = make_config(td, view_radius=0, stats_interval=0.05)

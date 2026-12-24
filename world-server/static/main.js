@@ -14,6 +14,11 @@
   const adminPanel = $('admin-panel');
   const adminForm = $('admin-form');
   const adminStatus = $('admin-status');
+  const genModal = $('gen-modal');
+  const genForm = $('gen-form');
+  const genStatus = $('gen-status');
+  const genOpenBtn = $('admin-gen-open');
+  const genCancelBtn = $('gen-cancel');
   const connBadge = $('conn-badge');
   const worldTitle = $('world-title');
   const worldSub = $('world-sub');
@@ -24,6 +29,8 @@
 
   let viewer = null;
   let toastTimer = 0;
+  let currentWorld = null;
+  let pendingAdminSource = null;
 
   function fitView() {
     const h = window.innerHeight + 'px';
@@ -77,6 +84,7 @@
       else if (state === 'offline') disconnectBtn.classList.add('hidden');
     },
     setWorld(world) {
+      currentWorld = world;
       const mode = world.mode || 'wfc';
       worldTitle.textContent = world.preset + ' / ' + world.field + ' · ' + mode;
       const radius = Number(world.view_radius);
@@ -104,22 +112,35 @@
       adminPanel.classList.toggle('hidden', !isAdmin);
       if (!isAdmin) {
         adminStatus.textContent = '';
+        pendingAdminSource = null;
+        closeGenModal();
         return;
       }
       if (!world) return;
-      const setVal = (id, v) => { if (v !== undefined && v !== null) $(id).value = String(v); };
-      setVal('admin-preset', world.preset);
-      setVal('admin-field', world.field);
-      setVal('admin-mode', world.mode || 'wfc');
-      setVal('admin-seed', world.seed);
-      setVal('admin-solidity', world.solidity);
-      setVal('admin-attempts', world.attempts);
+      currentWorld = world;
       setVal('admin-view-radius', world.view_radius);
       setVal('admin-memory', world.memory_chunks);
       setVal('admin-lnh', world.lnh_chunks);
+      // Keep the generation modal synced with welcome/world_update unless the
+      // admin is currently editing it.
+      if (!genModalOpen()) populateGenForm(world);
     },
     showAdminResult(msg) {
       if (!msg) return;
+      const source = pendingAdminSource;
+      pendingAdminSource = null;
+      if (msg.action === 'set_settings' && source === 'gen') {
+        if (msg.ok) {
+          genStatus.textContent = '';
+          closeGenModal();
+          adminStatus.textContent = msg.message || 'Settings applied; world reset.';
+        } else if (genModalOpen()) {
+          genStatus.textContent = 'Error: ' + (msg.error || 'request failed');
+        } else {
+          adminStatus.textContent = 'Error: ' + (msg.error || 'request failed');
+        }
+        return;
+      }
       adminStatus.textContent = msg.ok
         ? (msg.message || 'Done.')
         : ('Error: ' + (msg.error || 'request failed'));
@@ -201,7 +222,40 @@
     passwordEl.focus();
   });
 
-  function readAdminSettings() {
+  function setVal(id, v) {
+    if (v !== undefined && v !== null) $(id).value = String(v);
+  }
+  function populateGenForm(world) {
+    if (!world) return;
+    setVal('admin-preset', world.preset);
+    setVal('admin-field', world.field);
+    setVal('admin-mode', world.mode || 'wfc');
+    setVal('admin-seed', world.seed);
+    setVal('admin-solidity', world.solidity);
+    setVal('admin-attempts', world.attempts);
+  }
+  function genModalOpen() {
+    return !genModal.classList.contains('hidden');
+  }
+  function closeGenModal() {
+    genModal.classList.add('hidden');
+    genStatus.textContent = '';
+  }
+  function openGenModal() {
+    populateGenForm(currentWorld);
+    genStatus.textContent = '';
+    genModal.classList.remove('hidden');
+    const first = $('admin-preset');
+    if (first) first.focus();
+  }
+  function cancelGenModal() {
+    if (!genModalOpen()) return;
+    // Discard unsaved edits and restore the current server values.
+    populateGenForm(currentWorld);
+    closeGenModal();
+    if (!adminPanel.classList.contains('hidden')) genOpenBtn.focus();
+  }
+  function readGenSettings() {
     const num = (id) => Number($(id).value);
     return {
       preset: $('admin-preset').value,
@@ -210,27 +264,60 @@
       seed: num('admin-seed'),
       solidity: num('admin-solidity'),
       attempts: num('admin-attempts'),
+    };
+  }
+  function readLiveSettings() {
+    const num = (id) => Number($(id).value);
+    return {
       view_radius: num('admin-view-radius'),
       memory_chunks: num('admin-memory'),
       lnh_chunks: num('admin-lnh'),
     };
   }
-  function adminFailed() {
-    adminStatus.textContent = 'Not connected as admin.';
+  function adminFailed(target) {
+    (target || adminStatus).textContent = 'Not connected as admin.';
   }
   adminForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
-    if (!controller.admin('set_settings', readAdminSettings())) { adminFailed(); return; }
+    pendingAdminSource = 'main';
+    if (!controller.admin('set_settings', readLiveSettings())) {
+      pendingAdminSource = null;
+      adminFailed();
+      return;
+    }
     adminStatus.textContent = 'Applying settings…';
+  });
+  genOpenBtn.addEventListener('click', openGenModal);
+  genCancelBtn.addEventListener('click', cancelGenModal);
+  genForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    pendingAdminSource = 'gen';
+    if (!controller.admin('set_settings', readGenSettings(), { reset: true })) {
+      pendingAdminSource = null;
+      adminFailed(genStatus);
+      return;
+    }
+    genStatus.textContent = 'Applying settings and resetting the world…';
+  });
+  genModal.addEventListener('click', (ev) => {
+    if (ev.target === genModal) cancelGenModal();
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && genModalOpen()) {
+      ev.preventDefault();
+      cancelGenModal();
+    }
   });
   $('admin-reset').addEventListener('click', () => {
     if (!window.confirm('Reset the world for all users? Every generated chunk will be deleted.')) return;
-    if (!controller.admin('reset_world')) { adminFailed(); return; }
+    pendingAdminSource = 'main';
+    if (!controller.admin('reset_world')) { pendingAdminSource = null; adminFailed(); return; }
     adminStatus.textContent = 'Resetting the world…';
   });
   $('admin-shutdown').addEventListener('click', () => {
     if (!window.confirm('Shut down the server process? All users will be disconnected.')) return;
-    if (!controller.admin('shutdown')) { adminFailed(); return; }
+    pendingAdminSource = 'main';
+    if (!controller.admin('shutdown')) { pendingAdminSource = null; adminFailed(); return; }
     adminStatus.textContent = 'Shutting down…';
   });
   // Refresh the elapsed seconds in the loading indicator without waiting for

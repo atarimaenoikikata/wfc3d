@@ -285,6 +285,14 @@ class WorldHub:
             self._admin_result(session, action, False,
                                error="another admin operation is in progress")
             return
+        force_reset = False
+        if action == "set_settings":
+            raw_reset = msg.get("reset", False)
+            if not isinstance(raw_reset, bool):
+                self._admin_result(session, action, False,
+                                   error="reset must be a boolean")
+                return
+            force_reset = raw_reset
         try:
             if action == "set_settings":
                 new_config = apply_patch(self.config, msg.get("settings"))
@@ -296,7 +304,7 @@ class WorldHub:
         self._admin_busy = True
         self._maintenance = True
         self.broadcast_status()
-        if (action == "set_settings"
+        if (action == "set_settings" and not force_reset
                 and new_config.world_identity() == self.config.world_identity()):
             # Only view/storage limits changed: keep the canonical world,
             # chunks, caches and LNH contents, and update live.

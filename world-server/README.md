@@ -164,15 +164,20 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   all caches, then tell every connected client to clear its view and
   resubscribe.  Settings stay the same.  A chunk already being solved on the
   GPC is allowed to finish first, then everything is cleared.
-- **Change world settings** — `preset`, `field`, `mode`, `seed`, `solidity`,
-  `attempts`, `view_radius`, `memory_chunks`, `lnh_chunks`.  Changing only the
-  runtime limits (`view_radius`, `memory_chunks`, `lnh_chunks`) applies live:
-  the canonical store, generated chunks, caches and LNH contents are kept, and
-  connected clients immediately add/remove chunks for the new view radius.
-  Changing any world-generation setting (`preset`, `field`, `mode`, `seed`,
-  `solidity`, `attempts`) resets the world (the database identity changes;
-  `preset`/`field` reload the tileset).  Invalid values are rejected without
-  touching the current world.
+- **Live runtime settings** — the main Admin panel holds `view_radius`,
+  `memory_chunks` and `lnh_chunks`.  **Apply settings** sends only these
+  runtime limits and applies them live without a reset: the canonical store,
+  generated chunks, caches and LNH contents are kept, and connected clients
+  immediately add/remove chunks for the new view radius.
+- **World gen settings** — a button in the Admin panel opens a modal with
+  `preset`, `field`, `mode`, `seed`, `solidity` and `attempts`.  **Apply &
+  Reset** always resets the world, even if no value changed (the database
+  identity changes when generation settings differ; `preset`/`field` reload
+  the tileset).  **Cancel** (also Escape/backdrop) discards edits and closes
+  the modal without sending anything.  The modal is populated from the current
+  `welcome`/`world_update` world state; server-side validation errors are
+  shown inside it and keep it open so the admin can fix them.  Invalid values
+  are rejected without touching the current world.
 - **Shut down server** — notify all clients, stop accepting new work and send
   SIGTERM to the server process so aiohttp shuts down gracefully and releases
   the GPC.
@@ -285,6 +290,9 @@ Client -> server JSON:
 - `{"type":"admin","action":"set_settings","settings":{"seed":99,...}}` — admin
   only; partial patches are allowed.  A patch that changes only runtime limits
   (`view_radius`, `memory_chunks`, `lnh_chunks`) is applied without a reset.
+  Add optional `"reset": true` to force a world reset even when the resulting
+  world identity is unchanged (used by **Apply & Reset**); the reply message
+  is `Settings applied; world reset.`.
 - `{"type":"admin","action":"shutdown"}` — admin only.
 - `{"type":"ping"}` -> `{"type":"pong"}`.
 

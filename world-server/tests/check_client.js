@@ -311,6 +311,20 @@ check('admin role enables admin actions; reset welcome resyncs; shutdown stops',
   assert.strictEqual(viewers[0].chunks.size, 0);
 });
 
+check('admin supports optional forced-reset flag while old calls stay compatible', () => {
+  const { controller, ws } = setup();
+  const adminWelcome = JSON.stringify(Object.assign(JSON.parse(WELCOME),
+    { admin: true, role: 'admin' }));
+  controller.start('adminpw'); ws().open(); ws().receive(adminWelcome);
+  assert.strictEqual(controller.admin('set_settings', { seed: 5 }), true);
+  assert.deepStrictEqual(ws().sent[ws().sent.length - 1],
+    { type: 'admin', action: 'set_settings', settings: { seed: 5 } });
+  assert.strictEqual(
+    controller.admin('set_settings', { seed: 5 }, { reset: true }), true);
+  assert.deepStrictEqual(ws().sent[ws().sent.length - 1],
+    { type: 'admin', action: 'set_settings', settings: { seed: 5 }, reset: true });
+});
+
 check('world_update applies live settings without clearing the view', () => {
   const { controller, ui, viewers, ws } = setup();
   const adminWelcome = JSON.stringify(Object.assign(JSON.parse(WELCOME),
