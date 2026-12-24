@@ -229,9 +229,52 @@ impl Lnh {
                     ok = false;
                 }
             }
-            OP_POR | OP_PAND | OP_PNOT | OP_LSEQ | OP_LS | OP_GREQ | OP_GR | OP_GRLS => {
-                // Set operations are not used by the course examples.  Keep
-                // the command interface responsive and report success.
+            OP_POR | OP_PAND | OP_PNOT => {
+                // Command layout from lnh64.c:
+                //   str = (B << 2*lnh_s) | (A << lnh_s) | R
+                // with lnh_s = 3, so R is already str_idx.
+                let a = ((cmd >> 3) & 0x7) as usize;
+                let b = ((cmd >> 6) & 0x7) as usize;
+                if a >= 8 || b >= 8 || str_idx >= 8 {
+                    ok = false;
+                } else {
+                    // Key-set algebra; on overlapping keys values come from A
+                    // (matches the observed hardware behaviour and the
+                    // kernel's OR/AND/NOT composition rules).
+                    let sa = self.structs[a].clone();
+                    let sb = self.structs[b].clone();
+                    let mut out = BTreeMap::new();
+                    match op {
+                        OP_PAND => {
+                            for (k, v) in sa.iter() {
+                                if sb.contains_key(k) {
+                                    out.insert(*k, *v);
+                                }
+                            }
+                        }
+                        OP_PNOT => {
+                            for (k, v) in sa.iter() {
+                                if !sb.contains_key(k) {
+                                    out.insert(*k, *v);
+                                }
+                            }
+                        }
+                        OP_POR => {
+                            out = sb;
+                            for (k, v) in sa.iter() {
+                                out.insert(*k, *v);
+                            }
+                        }
+                        _ => unreachable!(),
+                    }
+                    self.structs[str_idx] = out;
+                    self.cardinality = self.structs[str_idx].len() as u64;
+                    extra_cardinality = Some(self.cardinality);
+                }
+            }
+            OP_LSEQ | OP_LS | OP_GREQ | OP_GR | OP_GRLS => {
+                // Range helpers are not used by the WFC kernel; keep the
+                // command interface responsive and report success.
                 let _ = self.grls_hi;
             }
             _ => {
