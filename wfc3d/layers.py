@@ -56,6 +56,11 @@ OP_AND = 0
 OP_OR = 1
 OP_NOT = 2
 
+# Integer CSG geometry presets emitted by the kernel in primitives/pruned
+# modes (indices must match kernel/sw-kernel/src/layers.hxx).
+CSG_PRESETS = ("garden", "spires", "caverns", "crystals")
+CSG_PRESET_INDEX = {name: i for i, name in enumerate(CSG_PRESETS)}
+
 LAYER_NAMES = {
     S_WFC: "wfc",
     S_BASE: "base",
@@ -158,15 +163,28 @@ class LayeredWorld:
                  mode: str = "hybrid", use_wfc: bool | None = None,
                  use_canopy: bool | None = None, max_chunks: int = 10000,
                  attempts: int = 4, prune: bool | None = None,
-                 prune_seed_y: int = 2, prune_boundary: bool | None = None):
+                 prune_seed_y: int = 2, prune_boundary: bool | None = None,
+                 csg_preset: str | int = "garden"):
         if mode not in ("hybrid", "primitives", "pruned", "external"):
             raise ValueError(f"unknown mode {mode!r}")
+        if isinstance(csg_preset, bool):
+            raise ValueError(f"unknown csg_preset {csg_preset!r}")
+        if isinstance(csg_preset, int):
+            if not 0 <= csg_preset < len(CSG_PRESETS):
+                raise ValueError(f"unknown csg_preset index {csg_preset!r}")
+            csg_preset = CSG_PRESETS[csg_preset]
+        if csg_preset not in CSG_PRESET_INDEX:
+            raise ValueError(
+                f"unknown csg_preset {csg_preset!r}; available: "
+                + ", ".join(CSG_PRESETS))
         self.kernel = kernel
         self.tileset = tileset
         self.seed = int(seed) & 0xFFFFFFFFFFFFFFFF
         self.field = field
         self.field_args = dict(field_args or {})
         self.mode = mode
+        self.csg_preset = csg_preset
+        self.csg_preset_index = CSG_PRESET_INDEX[csg_preset]
         # The ``pruned`` mode enables BFS pruning and boundary seeds by
         # default; callers can override either explicitly.
         self.prune = (mode == "pruned") if prune is None else bool(prune)
@@ -256,7 +274,8 @@ class LayeredWorld:
         elif self.mode in ("primitives", "pruned"):
             totals = [0, 0, 0, 0]
             for c in coords:
-                status, b, t, ca, d = self.kernel.layer_emit_primitives(*c, self.seed)
+                status, b, t, ca, d = self.kernel.layer_emit_primitives(
+                    *c, self.seed, preset=self.csg_preset_index)
                 if status:
                     raise RuntimeError(f"layer_emit_primitives failed: {status}")
                 for i, v in enumerate((b, t, ca, d)):
@@ -314,13 +333,15 @@ class LayeredWorld:
                     raise RuntimeError(f"layer_emit_canopy failed: {status}")
                 self.emit_counts["canopy"] = int(count)
         elif self.mode in ("primitives", "pruned"):
-            status, b, t, c, d = self.kernel.layer_emit_primitives(*coords, self.seed)
+            status, b, t, c, d = self.kernel.layer_emit_primitives(
+                *coords, self.seed, preset=self.csg_preset_index)
             if status:
                 raise RuntimeError(f"layer_emit_primitives failed: {status}")
             self.emit_counts = dict(zip(
                 ("base", "top", "carve", "detail"),
                 (int(b), int(t), int(c), int(d)),
             ))
+            meta["csg_preset"] = self.csg_preset
         # external mode: layers are expected to be loaded before compose().
 
         self.stats["emit_records"] = int(sum(self.emit_counts.values()))

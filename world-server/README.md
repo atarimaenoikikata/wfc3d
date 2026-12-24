@@ -27,10 +27,14 @@ built:
   and composed by the kernel's hardware CSG (`layer_csg`); chunks are
   bit-identical to `wfc` for the same generation order and store the final
   4096-byte voxel payload.
-- `primitives` — the LNH-only ablation: **no WFC and no canopy**; tiny integer
-  primitives (ground slab, rooted blobs, grass shell, carved tunnels, moss
-  details and small floating debris rocks) are emitted on the GPC into LNH
-  layers, composed by hardware CSG, and extracted back.  This is the mode that
+- `primitives` — the LNH-only ablation: **no WFC and no canopy**; integer
+  primitives are emitted on the GPC into LNH layers, composed by hardware CSG,
+  and extracted back.  The geometry comes from a separate **CSG preset**
+  (`--csg-preset`, independent of the WFC `preset`): `garden` (rooted blobs,
+  moss, tunnels and floating rocks), `spires` (rolling ground, tall tapered
+  towers, a stone ring and debris), `caverns` (deep strata, winding tunnels,
+  underground chambers, pillars and debris), `crystals` (tall chalk crystal
+  clusters, rolling ground, moss caps and debris).  This is the mode that
   shows what LNH alone contributes.
 - `pruned` — `primitives` plus an LNH BFS reachability pass (`layer_prune`):
   FINAL is normalised in place, a frontier queue in SCRATCH grows from
@@ -48,7 +52,12 @@ databases keep their legacy identity and resume unchanged.
 # Show the LNH-only primitives world in the browser:
 WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   ./world-server/world-server-service start --allow-insecure --host 0.0.0.0 \
-  --preset grove --field canopy --mode primitives
+  --preset grove --field canopy --mode primitives --csg-preset garden
+
+# Taller CSG preset + BFS debris pruning:
+WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+  ./world-server/world-server-service start --allow-insecure --host 0.0.0.0 \
+  --preset grove --field canopy --mode pruned --csg-preset spires
 
 # Or start normally and switch Mode to "hybrid" / "primitives" / "pruned"
 # in the admin panel.
@@ -170,17 +179,19 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   generated chunks, caches and LNH contents are kept, and connected clients
   immediately add/remove chunks for the new view radius.
 - **World gen settings** — a button in the Admin panel opens a modal with
-  `preset`, `field`, `mode`, `seed`, `solidity` and `attempts`.  In
-  `primitives`/`pruned` modes the WFC-only fields (`field`, `seed`, `solidity`,
-  `attempts`) are hidden, disabled and omitted from the payload; `preset`
-  remains because it still selects the palette/atmosphere.  **Apply &
-  Reset** always resets the world, even if no value changed (the database
-  identity changes when generation settings differ; `preset`/`field` reload
-  the tileset).  **Cancel** (also Escape/backdrop) discards edits and closes
-  the modal without sending anything.  The modal is populated from the current
-  `welcome`/`world_update` world state; server-side validation errors are
-  shown inside it and keep it open so the admin can fix them.  Invalid values
-  are rejected without touching the current world.
+  `preset`, `field`, `mode`, `seed`, `solidity`, `attempts` and `csg_preset`.
+  In `primitives`/`pruned` modes the WFC-only fields (`field`, `seed`,
+  `solidity`, `attempts`) are hidden, disabled and omitted from the payload,
+  while `csg_preset` is shown; in `wfc`/`hybrid` the CSG preset is hidden,
+  disabled and omitted.  `preset` remains because it still selects the
+  palette/atmosphere.  **Apply & Reset** always resets the world, even if no
+  value changed (the database identity changes when generation settings
+  differ; `preset`/`field` reload the tileset).  **Cancel** (also
+  Escape/backdrop) discards edits and closes the modal without sending
+  anything.  The modal is populated from the current `welcome`/`world_update`
+  world state; server-side validation errors are shown inside it and keep it
+  open so the admin can fix them.  Invalid values are rejected without
+  touching the current world.
 - **Shut down server** — notify all clients, stop accepting new work and send
   SIGTERM to the server process so aiohttp shuts down gracefully and releases
   the GPC.
@@ -202,6 +213,7 @@ shared world):
 | `--seed` | `20260214` | world seed |
 | `--solidity` | `0.30` | density field solidity |
 | `--attempts` | `4` | attempts per seam-tolerance step |
+| `--csg-preset` | `garden` | CSG geometry preset for `primitives`/`pruned` (`garden`, `spires`, `caverns`, `crystals`) |
 | `--view-radius` | `1` | spherical chunk radius around each camera, `0..12`; fractional values allowed (0 = 1 chunk, 1 = 7, 1.5 = 19, 1.75 = 27) |
 | `--memory-chunks` | `2000` | hot voxel payloads kept in server RAM |
 | `--lnh-chunks` | `2000` | chunks kept in GPC LNH as seam constraints (notebook value) |
@@ -221,16 +233,17 @@ RAM cache and LNH retention are independent: evicting either never deletes the
 canonical chunk from disk.
 
 The SQLite database records the world identity (`preset`, `field`, `seed`,
-`solidity`, `attempts`, plus `mode` when it is not the default `wfc`) and the
-full admin-editable settings (including `mode`, `view_radius`, `memory_chunks`,
-`lnh_chunks`).  On restart, world flags are optional: without them the server
-resumes the settings stored in the DB, so admin changes survive a restart.
-Runtime-limit flags (`--view-radius`, `--memory-chunks`, `--lnh-chunks`) may
-override the stored values while resuming the same world.  Passing generation
-flags (`--preset`, `--field`, `--mode`, `--seed`, `--solidity`, `--attempts`)
-that describe a different world than the DB is refused; use `--reset-db` to
-wipe the DB and start fresh from the CLI flags/defaults, or use another
-`--db`.
+`solidity`, `attempts`, plus `mode` when it is not the default `wfc`, and
+`csg_preset` when it is non-default in `primitives`/`pruned`) and the full
+admin-editable settings (including `mode`, `csg_preset`, `view_radius`,
+`memory_chunks`, `lnh_chunks`).  On restart, world flags are optional: without
+them the server resumes the settings stored in the DB, so admin changes
+survive a restart.  Runtime-limit flags (`--view-radius`, `--memory-chunks`,
+`--lnh-chunks`) may override the stored values while resuming the same world.
+Passing generation flags (`--preset`, `--field`, `--mode`, `--seed`,
+`--solidity`, `--attempts`, `--csg-preset`) that describe a different world
+than the DB is refused; use `--reset-db` to wipe the DB and start fresh from
+the CLI flags/defaults, or use another `--db`.
 
 ## Storage, determinism and scheduling
 
@@ -300,7 +313,9 @@ Client -> server JSON:
   (`view_radius`, `memory_chunks`, `lnh_chunks`) is applied without a reset.
   Add optional `"reset": true` to force a world reset even when the resulting
   world identity is unchanged (used by **Apply & Reset**); the reply message
-  is `Settings applied; world reset.`.
+  is `Settings applied; world reset.`.  For `primitives`/`pruned`, pass
+  `"csg_preset": "garden"|"spires"|"caverns"|"crystals"` to choose the CSG
+  geometry.
 - `{"type":"admin","action":"shutdown"}` — admin only.
 - `{"type":"ping"}` -> `{"type":"pong"}`.
 

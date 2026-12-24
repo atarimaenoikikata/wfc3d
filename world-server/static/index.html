@@ -67,8 +67,8 @@
         <button id="admin-shutdown" type="button" class="danger">Shut down server</button>
       </div>
       <p class="muted admin-hint">View radius, RAM chunks and LNH chunks apply live
-        without resetting the world. Preset, field, mode, seed, solidity and attempts
-        are in World gen settings and reset the world.</p>
+        without resetting the world. Preset, field, mode, seed, solidity, attempts
+        and CSG preset are in World gen settings and reset the world.</p>
       <p id="admin-status" class="admin-status" role="status"></p>
     </form>
   </details>
@@ -105,6 +105,13 @@
           <option value="primitives">primitives — LNH only (no WFC)</option>
           <option value="pruned">pruned — primitives + LNH BFS debris pruning</option>
         </select>
+        <label for="admin-csg-preset" data-csg-only>CSG preset</label>
+        <select id="admin-csg-preset" data-csg-only>
+          <option value="garden">garden — rooted blobs + floating rocks</option>
+          <option value="spires">spires — tall towers, stone ring + debris</option>
+          <option value="caverns">caverns — deep strata, tunnels, pillars + debris</option>
+          <option value="crystals">crystals — chalk crystal clusters + debris</option>
+        </select>
         <label for="admin-seed" data-wfc-only>Seed</label>
         <input id="admin-seed" type="number" step="1" min="0" required data-wfc-only>
         <label for="admin-solidity" data-wfc-only>Solidity</label>
@@ -112,8 +119,8 @@
         <label for="admin-attempts" data-wfc-only>Attempts</label>
         <input id="admin-attempts" type="number" step="1" min="1" max="32" required data-wfc-only>
       </div>
-      <p id="gen-mode-note" class="muted hidden">primitives/pruned use fixed integer
-        geometry: field, seed, solidity and attempts are WFC-only and are not sent.
+      <p id="gen-mode-note" class="muted">primitives/pruned use the CSG preset
+        above; field, seed, solidity and attempts are WFC-only and are not sent.
         Preset still selects the palette and atmosphere.</p>
       <div class="modal-actions">
         <button id="gen-apply" type="submit">Apply &amp; Reset</button>

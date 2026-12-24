@@ -7,10 +7,10 @@ from dataclasses import replace
 from wfc3d import density as dn
 from wfc3d import samples
 
-from .config import MAX_VIEW_RADIUS, WORLD_MODES, Config
+from .config import CSG_PRESETS, MAX_VIEW_RADIUS, WORLD_MODES, Config
 
 EDITABLE = (
-    "preset", "field", "mode", "seed", "solidity", "attempts",
+    "preset", "field", "mode", "seed", "solidity", "attempts", "csg_preset",
     "view_radius", "memory_chunks", "lnh_chunks",
 )
 
@@ -59,6 +59,11 @@ def apply_patch(config: Config, patch) -> Config:
         elif key == "attempts":
             if not _is_int(value) or not (1 <= value <= 32):
                 raise ValueError("attempts must be an integer in [1, 32]")
+            updates[key] = value
+        elif key == "csg_preset":
+            if not isinstance(value, str) or value not in CSG_PRESETS:
+                raise ValueError("csg_preset must be one of: " +
+                                 ", ".join(CSG_PRESETS))
             updates[key] = value
         elif key == "view_radius":
             if not _is_number(value) or not (

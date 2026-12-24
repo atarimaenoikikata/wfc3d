@@ -86,9 +86,13 @@
     setWorld(world) {
       currentWorld = world;
       const mode = world.mode || 'wfc';
+      const usesWfc = WFCApp.modeUsesWfc(mode);
       worldTitle.textContent = world.preset + ' / ' + world.field + ' · ' + mode;
       const radius = Number(world.view_radius);
-      worldSub.textContent = 'seed ' + world.seed + ' · view radius ' +
+      worldSub.textContent = (usesWfc
+        ? 'seed ' + world.seed
+        : 'csg ' + (world.csg_preset || 'garden')) +
+        ' · view radius ' +
         (Number.isFinite(radius) ? radius : world.view_radius) +
         ' · chunk ' + world.chunk_size + '³ voxels' +
         (mode !== 'wfc' ? ' · LNH ' + mode : '') +
@@ -230,19 +234,30 @@
     setVal('admin-preset', world.preset);
     setVal('admin-field', world.field);
     setVal('admin-mode', world.mode || 'wfc');
+    setVal('admin-csg-preset', world.csg_preset || 'garden');
     setVal('admin-seed', world.seed);
     setVal('admin-solidity', world.solidity);
     setVal('admin-attempts', world.attempts);
     syncGenModeFields();
   }
   function syncGenModeFields() {
-    const showWfc = WFCApp.modeUsesWfc($('admin-mode').value);
+    const mode = $('admin-mode').value;
+    const showWfc = WFCApp.modeUsesWfc(mode);
+    const showCsg = WFCApp.modeUsesCsgPreset(mode);
     for (const el of genForm.querySelectorAll('[data-wfc-only]')) {
       el.classList.toggle('hidden', !showWfc);
       if ('disabled' in el) el.disabled = !showWfc;
     }
+    for (const el of genForm.querySelectorAll('[data-csg-only]')) {
+      el.classList.toggle('hidden', !showCsg);
+      if ('disabled' in el) el.disabled = !showCsg;
+    }
     const note = $('gen-mode-note');
-    if (note) note.classList.toggle('hidden', showWfc);
+    if (note) {
+      note.textContent = showWfc
+        ? 'CSG preset applies only to primitives/pruned. WFC modes generate geometry from WFC + canopy.'
+        : 'primitives/pruned use the CSG preset above; field, seed, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
+    }
   }
   function genModalOpen() {
     return !genModal.classList.contains('hidden');
@@ -274,6 +289,9 @@
       settings.seed = num('admin-seed');
       settings.solidity = num('admin-solidity');
       settings.attempts = num('admin-attempts');
+    }
+    if (WFCApp.modeUsesCsgPreset(mode)) {
+      settings.csg_preset = $('admin-csg-preset').value;
     }
     return settings;
   }

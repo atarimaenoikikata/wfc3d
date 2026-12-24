@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 from wfc3d.gpc import Kernel
 from wfc3d.tileset import get as get_tileset
 from wfc3d.layers import (
-    LayeredWorld, S_BASE, S_TOP, S_CARVE, S_DETAIL, S_FINAL,
+    CSG_PRESETS, LayeredWorld, S_BASE, S_TOP, S_CARVE, S_DETAIL, S_FINAL,
     reference_reachable, reference_reachable_chunk,
 )
 from wfc3d.world import chunks_around
@@ -204,6 +204,49 @@ def main() -> int:
               f"raw={int((raw_v != 0).sum())} kept={int((pr_v != 0).sum())} "
               f"pruned={int(((raw_v != 0) & ~ref_pr).sum())}", flush=True)
         if not pr_ok:
+            fails += 1
+
+        # 9. CSG geometry presets: distinct shapes, non-empty chunks, pruning
+        #    still matches the NumPy reference, and tall/deep presets populate
+        #    chunks far from y=0 (not just a single slab height).
+        shapes = {}
+        presets_ok = True
+        for name in CSG_PRESETS:
+            lw = LayeredWorld(k, ts, seed=seed, mode="primitives",
+                              csg_preset=name)
+            lw.generate_region([(0, 0, 0)])
+            v0 = lw.voxels((0, 0, 0)).copy()
+            shapes[name] = v0.tobytes()
+
+            raw_p = LayeredWorld(k, ts, seed=seed, mode="primitives",
+                                 csg_preset=name)
+            raw_p.generate_region([(0, 1, 0)])
+            rv = raw_p.voxels((0, 1, 0)).copy()
+            pr_p = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                                csg_preset=name)
+            pr_p.generate_region([(0, 1, 0)])
+            pv = pr_p.voxels((0, 1, 0)).copy()
+            ref = reference_reachable({(0, 1, 0): rv}, seed_y=2,
+                                      boundary=True)[(0, 1, 0)]
+            if not (np.array_equal(pv, np.where(ref, rv, 0))
+                    and int((v0 != 0).sum()) > 0):
+                presets_ok = False
+        distinct_ok = len(set(shapes.values())) == len(CSG_PRESETS)
+        high_checks = (("spires", (0, 3, 1)),
+                       ("caverns", (0, -2, 0)),
+                       ("crystals", (1, 1, 1)))
+        vertical_ok = True
+        for name, c in high_checks:
+            lw = LayeredWorld(k, ts, seed=seed, mode="primitives",
+                              csg_preset=name)
+            lw.generate_region([c])
+            if int((lw.voxels(c) != 0).sum()) == 0:
+                vertical_ok = False
+        presets_all_ok = presets_ok and distinct_ok and vertical_ok
+        print(f"CSG presets {CSG_PRESETS}: distinct={distinct_ok} "
+              f"reference_pruning={presets_ok} vertical={vertical_ok}",
+              flush=True)
+        if not presets_all_ok:
             fails += 1
 
         print("OK" if fails == 0 else f"{fails} failure(s)", flush=True)

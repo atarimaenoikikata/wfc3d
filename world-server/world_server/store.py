@@ -76,6 +76,7 @@ def read_world_meta(path: str | os.PathLike) -> dict | None:
         "solidity": identity.get("field_args", {}).get(
             "solidity", WORLD_DEFAULTS["solidity"]),
         "attempts": identity.get("attempts", WORLD_DEFAULTS["attempts"]),
+        "csg_preset": identity.get("csg_preset", WORLD_DEFAULTS["csg_preset"]),
         "view_radius": WORLD_DEFAULTS["view_radius"],
         "memory_chunks": WORLD_DEFAULTS["memory_chunks"],
         "lnh_chunks": WORLD_DEFAULTS["lnh_chunks"],

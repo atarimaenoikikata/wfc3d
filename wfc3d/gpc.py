@@ -238,13 +238,17 @@ class Kernel:
         return status, count
 
     def layer_emit_primitives(self, cx: int, cy: int, cz: int,
-                              seed: int = 0) -> tuple[int, int, int, int, int]:
+                              seed: int = 0, preset: int = 0
+                              ) -> tuple[int, int, int, int, int]:
         """Emit synthetic integer primitives into layers 2..5.
 
-        Returns (status, base, top, carve, detail) record counts.
+        ``preset`` selects the CSG geometry preset (0=garden, 1=spires,
+        2=caverns, 3=crystals).  Returns
+        (status, base, top, carve, detail) record counts.
         """
         self._start("layer_emit_primitives")
-        self._send_words([MAGIC, cx, cy, cz, int(seed) & 0xFFFFFFFFFFFFFFFF])
+        self._send_words([MAGIC, cx, cy, cz,
+                          int(seed) & 0xFFFFFFFFFFFFFFFF, int(preset)])
         self._finish()
         status, b, t, c, d = (int(v) for v in self._recv_words(5))
         return status, b, t, c, d

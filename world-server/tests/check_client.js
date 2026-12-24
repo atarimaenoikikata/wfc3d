@@ -154,6 +154,10 @@ check('modeUsesWfc identifies WFC-backed generation modes', () => {
   assert.strictEqual(App.modeUsesWfc('hybrid'), true);
   assert.strictEqual(App.modeUsesWfc('primitives'), false);
   assert.strictEqual(App.modeUsesWfc('pruned'), false);
+  assert.strictEqual(App.modeUsesCsgPreset('wfc'), false);
+  assert.strictEqual(App.modeUsesCsgPreset('hybrid'), false);
+  assert.strictEqual(App.modeUsesCsgPreset('primitives'), true);
+  assert.strictEqual(App.modeUsesCsgPreset('pruned'), true);
 });
 
 check('auth is the first WebSocket message; welcome creates the viewer', () => {

@@ -27,6 +27,12 @@
     return mode === 'wfc' || mode === 'hybrid';
   }
 
+  // CSG geometry presets apply to primitives/pruned only; hybrid uses the
+  // WFC/canopy layers for its geometry.
+  function modeUsesCsgPreset(mode) {
+    return mode === 'primitives' || mode === 'pruned';
+  }
+
   // Binary chunk frame: "WCH1" + int32 LE cx,cy,cz + 4096 material bytes.
   function decodeChunk(buffer) {
     let u8;
@@ -485,5 +491,5 @@
   }
 
   return { createController, decodeChunk, formatBytes, formatDuration, keyOf,
-           modeUsesWfc };
+           modeUsesWfc, modeUsesCsgPreset };
 });
