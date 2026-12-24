@@ -125,8 +125,10 @@ Building the C++ shim requires `g++`, `linux-headers` and `make` (on Alpine:
 
 ## Limitations / next steps
 
-- The LNH set operations (`POR`, `PAND`, `PNOT`, `LSEQ`, ...) are accepted but
-  currently stubs; all examples only use the map/iterator operations.
+- The LNH set operations `POR`, `PAND` and `PNOT` are implemented on the
+  ordered key maps (A-precedence on overlapping keys, matching the kernel's
+  layer CSG); range helpers (`LSEQ`, `LS`, `GREQ`, `GR`, `GRLS`) are still
+  accepted as stubs.
 - Exact LNH capacity limits, queue credits and hardware timing are not modelled.
   `TSC`/`CSC` simply count guest instructions.
 - The CUSE device frontend is **not included**; the `liblnh64.so` shim is the

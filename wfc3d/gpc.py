@@ -29,8 +29,12 @@ class KernelError(RuntimeError):
 
 def stop_graphdb() -> None:
     """The database service reserves the GPC on space start; free it."""
-    subprocess.run(["graphdb-service", "stop"], check=False, timeout=60,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        subprocess.run(["graphdb-service", "stop"], check=False, timeout=60,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        # Local/emulated runs do not have the GPC service helper installed.
+        pass
 
 
 class Kernel:
