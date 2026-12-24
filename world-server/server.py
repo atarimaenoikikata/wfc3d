@@ -24,7 +24,7 @@ for p in (str(ROOT), str(HERE)):
 from aiohttp import web  # noqa: E402
 
 from world_server.app import create_app  # noqa: E402
-from world_server.config import Config, resolve_world_settings  # noqa: E402
+from world_server.config import WORLD_MODES, Config, resolve_world_settings  # noqa: E402
 from world_server.store import read_world_meta  # noqa: E402
 
 
@@ -113,6 +113,10 @@ def parse_args(argv=None):
     ap.add_argument("--field", default=None,
                     help="density field: uniform|terrain|caverns|islands|spires "
                          "(default: stored world, else caverns)")
+    ap.add_argument("--mode", default=None, choices=WORLD_MODES,
+                    help="generation mode: wfc (standard WFC+canopy), hybrid "
+                         "(WFC+canopy composed via LNH CSG), primitives "
+                         "(LNH-only, no WFC/canopy) (default: stored, else wfc)")
     ap.add_argument("--seed", type=int, default=None,
                     help="world seed (default: stored world, else 20260214)")
     ap.add_argument("--solidity", type=float, default=None,
@@ -159,33 +163,34 @@ def main(argv=None) -> int:
         db_meta = None if args.reset_db else read_world_meta(db_path)
     try:
         world = resolve_world_settings({
-            "preset": args.preset, "field": args.field, "seed": args.seed,
-            "solidity": args.solidity, "attempts": args.attempts,
-            "view_radius": args.view_radius, "memory_chunks": args.memory_chunks,
-            "lnh_chunks": args.lnh_chunks,
+            "preset": args.preset, "field": args.field, "mode": args.mode,
+            "seed": args.seed, "solidity": args.solidity,
+            "attempts": args.attempts, "view_radius": args.view_radius,
+            "memory_chunks": args.memory_chunks, "lnh_chunks": args.lnh_chunks,
         }, db_meta)
     except ValueError as exc:
         log.error("startup failed: %s", exc)
         return 1
     if db_meta is not None:
-        log.info("resuming stored world settings: %s/%s seed=%s solidity=%s attempts=%s "
-                 "radius=%s memory=%s lnh=%s", world["preset"], world["field"],
-                 world["seed"], world["solidity"], world["attempts"],
-                 world["view_radius"], world["memory_chunks"], world["lnh_chunks"])
+        log.info("resuming stored world settings: %s/%s mode=%s seed=%s solidity=%s "
+                 "attempts=%s radius=%s memory=%s lnh=%s", world["preset"],
+                 world["field"], world["mode"], world["seed"], world["solidity"],
+                 world["attempts"], world["view_radius"], world["memory_chunks"],
+                 world["lnh_chunks"])
     config = Config(
         host=args.host, port=args.port, password=_read_password(args),
         admin_password=admin_password,
         allow_insecure=args.allow_insecure, trusted_proxy=args.trusted_proxy,
-        preset=world["preset"], field=world["field"], seed=world["seed"],
-        solidity=world["solidity"], attempts=world["attempts"],
+        preset=world["preset"], field=world["field"], mode=world["mode"],
+        seed=world["seed"], solidity=world["solidity"], attempts=world["attempts"],
         view_radius=world["view_radius"], memory_chunks=world["memory_chunks"],
         lnh_chunks=world["lnh_chunks"], ephemeral=args.ephemeral,
         db_path=db_path,
         kernel_dir=Path(args.kernel_dir), device=args.device,
         build_kernel=not args.no_build, stats_interval=args.stats_interval,
     )
-    log.info("loading world %s/%s seed=%s, db=%s", config.preset, config.field,
-             config.seed, config.db_path)
+    log.info("loading world %s/%s mode=%s seed=%s, db=%s", config.preset,
+             config.field, config.mode, config.seed, config.db_path)
     try:
         app = create_app(config)
     except Exception as exc:

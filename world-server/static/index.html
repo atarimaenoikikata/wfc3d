@@ -71,6 +71,12 @@
           <option value="spires">spires</option>
           <option value="canopy">canopy</option>
         </select>
+        <label for="admin-mode">Mode</label>
+        <select id="admin-mode">
+          <option value="wfc">wfc — standard WFC + canopy</option>
+          <option value="hybrid">hybrid — WFC + canopy via LNH CSG</option>
+          <option value="primitives">primitives — LNH only (no WFC)</option>
+        </select>
         <label for="admin-seed">Seed</label>
         <input id="admin-seed" type="number" step="1" min="0" required>
         <label for="admin-solidity">Solidity</label>
@@ -90,7 +96,7 @@
         <button id="admin-shutdown" type="button" class="danger">Shut down server</button>
       </div>
       <p class="muted admin-hint">View radius, RAM chunks and LNH chunks apply live;
-        changing preset, field, seed, solidity or attempts resets the world.</p>
+        changing preset, field, mode, seed, solidity or attempts resets the world.</p>
       <p id="admin-status" class="admin-status" role="status"></p>
     </form>
   </details>

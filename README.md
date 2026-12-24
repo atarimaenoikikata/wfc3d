@@ -120,7 +120,17 @@ WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
 # эфемерный режим: чанки только в RAM, без SQLite и файлов на диске
 WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   python3 world-server/server.py --allow-insecure --ephemeral
+# режим «только LNH» (без WFC и canopy): примитивы + аппаратный CSG
+WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+  python3 world-server/server.py --allow-insecure --preset grove --field canopy \
+  --mode primitives
 ```
+
+В браузере режим выбирается флагом `--mode` (`wfc`, `hybrid`, `primitives`)
+или переключателем **Mode** в админ-панели (смена режима сбрасывает мир).
+`hybrid` собирает WFC + canopy слоями LNH и аппаратным CSG, `primitives` —
+абляция без WFC/canopy, где всё делает LNH; в панели статистики видны
+режим, число записей слоёв и такты CSG.
 
 ## Использование как библиотеки
 

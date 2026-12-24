@@ -7,10 +7,10 @@ from dataclasses import replace
 from wfc3d import density as dn
 from wfc3d import samples
 
-from .config import Config
+from .config import WORLD_MODES, Config
 
 EDITABLE = (
-    "preset", "field", "seed", "solidity", "attempts",
+    "preset", "field", "mode", "seed", "solidity", "attempts",
     "view_radius", "memory_chunks", "lnh_chunks",
 )
 
@@ -42,6 +42,11 @@ def apply_patch(config: Config, patch) -> Config:
             if not isinstance(value, str) or value not in dn.FIELDS:
                 raise ValueError("field must be one of: " +
                                  ", ".join(sorted(dn.FIELDS)))
+            updates[key] = value
+        elif key == "mode":
+            if not isinstance(value, str) or value not in WORLD_MODES:
+                raise ValueError("mode must be one of: " +
+                                 ", ".join(WORLD_MODES))
             updates[key] = value
         elif key == "seed":
             if not _is_int(value) or not (0 <= value < 2 ** 64):

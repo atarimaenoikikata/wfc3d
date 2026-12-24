@@ -25,6 +25,13 @@ from .config import WORLD_DEFAULTS, WORLD_KEYS
 
 SCHEMA_VERSION = 1
 TILE_COUNT = 512
+VOXEL_COUNT = 4096
+PAYLOAD_SIZES = (TILE_COUNT, VOXEL_COUNT)
+
+
+def _payload_size_for(world_identity: dict | None) -> int:
+    mode = (world_identity or {}).get("mode", "wfc")
+    return TILE_COUNT if mode == "wfc" else VOXEL_COUNT
 
 
 class StoreError(RuntimeError):
@@ -64,6 +71,7 @@ def read_world_meta(path: str | os.PathLike) -> dict | None:
     derived = {
         "preset": identity.get("preset", WORLD_DEFAULTS["preset"]),
         "field": identity.get("field", WORLD_DEFAULTS["field"]),
+        "mode": identity.get("mode", WORLD_DEFAULTS["mode"]),
         "seed": identity.get("seed", WORLD_DEFAULTS["seed"]),
         "solidity": identity.get("field_args", {}).get(
             "solidity", WORLD_DEFAULTS["solidity"]),
@@ -97,11 +105,14 @@ class MemoryStore:
         self._lock = threading.RLock()
         self._chunks: dict[tuple[int, int, int], bytes] = {}
 
-    def get_tiles(self, coords) -> bytes | None:
+    def get_payload(self, coords) -> bytes | None:
         with self._lock:
             return self._chunks.get(tuple(int(c) for c in coords))
 
-    def get_tiles_many(self, coords) -> dict[tuple[int, int, int], bytes]:
+    def get_tiles(self, coords) -> bytes | None:
+        return self.get_payload(coords)
+
+    def get_payload_many(self, coords) -> dict[tuple[int, int, int], bytes]:
         with self._lock:
             out = {}
             for coord in dict.fromkeys(tuple(int(v) for v in c) for c in coords):
@@ -110,22 +121,35 @@ class MemoryStore:
                     out[coord] = data
             return out
 
+    def get_tiles_many(self, coords) -> dict[tuple[int, int, int], bytes]:
+        return self.get_payload_many(coords)
+
     def has_tiles(self, coords) -> bool:
         with self._lock:
             return tuple(int(c) for c in coords) in self._chunks
 
-    def put_tiles(self, coords, tiles: bytes, *, tolerance: int = 0,
-                  attempts: int = 1) -> bytes:
+    def put_payload(self, coords, payload: bytes, *, tolerance: int = 0,
+                    attempts: int = 1) -> bytes:
         key = tuple(int(c) for c in coords)
-        data = bytes(tiles)
-        if len(data) != TILE_COUNT:
-            raise ValueError(f"tiles must be {TILE_COUNT} bytes, got {len(data)}")
+        data = bytes(payload)
+        if len(data) not in PAYLOAD_SIZES:
+            raise ValueError(
+                f"payload must be {TILE_COUNT} tiles or {VOXEL_COUNT} voxels, "
+                f"got {len(data)} bytes")
         with self._lock:
             existing = self._chunks.get(key)
             if existing is not None:
                 return existing
             self._chunks[key] = data
             return data
+
+    def put_tiles(self, coords, tiles: bytes, *, tolerance: int = 0,
+                  attempts: int = 1) -> bytes:
+        data = bytes(tiles)
+        if len(data) != TILE_COUNT:
+            raise ValueError(f"tiles must be {TILE_COUNT} bytes, got {len(data)}")
+        return self.put_payload(coords, data, tolerance=tolerance,
+                                attempts=attempts)
 
     def update_settings(self, settings: dict) -> None:
         # Ephemeral store: settings live in the hub/config, nothing persisted.
@@ -138,10 +162,11 @@ class MemoryStore:
     def stats(self) -> dict:
         with self._lock:
             count = len(self._chunks)
+            nbytes = sum(len(v) for v in self._chunks.values())
         return {
             "chunks": count,
-            "payload_bytes": count * TILE_COUNT,
-            "bytes": count * TILE_COUNT,
+            "payload_bytes": nbytes,
+            "bytes": nbytes,
         }
 
     def close(self) -> None:
@@ -158,6 +183,7 @@ class ChunkStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._identity = _dumps(world_identity)
+        self._payload_size = _payload_size_for(world_identity)
         self._settings = _dumps(settings) if settings is not None else None
         self._conn: sqlite3.Connection | None = None
         # Cached statistics: the event loop reads these without touching the
@@ -248,7 +274,7 @@ class ChunkStore:
             self._refresh_file_stats()
 
     # -- chunk access -------------------------------------------------------
-    def get_tiles(self, coords) -> bytes | None:
+    def get_payload(self, coords) -> bytes | None:
         cx, cy, cz = coords
         with self._lock:
             row = self._conn.execute(
@@ -257,7 +283,10 @@ class ChunkStore:
             ).fetchone()
             return None if row is None else bytes(row["tiles"])
 
-    def get_tiles_many(self, coords) -> dict[tuple[int, int, int], bytes]:
+    def get_tiles(self, coords) -> bytes | None:
+        return self.get_payload(coords)
+
+    def get_payload_many(self, coords) -> dict[tuple[int, int, int], bytes]:
         """Read several chunks in a few batched queries.
 
         Used by the server's disk-loading executor so a camera move does not
@@ -282,6 +311,9 @@ class ChunkStore:
                     out[(int(row[0]), int(row[1]), int(row[2]))] = bytes(row[3])
         return out
 
+    def get_tiles_many(self, coords) -> dict[tuple[int, int, int], bytes]:
+        return self.get_payload_many(coords)
+
     def has_tiles(self, coords) -> bool:
         cx, cy, cz = coords
         with self._lock:
@@ -291,13 +323,15 @@ class ChunkStore:
             ).fetchone()
             return row is not None
 
-    def put_tiles(self, coords, tiles: bytes, *, tolerance: int = 0,
-                  attempts: int = 1) -> bytes:
-        """Store a chunk if absent; return the canonical tiles for the coord."""
+    def put_payload(self, coords, payload: bytes, *, tolerance: int = 0,
+                    attempts: int = 1) -> bytes:
+        """Store a chunk payload if absent; return the canonical payload."""
         cx, cy, cz = (int(v) for v in coords)
-        data = bytes(tiles)
-        if len(data) != TILE_COUNT:
-            raise ValueError(f"tiles must be {TILE_COUNT} bytes, got {len(data)}")
+        data = bytes(payload)
+        if len(data) not in PAYLOAD_SIZES:
+            raise ValueError(
+                f"payload must be {TILE_COUNT} tiles or {VOXEL_COUNT} voxels, "
+                f"got {len(data)} bytes")
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
@@ -323,6 +357,15 @@ class ChunkStore:
             except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
+
+    def put_tiles(self, coords, tiles: bytes, *, tolerance: int = 0,
+                  attempts: int = 1) -> bytes:
+        """Store 512 WFC tile ids if absent; return the canonical tiles."""
+        data = bytes(tiles)
+        if len(data) != TILE_COUNT:
+            raise ValueError(f"tiles must be {TILE_COUNT} bytes, got {len(data)}")
+        return self.put_payload(coords, data, tolerance=tolerance,
+                                attempts=attempts)
 
     def update_settings(self, settings: dict) -> None:
         """Persist updated runtime settings without touching canonical chunks."""
@@ -352,6 +395,7 @@ class ChunkStore:
                 except FileNotFoundError:
                     pass
             self._identity = _dumps(world_identity)
+            self._payload_size = _payload_size_for(world_identity)
             self._settings = _dumps(settings) if settings is not None else None
             self._connect()
             self._check_identity()
@@ -377,7 +421,7 @@ class ChunkStore:
         wal_bytes = self._wal_bytes
         return {
             "chunks": count,
-            "payload_bytes": count * TILE_COUNT,
+            "payload_bytes": count * self._payload_size,
             "db_bytes": file_bytes,
             "wal_bytes": wal_bytes,
             "total_bytes": file_bytes + wal_bytes,

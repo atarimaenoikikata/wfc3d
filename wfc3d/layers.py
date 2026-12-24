@@ -175,6 +175,64 @@ class LayeredWorld:
         self.stats["generated"] = len(coords)
         return [self._chunks[c] for c in coords]
 
+    def generate_chunk(self, coords, *, wfc_world: World | None = None) -> dict:
+        """Emit, CSG-compose and cache one chunk for streaming use.
+
+        Unlike :meth:`generate_region`, this keeps existing WFC domains in LNH
+        structure 1 (and ``wfc_world``'s seam constraints) intact, clears only
+        the scratch layers 2..7, and returns metadata for the chunk.  Call
+        :meth:`payload` to extract the composed 16^3 material array.
+        """
+        coords = tuple(int(v) for v in coords)
+        self.kernel.layer_clear(0)
+        self._coords = [coords]
+        self._vox.clear()
+        self._found.clear()
+        self._chunks = {coords: LayerChunk(coords)}
+        self.csg_steps = []
+        self.emit_counts = {}
+        meta: dict = {"tolerance": 0, "attempts": 1, "mode": self.mode}
+
+        if self.mode == "hybrid":
+            if self.use_wfc:
+                world = wfc_world if wfc_world is not None else self.wfc_world
+                if world is None:
+                    world = World(
+                        self.kernel, self.tileset, seed=self.seed,
+                        field=self.field, field_args=self.field_args,
+                        max_chunks=self.max_chunks, attempts=self.attempts,
+                    )
+                chunk = world.generate(coords)
+                self.wfc_world = world
+                meta["tolerance"] = int(chunk.tolerance)
+                meta["attempts"] = int(chunk.attempts)
+                status, count = self.kernel.layer_emit_wfc(*coords)
+                if status:
+                    raise RuntimeError(f"layer_emit_wfc failed: {status}")
+                self.emit_counts["wfc"] = int(count)
+            if self.use_canopy:
+                status, count = self.kernel.layer_emit_canopy(*coords, self.seed)
+                if status:
+                    raise RuntimeError(f"layer_emit_canopy failed: {status}")
+                self.emit_counts["canopy"] = int(count)
+        elif self.mode == "primitives":
+            status, b, t, c, d = self.kernel.layer_emit_primitives(*coords, self.seed)
+            if status:
+                raise RuntimeError(f"layer_emit_primitives failed: {status}")
+            self.emit_counts = dict(zip(
+                ("base", "top", "carve", "detail"),
+                (int(b), int(t), int(c), int(d)),
+            ))
+        # external mode: layers are expected to be loaded before compose().
+
+        self.stats["emit_records"] = int(sum(self.emit_counts.values()))
+        self.compose()
+        self.stats["generated"] += 1
+        if self.csg_steps:
+            meta["csg_cycles"] = int(sum(s["cycles"] for s in self.csg_steps))
+            meta["csg_records"] = int(self.csg_steps[-1]["records"])
+        return meta
+
     def load_layer(self, struct: int, coords, vox: np.ndarray) -> int:
         """Upload one host-provided (16,16,16) array into layer ``struct``."""
         cx, cy, cz = (int(v) for v in coords)
