@@ -30,18 +30,21 @@ class FakeGenerator:
         self.fail = {tuple(c) for c in fail}
         self.seed = 1
         self.mode = mode
+        self.csg_preset = "garden"
         self.reconfigures: list[dict] = []
 
     def reconfigure(self, tileset, *, seed, field, field_args, attempts, lnh_chunks,
-                    mode="wfc"):
+                    mode="wfc", csg_preset="garden"):
         self.lnh.clear()
         self.seed = int(seed)
         self.lnh_limit = int(lnh_chunks)
         self.mode = mode
+        self.csg_preset = csg_preset
         self.reconfigures.append({
             "tileset": tileset, "seed": seed, "field": field,
             "field_args": dict(field_args), "attempts": attempts,
             "lnh_chunks": lnh_chunks, "mode": mode,
+            "csg_preset": csg_preset,
         })
 
     def generate(self, coords):
@@ -73,7 +76,8 @@ class FakeGenerator:
                "cells": len(self.lnh) * 512, "mode": self.mode}
         if self.mode != "wfc":
             out.update({"layer_records": 42, "emit_records": 64,
-                        "csg_cycles": 1234, "csg_steps": 3})
+                        "csg_cycles": 1234, "csg_steps": 3,
+                        "csg_preset": self.csg_preset})
         if self.mode == "pruned":
             out.update({"prune_cycles": 99, "pruned": 7, "kept": 35})
         return out

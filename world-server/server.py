@@ -24,7 +24,7 @@ for p in (str(ROOT), str(HERE)):
 from aiohttp import web  # noqa: E402
 
 from world_server.app import create_app  # noqa: E402
-from world_server.config import WORLD_MODES, Config, resolve_world_settings  # noqa: E402
+from world_server.config import CSG_PRESETS, WORLD_MODES, Config, resolve_world_settings  # noqa: E402
 from world_server.store import read_world_meta  # noqa: E402
 
 
@@ -124,6 +124,9 @@ def parse_args(argv=None):
                     help="density field solidity (default: stored world, else 0.30)")
     ap.add_argument("--attempts", type=int, default=None,
                     help="attempts per seam-tolerance step (default: stored world, else 4)")
+    ap.add_argument("--csg-preset", default=None, choices=CSG_PRESETS,
+                    help="CSG geometry preset for primitives/pruned modes "
+                         "(default: stored world, else garden)")
     ap.add_argument("--view-radius", type=float, default=None,
                     help="spherical chunk radius around each camera (0..12); "
                          "fractional values allowed (default: stored, else "
@@ -167,7 +170,8 @@ def main(argv=None) -> int:
         world = resolve_world_settings({
             "preset": args.preset, "field": args.field, "mode": args.mode,
             "seed": args.seed, "solidity": args.solidity,
-            "attempts": args.attempts, "view_radius": args.view_radius,
+            "attempts": args.attempts, "csg_preset": args.csg_preset,
+            "view_radius": args.view_radius,
             "memory_chunks": args.memory_chunks, "lnh_chunks": args.lnh_chunks,
         }, db_meta)
     except ValueError as exc:
@@ -185,6 +189,7 @@ def main(argv=None) -> int:
         allow_insecure=args.allow_insecure, trusted_proxy=args.trusted_proxy,
         preset=world["preset"], field=world["field"], mode=world["mode"],
         seed=world["seed"], solidity=world["solidity"], attempts=world["attempts"],
+        csg_preset=world["csg_preset"],
         view_radius=world["view_radius"], memory_chunks=world["memory_chunks"],
         lnh_chunks=world["lnh_chunks"], ephemeral=args.ephemeral,
         db_path=db_path,

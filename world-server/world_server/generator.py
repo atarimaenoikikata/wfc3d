@@ -24,7 +24,8 @@ from wfc3d.world import World
 class GpcGenerator:
     def __init__(self, tileset, *, kernel_dir: str | Path, device: str | None,
                  build: bool, seed: int, field: str, field_args: dict,
-                 attempts: int, lnh_chunks: int, mode: str = "wfc"):
+                 attempts: int, lnh_chunks: int, mode: str = "wfc",
+                 csg_preset: str = "garden"):
         self.kernel = Kernel(kernel_dir, device=device)
         if build:
             self.kernel.build()
@@ -34,10 +35,12 @@ class GpcGenerator:
         self._setup(
             tileset, seed=seed, field=field, field_args=field_args,
             attempts=attempts, lnh_chunks=lnh_chunks, mode=mode,
+            csg_preset=csg_preset,
         )
 
     def _setup(self, tileset, *, seed: int, field: str, field_args: dict,
-               attempts: int, lnh_chunks: int, mode: str) -> None:
+               attempts: int, lnh_chunks: int, mode: str,
+               csg_preset: str = "garden") -> None:
         if mode not in ("wfc", "hybrid", "primitives", "pruned"):
             raise ValueError(f"unknown mode {mode!r}")
         self.tileset = tileset
@@ -46,6 +49,7 @@ class GpcGenerator:
         self.field = field
         self.field_args = dict(field_args)
         self.attempts = int(attempts)
+        self.csg_preset = str(csg_preset)
         self.lnh_limit = int(lnh_chunks)
         self._last_layer_meta: dict = {}
         if mode in ("wfc", "hybrid"):
@@ -67,6 +71,7 @@ class GpcGenerator:
                 self.kernel, tileset, seed=seed, field=field,
                 field_args=field_args, mode=mode,
                 max_chunks=lnh_chunks, attempts=attempts,
+                csg_preset=csg_preset,
             )
             self.layers.wfc_world = self.world
 
@@ -83,13 +88,15 @@ class GpcGenerator:
         return payload, meta
 
     def reconfigure(self, tileset, *, seed: int, field: str, field_args: dict,
-                    attempts: int, lnh_chunks: int, mode: str = "wfc") -> None:
+                    attempts: int, lnh_chunks: int, mode: str = "wfc",
+                    csg_preset: str = "garden") -> None:
         """Apply new world settings: reload the tileset and clear LNH."""
         self.kernel.init_tileset(tileset, clear=True)
         self.kernel.layer_clear(0)
         self._setup(
             tileset, seed=seed, field=field, field_args=field_args,
             attempts=attempts, lnh_chunks=lnh_chunks, mode=mode,
+            csg_preset=csg_preset,
         )
 
     def set_lnh_limit(self, lnh_chunks: int) -> None:
@@ -115,7 +122,7 @@ class GpcGenerator:
                     "cells": n * 512, "mode": "wfc"}
         n = len(self.world) if self.world is not None else 0
         out = {"chunks": n, "limit": self.lnh_limit, "cells": n * 512,
-               "mode": self.mode}
+               "mode": self.mode, "csg_preset": self.csg_preset}
         meta = self._last_layer_meta
         out["layer_records"] = int(meta.get("csg_records", 0))
         out["emit_records"] = int(sum(self.layers.emit_counts.values())

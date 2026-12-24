@@ -5,6 +5,8 @@ import math
 from dataclasses import dataclass, field as dc_field
 from pathlib import Path
 
+from wfc3d.layers import CSG_PRESETS
+
 # Settings that define a world and can be changed by the admin panel.  They are
 # persisted in the SQLite store so a restart without world flags resumes the
 # world the admin configured.
@@ -17,11 +19,13 @@ WORLD_DEFAULTS = {
     "seed": 20260214,
     "solidity": 0.30,
     "attempts": 4,
+    "csg_preset": "garden",
     "view_radius": 1.0,
     "memory_chunks": 2000,
     "lnh_chunks": 2000,
 }
-GENERATION_KEYS = ("preset", "field", "mode", "seed", "solidity", "attempts")
+GENERATION_KEYS = ("preset", "field", "mode", "seed", "solidity", "attempts",
+                   "csg_preset")
 RUNTIME_KEYS = ("view_radius", "memory_chunks", "lnh_chunks")
 WORLD_KEYS = GENERATION_KEYS + RUNTIME_KEYS
 
@@ -40,6 +44,11 @@ def world_identity_for(settings: dict) -> dict:
     # before layer modes existed; only non-default modes add a field.
     if s["mode"] != "wfc":
         identity["mode"] = s["mode"]
+    # csg_preset only affects primitives/pruned; keep default identities
+    # byte-compatible with older layer-mode databases.
+    if (s["mode"] in ("primitives", "pruned")
+            and s["csg_preset"] != WORLD_DEFAULTS["csg_preset"]):
+        identity["csg_preset"] = s["csg_preset"]
     return identity
 
 
@@ -100,6 +109,7 @@ class Config:
     seed: int = 20260214
     solidity: float = 0.30
     attempts: int = 4
+    csg_preset: str = "garden"
 
     # View and storage limits.
     view_radius: float = 1.0
@@ -129,6 +139,9 @@ class Config:
         self.kernel_dir = Path(self.kernel_dir)
         if self.mode not in WORLD_MODES:
             raise ValueError("mode must be one of: " + ", ".join(WORLD_MODES))
+        if self.csg_preset not in CSG_PRESETS:
+            raise ValueError("csg_preset must be one of: " +
+                             ", ".join(CSG_PRESETS))
         if not self.password:
             raise ValueError("a server password is required")
         if self.admin_password and self.admin_password == self.password:
@@ -165,6 +178,7 @@ class Config:
             "seed": self.seed,
             "solidity": self.solidity,
             "attempts": self.attempts,
+            "csg_preset": self.csg_preset,
             "view_radius": self.view_radius,
             "memory_chunks": self.memory_chunks,
             "lnh_chunks": self.lnh_chunks,

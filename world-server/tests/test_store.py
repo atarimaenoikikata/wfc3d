@@ -94,7 +94,8 @@ class StoreTests(unittest.TestCase):
         self.assertEqual((new.seed, new.preset, new.view_radius), (5, "islands", 1.5))
         self.assertEqual((new.password, new.admin_password), ("user", "admin"))
         for bad in ({"field": "nope"}, {"preset": "nope"}, {"mode": "nope"},
-                    {"mode": 1}, {"seed": -1},
+                    {"mode": 1}, {"csg_preset": "nope"}, {"csg_preset": 1},
+                    {"seed": -1},
                     {"seed": True}, {"solidity": 2}, {"attempts": 0},
                     {"view_radius": 13}, {"view_radius": -0.1},
                     {"view_radius": True}, {"view_radius": float("nan")},
@@ -109,6 +110,15 @@ class StoreTests(unittest.TestCase):
         pruned = apply_patch(cfg, {"mode": "pruned"})
         self.assertEqual(pruned.mode, "pruned")
         self.assertEqual(pruned.world_identity()["mode"], "pruned")
+        spires = apply_patch(cfg, {"mode": "primitives", "csg_preset": "spires"})
+        self.assertEqual(spires.csg_preset, "spires")
+        self.assertEqual(spires.world_identity()["csg_preset"], "spires")
+        default_layer = apply_patch(cfg, {"mode": "primitives"})
+        self.assertEqual(default_layer.csg_preset, "garden")
+        self.assertNotIn("csg_preset", default_layer.world_identity())
+        # csg_preset is irrelevant to WFC identity.
+        self.assertNotIn("csg_preset",
+                         apply_patch(cfg, {"csg_preset": "spires"}).world_identity())
         # Default WFC identity stays compatible with pre-mode databases.
         self.assertNotIn("mode", cfg.world_identity())
 
@@ -119,8 +129,8 @@ class StoreTests(unittest.TestCase):
             store.put_tiles((0, 0, 0), bytes([1]) * 512)
             new_settings = {"preset": "islands", "field": "terrain",
                             "mode": "wfc", "seed": 2,
-                            "solidity": 0.4, "attempts": 2, "view_radius": 0,
-                            "memory_chunks": 7, "lnh_chunks": 3}
+                            "solidity": 0.4, "attempts": 2, "csg_preset": "garden",
+                            "view_radius": 0, "memory_chunks": 7, "lnh_chunks": 3}
             store.reset({"preset": "islands", "field": "terrain", "seed": 2,
                          "field_args": {"solidity": 0.4}, "attempts": 2},
                         settings=new_settings)
@@ -152,8 +162,8 @@ class StoreTests(unittest.TestCase):
             meta = read_world_meta(path)
             empty_cli = {k: None for k in
                          ("preset", "field", "mode", "seed", "solidity",
-                          "attempts", "view_radius", "memory_chunks",
-                          "lnh_chunks")}
+                          "attempts", "csg_preset", "view_radius",
+                          "memory_chunks", "lnh_chunks")}
             # A restart without world flags resumes the stored admin settings.
             resolved = resolve_world_settings(empty_cli, meta)
             self.assertEqual(resolved, cfg.persisted_settings())

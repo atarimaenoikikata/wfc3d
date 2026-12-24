@@ -201,6 +201,7 @@ class ChunkService:
             tileset, seed=config.seed, field=config.field,
             field_args=config.field_args, attempts=config.attempts,
             lnh_chunks=config.lnh_chunks, mode=config.mode,
+            csg_preset=config.csg_preset,
         )
         self.store.reset(config.world_identity(), settings=config.persisted_settings())
         self.tileset = tileset

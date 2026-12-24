@@ -553,6 +553,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 new_settings = {
                     "preset": "islands", "field": "terrain", "mode": "wfc",
                     "seed": 99, "solidity": 0.4, "attempts": 2,
+                    "csg_preset": "garden",
                     "view_radius": 0, "memory_chunks": 7, "lnh_chunks": 3,
                 }
                 await admin.send({"type": "admin", "action": "set_settings",
@@ -570,6 +571,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(world["seed"], 99)
                 self.assertEqual(world["solidity"], 0.4)
                 self.assertEqual(world["attempts"], 2)
+                self.assertEqual(world["csg_preset"], "garden")
                 self.assertEqual(world["memory_chunks"], 7)
                 self.assertEqual(world["lnh_chunks"], 3)
                 seen_u = await user.wait_for(
@@ -587,6 +589,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(rec["mode"], "wfc")
                 self.assertEqual(rec["field_args"], {"solidity": 0.4})
                 self.assertEqual(rec["attempts"], 2)
+                self.assertEqual(rec["csg_preset"], "garden")
                 self.assertEqual(rec["lnh_chunks"], 3)
 
                 await user.send({"type": "camera", "chunk": [0, 0, 0]})
@@ -630,7 +633,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 same_settings = {
                     "preset": cfg.preset, "field": cfg.field, "mode": cfg.mode,
                     "seed": cfg.seed, "solidity": cfg.solidity,
-                    "attempts": cfg.attempts,
+                    "attempts": cfg.attempts, "csg_preset": cfg.csg_preset,
                 }
                 # Unchanged world-generation settings without the reset flag
                 # keep the existing live path (no reset).
@@ -673,6 +676,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(rec["seed"], cfg.seed)
                 self.assertEqual(rec["field"], cfg.field)
                 self.assertEqual(rec["mode"], cfg.mode)
+                self.assertEqual(rec["csg_preset"], cfg.csg_preset)
                 await admin.close()
 
     async def test_admin_settings_persist_across_restart(self):
@@ -681,6 +685,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             new_settings = {
                 "preset": "islands", "field": "terrain", "mode": "wfc",
                 "seed": 99, "solidity": 0.4, "attempts": 2,
+                "csg_preset": "garden",
                 "view_radius": 0, "memory_chunks": 7, "lnh_chunks": 3,
             }
             gen1 = FakeGenerator()
@@ -813,6 +818,19 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 st = service.lnh_stats()
                 self.assertEqual(st["prune_cycles"], 99)
                 self.assertEqual(st["pruned"], 7)
+
+                # Changing the CSG preset resets the layer-mode world too.
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": {"mode": "pruned",
+                                               "csg_preset": "spires"}})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertTrue(seen[-1][1]["ok"])
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertEqual(seen[-1][1]["world"]["csg_preset"], "spires")
+                self.assertEqual(gen.reconfigures[-1]["csg_preset"], "spires")
+                self.assertEqual(service.store.stats()["chunks"], 0)
                 await admin.close()
 
     async def test_ephemeral_mode_never_touches_disk(self):
