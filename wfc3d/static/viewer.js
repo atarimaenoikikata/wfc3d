@@ -682,7 +682,19 @@ const WFC = (() => {
           if (generating) gl.uniform3f(puColor, 0.72, 0.88, 0.76);
           else gl.uniform3f(puColor, 0.62, 0.62, 0.66);
           gl.uniform1f(puAlpha, generating ? 0.32 : 0.10);
-          gl.drawArrays(gl.TRIANGLES, 0, 36);
+          if (generating) {
+            // Keep the currently generating chunk as its own full box.
+            gl.drawArrays(gl.TRIANGLES, 0, 36);
+            continue;
+          }
+          // Queued placeholders form a shell: hide faces shared with any
+          // other pending chunk so adjacent boxes don't stack alpha layers.
+          for (let f = 0; f < 6; f++) {
+            const d = FACES[f].d;
+            if (pendingChunks.has(keyOf([c[0] + d[0], c[1] + d[1], c[2] + d[2]])))
+              continue;
+            gl.drawArrays(gl.TRIANGLES, f * 6, 6);
+          }
         }
         gl.bindVertexArray(null);
         gl.depthMask(true);
