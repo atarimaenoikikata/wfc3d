@@ -329,9 +329,10 @@ Server -> client:
   additions/removals as needed).
 - JSON `{"type":"server_shutdown","message":"..."}`
 - JSON `{"type":"status","busy":true,"current":[cx,cy,cz],"started":<unix>,"pending":N,"pending_chunks":[[cx,cy,cz],...],"queue":M,"generated":G,"failed":F}`
-  — `pending` is how many chunks this user's view still waits for and
-  `pending_chunks` lists them (excluding recently failed chunks); sent on
-  camera changes and job start/finish.
+  — `pending` is how many chunks this user's view still waits for (including
+  chunks currently being read from disk) and `pending_chunks` lists them
+  (excluding recently failed chunks); sent on camera changes and job
+  start/finish.
 - JSON `{"type":"remove","chunks":[[cx,cy,cz],...]}`
 - JSON `{"type":"stats", ...}` (see above)
 - JSON `{"type":"chunk_error","chunk":[cx,cy,cz],"message":"..."}`
