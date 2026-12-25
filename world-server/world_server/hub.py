@@ -120,6 +120,10 @@ class WorldHub:
                                                  thread_name_prefix="store-reader")
         self._disk_tasks: set[asyncio.Task] = set()
         self._loading: dict[tuple[int, int, int], int] = {}
+        # Chunks already looked up on disk and found absent in this epoch.
+        # Without this, every camera turn re-queries SQLite for all queued
+        # chunks (and temporarily removes them from the pending placeholders).
+        self._disk_missing: set[tuple[int, int, int]] = set()
         self._epoch = 0
 
     # -- lifecycle ----------------------------------------------------------
@@ -388,6 +392,7 @@ class WorldHub:
             # Any disk load still in flight belongs to the old world.
             self._epoch += 1
             self._loading.clear()
+            self._disk_missing.clear()
             await loop.run_in_executor(
                 self.executor, self.service.reset_blocking,
                 new_config, self.tileset_factory,
@@ -465,7 +470,7 @@ class WorldHub:
             payload = self.service.get_cached_payload(c)
             if payload is not None:
                 self._send_chunk(session, c, payload)
-            elif c not in self._loading:
+            elif c not in self._loading and c not in self._disk_missing:
                 to_load.append(c)
         if to_load:
             self.service.note_misses(len(to_load))
@@ -488,6 +493,7 @@ class WorldHub:
     async def _load_disk(self, coords, epoch: int) -> None:
         loop = asyncio.get_running_loop()
         found: dict[tuple[int, int, int], bytes] = {}
+        ok = True
         try:
             found = await loop.run_in_executor(
                 self._disk_executor, self.service.load_payloads_blocking, coords
@@ -495,6 +501,7 @@ class WorldHub:
         except asyncio.CancelledError:
             raise
         except Exception:
+            ok = False
             log.exception("disk load failed for %d chunk(s)", len(coords))
         finally:
             for c in coords:
@@ -502,7 +509,12 @@ class WorldHub:
                     self._loading.pop(c, None)
         if self._closed or epoch != self._epoch:
             return
+        if ok:
+            for c in coords:
+                if c not in found:
+                    self._disk_missing.add(c)
         for c, payload in found.items():
+            self._disk_missing.discard(c)
             self.service.cache_put(c, payload)
             for s in self.sessions.values():
                 if not s.closed and c in s.desired and c not in s.loaded:
@@ -538,10 +550,12 @@ class WorldHub:
 
     # -- scheduler ----------------------------------------------------------
     def _pending_coords(self, session: Session, now: float) -> list[tuple[int, int, int]]:
+        # Disk loads are still pending from the client's point of view: keep
+        # them in the status/placeholder list so it doesn't blink when the
+        # view is refreshed or the queue order changes.
         return [
             c for c in session.desired
-            if c not in session.loaded and c not in self._loading
-            and not self.service.failed_recent(c, now)
+            if c not in session.loaded and not self.service.failed_recent(c, now)
         ]
 
     def _pending(self, session: Session, now: float) -> int:
@@ -693,6 +707,7 @@ class WorldHub:
             return
 
         self.service.cache_put(coords, payload)
+        self._disk_missing.discard(coords)
         self.service.clear_failed(coords)
         self.last_ms = (time.perf_counter() - t0) * 1000.0
         self.gen_times_ms.append(self.last_ms)

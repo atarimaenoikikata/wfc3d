@@ -1,5 +1,6 @@
 import asyncio
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -246,13 +247,13 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 # Pre-populate the canonical store so the view comes from disk.
                 for i, c in enumerate(region):
                     service.store.put_tiles(c, bytes([i % 2 + 1]) * 512)
-                original = service.store.get_tiles_many
+                original = service.store.get_payload_many
 
                 def slow_load(coords):
                     time.sleep(0.4)
                     return original(coords)
 
-                service.store.get_tiles_many = slow_load
+                service.store.get_payload_many = slow_load
                 user = await connect(ws_url)
                 await user.wait_for(
                     lambda it: it[0] == "json" and it[1].get("type") == "welcome")
@@ -367,6 +368,86 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     and it[1]["pending_chunks"][0] == [-1, 0, 0])
                 self.assertIn([-1, 0, 0], seen[-1][1]["pending_chunks"])
                 await a.close()
+
+    async def test_pending_placeholders_stay_stable_during_disk_lookup(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, view_radius=1, stats_interval=0.05)
+            gen = FakeGenerator(delay=0.2)
+            region = set(chunks_in_view((0, 0, 0), 1))
+            async with run_server(cfg, gen) as (_http, ws_url, app):
+                service = app[SERVICE_KEY]
+                original = service.store.get_payload_many
+                calls = []
+                release = threading.Event()
+
+                def slow_load(coords):
+                    calls.append(tuple(coords))
+                    release.wait(2.0)
+                    return original(coords)
+
+                service.store.get_payload_many = slow_load
+                a = await connect(ws_url)
+                await a.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                try:
+                    await a.send({"type": "camera", "chunk": [0, 0, 0],
+                                  "forward": [1, 0, 0]})
+                    seen = await a.wait_for(
+                        lambda it: it[0] == "json" and it[1].get("type") == "status")
+                    st = seen[-1][1]
+                    # While the disk lookup is in flight, every missing view
+                    # chunk is still a pending placeholder.
+                    self.assertEqual(
+                        {tuple(c) for c in st["pending_chunks"]}, region)
+                    self.assertEqual(st["pending"], len(region))
+                    for _ in range(100):
+                        if calls:
+                            break
+                        await asyncio.sleep(0.01)
+                    self.assertEqual(len(calls), 1)
+
+                    # Reordering the queue (camera turn) must not empty or
+                    # blink the placeholders, and must not re-query disk for
+                    # chunks already being looked up.
+                    await a.send({"type": "camera", "chunk": [0, 0, 0],
+                                  "forward": [-1, 0, 0]})
+                    seen = await a.wait_for(
+                        lambda it: it[0] == "json" and it[1].get("type") == "status"
+                        and it[1].get("pending_chunks")
+                        and it[1]["pending_chunks"][0] == [0, 0, 0]
+                        and it[1]["pending_chunks"][1] == [-1, 0, 0])
+                    st = seen[-1][1]
+                    self.assertEqual(
+                        {tuple(c) for c in st["pending_chunks"]}, region)
+                    self.assertEqual(st["pending"], len(region))
+                    self.assertEqual(len(calls), 1)
+                    release.set()
+
+                    # Once disk lookup found them absent, another turn while
+                    # they are queued still keeps the placeholders and skips
+                    # the redundant disk query.
+                    seen = await a.wait_for(
+                        lambda it: it[0] == "json" and it[1].get("type") == "status"
+                        and it[1].get("current") == [0, 0, 0])
+                    self.assertEqual(len(calls), 1)
+                    await a.send({"type": "camera", "chunk": [0, 0, 0],
+                                  "forward": [1, 0, 0]})
+                    seen = await a.wait_for(
+                        lambda it: it[0] == "json" and it[1].get("type") == "status"
+                        and len(it[1].get("pending_chunks") or []) > 1
+                        and it[1]["pending_chunks"][1] == [1, 0, 0])
+                    st = seen[-1][1]
+                    self.assertEqual(
+                        {tuple(c) for c in st["pending_chunks"]}, region)
+                    self.assertEqual(len(calls), 1)
+
+                    await a.collect_until(
+                        lambda chunks, statuses, last: len(chunks) == len(region)
+                        and statuses and statuses[-1]["pending"] == 0
+                        and statuses[-1]["busy"] is False)
+                finally:
+                    release.set()
+                    await a.close()
 
     async def test_live_view_radius_and_runtime_limits_without_reset(self):
         with tempfile.TemporaryDirectory() as td:
