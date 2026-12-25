@@ -251,5 +251,27 @@ check('pending chunks draw placeholder boxes and clear on load', () => {
   v.dispose();
 });
 
+check('queued placeholders cull shared faces; current chunk stays separate', () => {
+  const v = WFC.createViewer(makeContainer(), { height: 400 });
+  v.setEye([8, 8, 8]);
+  // Three isolated queued chunks: 6 faces each.
+  drawCalls = 0;
+  v.setPendingChunks([[0, 0, 0], [2, 0, 0], [4, 0, 0]], null);
+  pump(2);
+  assert.strictEqual(drawCalls, 18, 'isolated faces: ' + drawCalls);
+  // A contiguous line: the two shared boundaries remove 4 faces -> 14.
+  drawCalls = 0;
+  v.setPendingChunks([[0, 0, 0], [1, 0, 0], [2, 0, 0]], null);
+  pump(2);
+  assert.strictEqual(drawCalls, 14, 'culled faces: ' + drawCalls);
+  // The generating middle chunk draws its full box in one call, while the
+  // queued neighbours hide their faces touching it: 1 + 5 + 5 = 11.
+  drawCalls = 0;
+  v.setPendingChunks([[0, 0, 0], [1, 0, 0], [2, 0, 0]], [1, 0, 0]);
+  pump(2);
+  assert.strictEqual(drawCalls, 11, 'current + culled queued: ' + drawCalls);
+  v.dispose();
+});
+
 console.log(failures ? failures + ' failure(s)' : 'viewer ok');
 process.exit(failures ? 1 : 0);
