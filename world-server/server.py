@@ -197,7 +197,8 @@ def main(argv=None) -> int:
         build_kernel=not args.no_build, stats_interval=args.stats_interval,
     )
     log.info("loading world %s/%s mode=%s seed=%s, db=%s", config.preset,
-             config.field, config.mode, config.seed, config.db_path)
+             config.field, config.mode, config.seed,
+             "memory" if config.ephemeral else config.db_path)
     try:
         app = create_app(config)
     except Exception as exc:
