@@ -41,6 +41,8 @@ proj/
   scripts/check_layers.py     проверка LNH-слоёв, CSG и BFS против эталона
   scripts/bench_layers.py     бенчмарк LNH CSG/BFS
   scripts/bench_lnh.py        микро-бенчмарк LNH
+  scripts/bench_generators.py бенчмарк генераторов world-server по конфигурациям
+  scripts/bench_generators_emu.sh  тот же бенчмарк через gpc-emu (без GPC)
   results/                    превью и автономный HTML (создаётся при запуске)
 ```
 
@@ -218,6 +220,36 @@ k.close()
 | LNH: вставка / поиск | ~300 / ~93 такта |
 | тактовая частота ядра (по TSC) | ~145 МГц |
 | RAM ядра | ~26 КБ из 64 КБ |
+
+## Бенчмарк генераторов: GPC против gpc-emu
+
+`scripts/bench_generators.py` измеряет `world_server.generator.GpcGenerator`
+напрямую, без HTTP-сервера, SQLite и записей чанков на диск (только
+необязательный один JSON через `--out`). По умолчанию берутся 8 именованных
+конфигураций: `wfc-caves`, `wfc-grove-canopy`, `hybrid-grove`,
+`primitives-{garden,spires,caverns,crystals}` и `pruned-garden`. Время —
+только вызов `generator.generate()` (в слоёвых режимах включает извлечение
+payload из LNH); загрузка ядра и тайлсета считается отдельно.
+
+```bash
+# локально без GPC: обёртка сама собирает gpc-emu shim при необходимости
+scripts/bench_generators_emu.sh --out /tmp/emu.json
+
+# на машине с GPC: сравнить с результатом эмулятора
+python3 scripts/bench_generators.py --no-build --baseline /tmp/emu.json
+
+# сравнить два готовых JSON без GPC
+python3 scripts/bench_generators.py --compare-only /tmp/emu.json /tmp/gpc.json
+```
+
+`--configs` выбирает конфигурации (`--list-configs` покажет список),
+`--chunks`/`--repeat` задают объём замера. `--baseline -` читает baseline из
+stdin, так что на `teracloud1` можно не писать файлы в JuiceFS.
+
+Замер на 4 чанках на конфигурацию (среднее мс/чанк): GPC быстрее gpc-emu в
+7,1–10,5 раза (среднее геометрическое ~8,4×). WFC/hybrid — ~210–240 мс
+против ~2,1–2,3 с на эмуляторе; primitives/pruned — ~38–59 мс против
+~270–430 мс.
 
 ## Проверки
 
