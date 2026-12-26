@@ -360,6 +360,29 @@ the chunk currently being generated on the GPC gets a stronger shade, while
 chunks queued for generation are dimmer.  The statistics panel also shows GPC
 activity when this user is fully loaded.
 
+## Benchmarking
+
+`scripts/bench_generators.py` benchmarks `GpcGenerator` directly across named
+world configurations (`wfc-caves`, `wfc-grove-canopy`, `hybrid-grove`, the four
+`primitives-*` CSG presets and `pruned-garden`).  It does not start the server
+or touch SQLite; only generation time is measured and a single optional JSON
+result can be written with `--out`.
+
+```bash
+# Local emulator baseline (builds the gpc-emu shim if needed):
+scripts/bench_generators_emu.sh --out /tmp/emu.json
+
+# On a GPC machine: compare against the emulator baseline
+python3 scripts/bench_generators.py --no-build --baseline /tmp/emu.json
+
+# Compare two saved result files without a GPC
+python3 scripts/bench_generators.py --compare-only /tmp/emu.json /tmp/gpc.json
+```
+
+Use `--list-configs` to see the configurations, `--configs` to select a
+subset, and `--chunks` / `--repeat` to control the workload.  `--baseline -`
+reads the baseline JSON from stdin.
+
 ## Tests
 
 ```bash

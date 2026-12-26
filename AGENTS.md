@@ -35,7 +35,8 @@ wfc3d/                      Python package
   static/viewer.js          WebGL2 voxel renderer (mesher + fly camera)
 notebook/wfc3d.py           jupytext percent source -> wfc3d.ipynb
 notebook/wfc3d.ipynb        executed notebook with outputs
-scripts/                    deploy.sh, checks, benchmarks, previews
+scripts/                    deploy.sh, checks, benchmarks (incl. bench_generators.py
+                            + bench_generators_emu.sh), previews
 results/                    generated images + results/world.html
 local-notes/                historical agent notes + local env instructions (gitignored)
 gpc-doc/                    GPC documentation dump (gitignored)
@@ -121,6 +122,10 @@ python3 scripts/check_kernel.py caves uniform 1 7
 python3 scripts/check_world.py caves 1 7
 python3 scripts/bench_lnh.py
 python3 scripts/check_widget_stream.py
+
+# Benchmark world-server generators; emu wrapper runs locally without GPC
+scripts/bench_generators_emu.sh --out /tmp/emu.json
+python3 scripts/bench_generators.py --no-build --baseline /tmp/emu.json
 
 # Headless viewer/widget/export/wire tests (node + anywidget)
 node scripts/check_viewer.js
