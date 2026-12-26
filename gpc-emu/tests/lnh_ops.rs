@@ -22,6 +22,8 @@ const RD_MBOX_BASE: u64 = 0x80;
 const OP_INS: u8 = 0x2;
 const OP_SEARCH: u8 = 0x5;
 const OP_NUM: u8 = 0x7;
+const OP_PAND: u8 = 0x9;
+const OP_PNOT: u8 = 0xA;
 const OP_LSEQ: u8 = 0xB;
 const OP_LS: u8 = 0xC;
 const OP_GREQ: u8 = 0xD;
@@ -324,4 +326,36 @@ fn cntl_reset_tsc_and_reset_spu_behavior_preserved() {
     l.write_reg(REG_CNTL, 1 << 48);
     assert_eq!(cardinality(&mut l, 1), 0);
     assert_eq!((l.read_reg(RD_STATE) >> MBOX_VFLAG_BASE) & 0xff, 0);
+}
+
+
+#[test]
+fn set_op_structure_order_quirks_are_emulated() {
+    let mut l = Lnh::new();
+    insert(&mut l, 5, 10, 100);
+    insert(&mut l, 5, 20, 200);
+    insert(&mut l, 3, 20, 300);
+
+    // Self-AND with destination below source is corrupt on real hardware.
+    l.write_reg(REG_CMD, cmd(OP_PAND, (5 << 6) | (5 << 3) | 2));
+    assert_eq!(l.read_reg(RD_STATE) & ERROR_FLAG, ERROR_FLAG);
+
+    // Self-AND with destination above source works.
+    l.write_reg(REG_CMD, cmd(OP_PAND, (5 << 6) | (5 << 3) | 6));
+    assert_eq!(l.read_reg(RD_STATE) & ERROR_FLAG, 0);
+    assert_struct_contents(&mut l, 6, &[10, 20], &[100, 200]);
+
+    // PNOT with destination below source is corrupt on real hardware.
+    l.write_reg(REG_CMD, cmd(OP_PNOT, (3 << 6) | (5 << 3) | 2));
+    assert_eq!(l.read_reg(RD_STATE) & ERROR_FLAG, ERROR_FLAG);
+
+    // PNOT with destination above source is A \ B.
+    l.write_reg(REG_CMD, cmd(OP_PNOT, (3 << 6) | (5 << 3) | 6));
+    assert_eq!(l.read_reg(RD_STATE) & ERROR_FLAG, 0);
+    assert_struct_contents(&mut l, 6, &[10], &[100]);
+
+    // Distinct-source AND is fine for any destination index.
+    l.write_reg(REG_CMD, cmd(OP_PAND, (3 << 6) | (5 << 3) | 2));
+    assert_eq!(l.read_reg(RD_STATE) & ERROR_FLAG, 0);
+    assert_struct_contents(&mut l, 2, &[20], &[200]);
 }

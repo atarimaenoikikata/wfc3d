@@ -252,6 +252,17 @@ impl Lnh {
                 let b = ((cmd >> 6) & 0x7) as usize;
                 if a >= 8 || b >= 8 || str_idx >= 8 {
                     ok = false;
+                } else if (op == OP_PAND && a == b && str_idx < a)
+                    || (op == OP_PNOT && str_idx < a)
+                {
+                    // Observed on real GPC hardware: self-AND with the
+                    // destination structure index below the source, and PNOT
+                    // with R < A, return success but leave a corrupt tree
+                    // (duplicated/truncated records).  The ideal BTreeMap
+                    // cannot represent that corruption; report an error
+                    // instead so code that relies on these patterns fails in
+                    // the emulator too.  The kernel avoids both cases.
+                    ok = false;
                 } else {
                     // Key-set algebra; on overlapping keys values come from A
                     // (matches the observed hardware behaviour and the

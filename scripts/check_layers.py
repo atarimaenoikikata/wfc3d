@@ -249,6 +249,35 @@ def main() -> int:
         if not presets_all_ok:
             fails += 1
 
+        # 10. Regression for set-operation quirks: debris chunks with an empty
+        #     DETAIL layer used to lose most records on real hardware (self-AND
+        #     copy into a lower structure index).  CSG output must match the
+        #     set algebra over the raw layers on these chunks too.
+        quirk_chunks = (("garden", (-2, 1, 0)),
+                        ("spires", (-2, 2, -2)),
+                        ("crystals", (-2, 2, -2)))
+        quirk_ok = True
+        for name, c in quirk_chunks:
+            lw = LayeredWorld(k, ts, seed=seed, mode="primitives",
+                              csg_preset=name)
+            lw.generate_region([c])
+            base = lw.layer_voxels(S_BASE, c)
+            top = lw.layer_voxels(S_TOP, c)
+            carve = lw.layer_voxels(S_CARVE, c)
+            detail = lw.layer_voxels(S_DETAIL, c)
+            final = lw.voxels(c)
+            exp = np.where(top != 0, top, base)
+            exp = np.where(carve != 0, 0, exp)
+            exp = np.where(exp != 0, exp, detail)
+            if not np.array_equal(final, exp) or not (final != 0).any():
+                quirk_ok = False
+                print(f"  quirk chunk mismatch: {name} {c} "
+                      f"final={int((final != 0).sum())} "
+                      f"expected={int((exp != 0).sum())}", flush=True)
+        print(f"CSG quirk chunks (empty DETAIL): match={quirk_ok}", flush=True)
+        if not quirk_ok:
+            fails += 1
+
         print("OK" if fails == 0 else f"{fails} failure(s)", flush=True)
         return 1 if fails else 0
     finally:

@@ -133,6 +133,15 @@ Building the C++ shim requires `g++`, `linux-headers` and `make` (on Alpine:
   overlapping keys; `GRLS` keeps `KEY2LNH < key < GRLSKEY2LNH`). Queue-reset
   (`*R`/`*QR`) and mailbox-reset control bits are modelled; `SQUIZ` is a no-op
   because the `BTreeMap` model needs no compaction.
+- Real-GPC set-operation quirks that the ideal `BTreeMap` cannot reproduce are
+  handled conservatively: self-AND (`PAND` with `A == B`) with `R < A`, and
+  `PNOT` with `R < A`, report an error instead of returning the corrupt
+  duplicated/truncated tree observed on hardware. The kernel avoids both
+  patterns (it copies via batched traversal + inserts and falls back to manual
+  `A \ B` when `R < A`). The real `POR` traversal bug and the interaction
+  between ordered traversal and interleaved writes to another structure are
+  not modelled; the kernel avoids `POR` and batches every traverse-then-write
+  loop.
 - Exact LNH capacity limits, queue credits and hardware timing are not modelled.
   `TSC`/`CSC` simply count guest instructions.
 - The CUSE device frontend is **not included**; the `liblnh64.so` shim is the
