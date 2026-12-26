@@ -134,7 +134,9 @@ def check_layers() -> int:
     cases = (
         ("hybrid", "hybrid", "uniform", "garden"),
         ("hybrid_canopy", "hybrid", "canopy", "garden"),
+        ("primitives", "primitives", "canopy", "garden"),
         ("primitives", "primitives", "canopy", "spires"),
+        ("pruned", "pruned", "canopy", "garden"),
         ("pruned", "pruned", "canopy", "crystals"),
     )
     for profile, mode, field, preset in cases:

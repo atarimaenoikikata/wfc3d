@@ -7,7 +7,9 @@ from pathlib import Path
 import numpy as np
 
 from world_server.chunks import tiles_to_voxels
-from world_server.config import Config, resolve_world_settings
+from world_server.config import (
+    CSG_GEOMETRY_VERSION, Config, resolve_world_settings,
+)
 from world_server.settings import apply_patch
 from world_server.store import ChunkStore, MemoryStore, StoreError, read_world_meta
 from world_server.view import chunks_in_view
@@ -107,20 +109,45 @@ class StoreTests(unittest.TestCase):
         new_mode = apply_patch(cfg, {"mode": "primitives"})
         self.assertEqual(new_mode.mode, "primitives")
         self.assertEqual(new_mode.world_identity()["mode"], "primitives")
+        self.assertEqual(new_mode.world_identity()["csg_version"],
+                         CSG_GEOMETRY_VERSION)
         pruned = apply_patch(cfg, {"mode": "pruned"})
         self.assertEqual(pruned.mode, "pruned")
         self.assertEqual(pruned.world_identity()["mode"], "pruned")
+        self.assertEqual(pruned.world_identity()["csg_version"],
+                         CSG_GEOMETRY_VERSION)
         spires = apply_patch(cfg, {"mode": "primitives", "csg_preset": "spires"})
         self.assertEqual(spires.csg_preset, "spires")
         self.assertEqual(spires.world_identity()["csg_preset"], "spires")
+        # Only the changed/seeded garden geometry needs a version bump; the
+        # fixed spires/caverns/crystals identities stay compatible.
+        self.assertNotIn("csg_version", spires.world_identity())
         default_layer = apply_patch(cfg, {"mode": "primitives"})
         self.assertEqual(default_layer.csg_preset, "garden")
         self.assertNotIn("csg_preset", default_layer.world_identity())
         # csg_preset is irrelevant to WFC identity.
         self.assertNotIn("csg_preset",
                          apply_patch(cfg, {"csg_preset": "spires"}).world_identity())
-        # Default WFC identity stays compatible with pre-mode databases.
+        # Default WFC/hybrid identities stay compatible with older databases.
         self.assertNotIn("mode", cfg.world_identity())
+        self.assertNotIn("csg_version", cfg.world_identity())
+        hybrid = apply_patch(cfg, {"mode": "hybrid"})
+        self.assertNotIn("csg_version", hybrid.world_identity())
+
+    def test_old_layer_geometry_identity_is_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "old.sqlite3"
+            old_ident = {"preset": "grove", "field": "canopy", "mode": "primitives",
+                         "seed": 1}
+            store = ChunkStore(path, old_ident,
+                               settings={"mode": "primitives", "seed": 1})
+            store.put_payload((0, 0, 0), bytes([1]) * 4096)
+            store.close()
+            cfg = Config(password="u", admin_password="a", preset="grove",
+                         field="canopy", mode="primitives", seed=1,
+                         db_path=path)
+            with self.assertRaises(StoreError):
+                ChunkStore(path, cfg.world_identity())
 
     def test_store_reset_clears_chunks_and_identity(self):
         with tempfile.TemporaryDirectory() as td:

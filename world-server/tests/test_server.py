@@ -919,6 +919,23 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(seen[-1][1]["world"]["csg_preset"], "spires")
                 self.assertEqual(gen.reconfigures[-1]["csg_preset"], "spires")
                 self.assertEqual(service.store.stats()["chunks"], 0)
+
+                # The seed is part of layer-mode identity too (garden is
+                # seeded), so changing it resets the layer world and reaches
+                # the generator.
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": {"mode": "pruned",
+                                               "csg_preset": "garden",
+                                               "seed": 123}})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertTrue(seen[-1][1]["ok"])
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertEqual(seen[-1][1]["world"]["seed"], 123)
+                self.assertEqual(seen[-1][1]["world"]["csg_preset"], "garden")
+                self.assertEqual(gen.reconfigures[-1]["seed"], 123)
+                self.assertEqual(service.store.stats()["chunks"], 0)
                 await admin.close()
 
     async def test_ephemeral_mode_never_touches_disk(self):

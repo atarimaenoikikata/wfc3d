@@ -315,15 +315,16 @@ void layer_emit_canopy() {
 #endif
 #ifdef MOD_PRIMITIVES
 // Synthetic integer primitives for the LNH-only ablation mode.
-// Input: MAGIC, cx, cy, cz, seed (reserved), csg_preset.
+// Input: MAGIC, cx, cy, cz, seed, csg_preset.
 void layer_emit_primitives() {
     wire::read(6);
     if (wire::words[0] != MAGIC) { mq_send(3); return; }
     const int64_t cx = wire::i32(1), cy = wire::i32(2), cz = wire::i32(3);
+    const uint64_t seed = wire::words[4];
     const uint64_t preset = wire::words[5];
     if (preset >= layers::CSG_PRESET_COUNT) { mq_send(3); return; }
     uint32_t counts[4];
-    layers::emit_primitives_chunk(cx, cy, cz, (uint32_t)preset, counts);
+    layers::emit_primitives_chunk(cx, cy, cz, seed, (uint32_t)preset, counts);
     mq_send(0u);
     mq_send(counts[0]);
     mq_send(counts[1]);

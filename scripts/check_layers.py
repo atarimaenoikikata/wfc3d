@@ -18,6 +18,35 @@ from wfc3d.layers import (
 from wfc3d.world import chunks_around
 
 
+def find_garden_debris_chunk(k, ts, seed):
+    """Find a seeded garden chunk with interior floating debris and no DETAIL.
+
+    Garden debris is hash-placed per 48x48 macro-cell (3x3 chunks) above the
+    blobs/caps, so scan a few macro-cells' y=2 chunks for one that has a
+    detached piece removed by boundary-seeded BFS pruning and an empty DETAIL
+    layer (the hardware CSG quirk case).
+    """
+    for cell_x in range(4):
+        for cell_z in range(4):
+            for lx in range(3):
+                for lz in range(3):
+                    c = (cell_x * 3 + lx, 2, cell_z * 3 + lz)
+                    lw = LayeredWorld(k, ts, seed=seed, mode="primitives",
+                                      csg_preset="garden")
+                    lw.generate_region([c])
+                    v = lw.voxels(c).copy()
+                    if not v.any():
+                        continue
+                    detail = lw.layer_voxels(S_DETAIL, c)
+                    if detail.any():
+                        continue
+                    ref = reference_reachable_chunk(v, c, seed_y=2,
+                                                    boundary=True)
+                    if int(((v != 0) & ~ref).sum()) > 0:
+                        return c
+    raise RuntimeError("no seeded garden debris chunk found")
+
+
 def main() -> int:
     preset = sys.argv[1] if len(sys.argv) > 1 else "grove"
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else 20260214
@@ -185,25 +214,92 @@ def main() -> int:
         if not ext_ok:
             fails += 1
 
-        # 8. Primitives + LNH BFS mode: floating debris is removed while the
-        #    grounded blobs/roots/moss survive (matches the NumPy reference).
-        raw_p = LayeredWorld(k, ts, seed=seed, mode="primitives")
-        raw_p.generate_region([(0, 1, 0)])
-        raw_v = raw_p.voxels((0, 1, 0)).copy()
-        pr_p = LayeredWorld(k, ts, seed=seed, mode="pruned")
-        pr_p.generate_region([(0, 1, 0)])
-        pr_v = pr_p.voxels((0, 1, 0)).copy()
-        ref_pr = reference_reachable({(0, 1, 0): raw_v}, seed_y=2,
-                                     boundary=True)[(0, 1, 0)]
-        exp_pr = np.where(ref_pr, raw_v, 0)
-        pr_ok = (np.array_equal(pr_v, exp_pr)
-                 and int((raw_v != 0).sum()) > int((pr_v != 0).sum())
-                 and int(raw_v[6, 11, 6]) != 0
-                 and int(pr_v[6, 11, 6]) == 0)  # debris at world (6,27,6)
+        # 8. Primitives + LNH BFS mode: seeded garden floating debris is removed
+        #    while the grounded blobs/roots/moss survive (matches the NumPy
+        #    reference).  Debris is hash-placed per 48x48 macro-cell, so find a
+        #    chunk that actually contains detached interior debris.
+        garden_debris_chunk = find_garden_debris_chunk(k, ts, seed)
+        region = [(0, 0, 0), (0, 1, 0), garden_debris_chunk]
+        raw_p = LayeredWorld(k, ts, seed=seed, mode="primitives",
+                             csg_preset="garden")
+        raw_p.generate_region(region)
+        raw_chunks = {c: raw_p.voxels(c).copy() for c in region}
+        pr_p = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                            csg_preset="garden")
+        pr_p.generate_region(region)
+        pr_chunks = {c: pr_p.voxels(c).copy() for c in region}
+        ref_pr = reference_reachable(raw_chunks, seed_y=2, boundary=True)
+        pr_ok = all(
+            np.array_equal(pr_chunks[c], np.where(ref_pr[c], raw_chunks[c], 0))
+            for c in region)
+        raw_total = sum(int((v != 0).sum()) for v in raw_chunks.values())
+        kept_total = sum(int((v != 0).sum()) for v in pr_chunks.values())
+        pruned_total = raw_total - kept_total
+        pr_ok = (pr_ok and pruned_total > 0 and kept_total > 0
+                 and int((pr_chunks[garden_debris_chunk] != 0).sum())
+                 < int((raw_chunks[garden_debris_chunk] != 0).sum()))
         print(f"primitives + LNH BFS pruning: match={pr_ok} "
-              f"raw={int((raw_v != 0).sum())} kept={int((pr_v != 0).sum())} "
-              f"pruned={int(((raw_v != 0) & ~ref_pr).sum())}", flush=True)
+              f"raw={raw_total} kept={kept_total} pruned={pruned_total} "
+              f"debris_chunk={garden_debris_chunk}", flush=True)
         if not pr_ok:
+            fails += 1
+
+        # 8b. Seeded garden CSG preset: same seed reproduces bit-identically,
+        #     a different seed changes the chunk, and independently generated
+        #     adjacent chunks seam together (a blob/feature crosses the face).
+        def gen_garden(coords, s):
+            lw = LayeredWorld(k, ts, seed=s, mode="primitives",
+                              csg_preset="garden")
+            lw.generate_region(list(coords))
+            return {c: lw.voxels(c).copy() for c in coords}
+
+        seam_pair = None
+        seam_reg = None
+        seam_contacts = 0
+        for a, b in (((0, 0, 0), (1, 0, 0)),
+                     ((0, 0, 0), (0, 0, 1)),
+                     ((1, 0, 0), (2, 0, 0)),
+                     ((0, 1, 0), (1, 1, 0))):
+            reg_ab = gen_garden([a, b], seed)
+            if a[0] + 1 == b[0]:
+                fa, fb, yaxis = reg_ab[a][15], reg_ab[b][0], 0
+            elif a[2] + 1 == b[2]:
+                fa, fb, yaxis = (reg_ab[a][:, :, 15], reg_ab[b][:, :, 0], 1)
+            else:
+                fa, fb, yaxis = (reg_ab[a][:, 15, :], reg_ab[b][:, 0, :], 0)
+            ythr = max(0, 5 - a[1] * 16)  # world y > 4 is above the ground
+            both = (fa != 0) & (fb != 0)
+            if yaxis == 0:
+                contacts = (int(both[ythr:].sum())
+                            if both.shape[0] > ythr else 0)
+            else:
+                contacts = (int(both[:, ythr:].sum())
+                            if both.shape[1] > ythr else 0)
+            if contacts > 0:
+                seam_pair, seam_reg, seam_contacts = (a, b), reg_ab, contacts
+                break
+        if seam_pair is None:
+            seam_ok = False
+        else:
+            a, b = seam_pair
+            rev_ab = gen_garden([b, a], seed)
+            again_ab = gen_garden([a, b], seed)
+            alone_a = gen_garden([a], seed)[a]
+            alone_b = gen_garden([b], seed)[b]
+            reproducible = all(
+                np.array_equal(seam_reg[c], again_ab[c]) for c in (a, b))
+            order_indep = all(
+                np.array_equal(seam_reg[c], rev_ab[c]) for c in (a, b))
+            chunk_indep = (np.array_equal(seam_reg[a], alone_a)
+                           and np.array_equal(seam_reg[b], alone_b))
+            diff_chunk = gen_garden(
+                [a], (seed + 1) & 0xFFFFFFFFFFFFFFFF)[a]
+            diff_ok = not np.array_equal(seam_reg[a], diff_chunk)
+            seam_ok = (reproducible and order_indep and chunk_indep
+                       and diff_ok and seam_contacts > 0)
+        print(f"seeded garden checks: seam={seam_ok} "
+              f"pair={seam_pair} cross_face_contacts={seam_contacts}", flush=True)
+        if not seam_ok:
             fails += 1
 
         # 9. CSG geometry presets: distinct shapes, non-empty chunks, pruning
@@ -253,7 +349,7 @@ def main() -> int:
         #     DETAIL layer used to lose most records on real hardware (self-AND
         #     copy into a lower structure index).  CSG output must match the
         #     set algebra over the raw layers on these chunks too.
-        quirk_chunks = (("garden", (-2, 1, 0)),
+        quirk_chunks = (("garden", garden_debris_chunk),
                         ("spires", (-2, 2, -2)),
                         ("crystals", (-2, 2, -2)))
         quirk_ok = True
@@ -274,6 +370,9 @@ def main() -> int:
                 print(f"  quirk chunk mismatch: {name} {c} "
                       f"final={int((final != 0).sum())} "
                       f"expected={int((exp != 0).sum())}", flush=True)
+            if name == "garden" and (detail != 0).any():
+                quirk_ok = False
+                print(f"  garden quirk chunk has DETAIL: {c}", flush=True)
         print(f"CSG quirk chunks (empty DETAIL): match={quirk_ok}", flush=True)
         if not quirk_ok:
             fails += 1
