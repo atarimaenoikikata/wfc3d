@@ -503,43 +503,52 @@ static uint32_t emit_primitives_chunk(int64_t cx, int64_t cy, int64_t cz,
 // --- hardware CSG ----------------------------------------------------------
 // op: 0 = AND, 1 = OR, 2 = NOT.  Result goes to R after clearing it.
 //
-// Hardware quirks observed on this firmware:
+// Hardware quirks observed on this firmware (and NOT modelled by the
+// emulator's ideal BTreeMap, which is why emulator-only tests used to pass):
 //   * Set instructions report an error if a source structure is empty.
 //   * lnh_or_sync(POR) returns the right cardinality, but the resulting tree's
 //     ordered traversal (get_first/next and NSM) stops at the first leaf
 //     boundary.  AND and NOT trees traverse correctly.
-// We therefore implement OR as: copy A with AND(A,A,R), then walk B in order
-// and insert only keys not already in A (keeping A precedence on overlaps).
-// AND/NOT results are traversable, and the copy keeps R's tree valid.
+//   * Self-AND (AND(X, X, R)) is NOT a reliable copy: it can duplicate or
+//     truncate records.  We never use it; copies go through batched
+//     traversal + ordinary inserts instead.
+//   * PNOT(A, B, R) is unreliable when R < A (destination structure index
+//     lower than the source).  In that case we copy A and delete B's keys
+//     manually; the normal compose step uses R=7 > A=6 and hardware NOT.
+//   * Mixing traversal commands with inserts into another structure can make
+//     traversal of set-operation results skip records, so every
+//     traverse-then-write loop below batches the reads before the writes.
+//
+// We therefore implement OR as: copy B (batched inserts), then overwrite/
+// insert every A key with its value (A precedence on overlaps).
+static bool copy_structure(uint64_t src, uint64_t dst);
+static bool merge_insert(uint64_t src, uint64_t dst);
+static bool merge_delete(uint64_t src, uint64_t dst);
+
 static bool apply_csg(int op, uint64_t A, uint64_t B, uint64_t R) {
-    lnh_del_str_sync(R);
-    const uint32_t na = lnh_get_num(A);
-    const uint32_t nb = lnh_get_num(B);
+    // Emptiness via traversal: CARDINALITY (lnh_get_num) is unreliable after
+    // set operations / interleaved commands.
+    const bool a_empty = !lnh_get_first(A);
+    const bool b_empty = !lnh_get_first(B);
     if (op == 0) {                       // AND
-        if (!na || !nb) return true;
+        lnh_del_str_sync(R);
+        if (a_empty || b_empty) return true;
         return lnh_and_sync(A, B, R);
     }
     if (op == 1) {                       // OR
-        if (!na && !nb) return true;
-        if (!na) return lnh_and_sync(B, B, R);
-        if (!nb) return lnh_and_sync(A, A, R);
-        // Copy B with hardware AND, then overwrite/insert every A key with
-        // its value.  No search is needed, which matters because point
-        // searches on set-operation results are not fully reliable.
-        if (!lnh_and_sync(B, B, R)) return false;
-        if (!lnh_get_first(A)) return true;
-        for (;;) {
-            const uint128_t k = lnh_core.result.key;
-            const uint64_t v = lnh_core.result.value;
-            lnh_ins_sync(R, k, v);
-            if (!lnh_next(A, k)) break;
-        }
-        return true;
+        if (!copy_structure(B, R)) return false;
+        if (a_empty) return true;
+        return merge_insert(A, R);
     }
     // NOT
-    if (!na) return true;
-    if (!nb) return lnh_and_sync(A, A, R);
-    return lnh_not_sync(A, B, R);
+    lnh_del_str_sync(R);
+    if (a_empty) return true;
+    if (b_empty) return copy_structure(A, R);
+    if (R > A) return lnh_not_sync(A, B, R);
+    // Fallback for R < A where hardware PNOT is unreliable: copy A, then
+    // delete every key present in B.
+    if (!copy_structure(A, R)) return false;
+    return merge_delete(B, R);
 }
 
 // Count records by ordered traversal (the CARDINALITY register read by
@@ -640,18 +649,65 @@ static inline void neighbour_keys(uint128_t k, uint128_t out[6]) {
                      : k - STEP_Y + (uint128_t)15;           // -Y
 }
 
+static const uint32_t COPY_BATCH = 32;
+
+// Insert every (key, value) of src into dst (upsert semantics), traversing src
+// in batches so no insert command is interleaved with source traversal.
+static bool merge_insert(uint64_t src, uint64_t dst) {
+    if (!lnh_get_first(src)) return true;
+    uint128_t cur_k = lnh_core.result.key;
+    uint64_t cur_v = lnh_core.result.value;
+    for (;;) {
+        uint128_t keys[COPY_BATCH];
+        uint64_t vals[COPY_BATCH];
+        uint32_t n = 0;
+        bool more = true;
+        while (n < COPY_BATCH && more) {
+            keys[n] = cur_k;
+            vals[n] = cur_v;
+            ++n;
+            if (lnh_next(src, cur_k)) {
+                cur_k = lnh_core.result.key;
+                cur_v = lnh_core.result.value;
+            } else {
+                more = false;
+            }
+        }
+        for (uint32_t i = 0; i < n; ++i) {
+            if (!lnh_ins_sync(dst, keys[i], vals[i])) return false;
+        }
+        if (!more) break;
+    }
+    return true;
+}
+
+// Delete every key of src from dst.  Again batch the reads before the writes.
+static bool merge_delete(uint64_t src, uint64_t dst) {
+    if (!lnh_get_first(src)) return true;
+    uint128_t cur_k = lnh_core.result.key;
+    for (;;) {
+        uint128_t keys[COPY_BATCH];
+        uint32_t n = 0;
+        bool more = true;
+        while (n < COPY_BATCH && more) {
+            keys[n++] = cur_k;
+            if (lnh_next(src, cur_k)) {
+                cur_k = lnh_core.result.key;
+            } else {
+                more = false;
+            }
+        }
+        for (uint32_t i = 0; i < n; ++i) lnh_del_sync(dst, keys[i]);
+        if (!more) break;
+    }
+    return true;
+}
+
 // Clear dst, then copy src into dst with synchronous inserts.  The result is
 // an insert-built structure, so SEARCH and FST/NEXT are reliable on it.
 static bool copy_structure(uint64_t src, uint64_t dst) {
     lnh_del_str_sync(dst);
-    if (!lnh_get_first(src)) return true;
-    for (;;) {
-        const uint128_t k = lnh_core.result.key;
-        const uint64_t v = lnh_core.result.value;
-        if (!lnh_ins_sync(dst, k, v)) return false;
-        if (!lnh_next(src, k)) break;
-    }
-    return true;
+    return merge_insert(src, dst);
 }
 
 // Turn a (possibly set-operation-produced) structure into an insert-built one
@@ -679,39 +735,73 @@ static bool prune_reachable(uint64_t str, uint64_t scratch,
     const uint128_t limit = base + (uint128_t)0x1000;
 
     // 2. Build the seed frontier in SCRATCH from a read-only traversal.
+    //    Batch reads/writes to avoid interleaving traversal and inserts.
     lnh_del_str_sync(scratch);
     if (lnh_get_first(str)) {
+        uint128_t cur_k = lnh_core.result.key;
+        uint64_t cur_v = lnh_core.result.value;
         for (;;) {
-            const uint128_t k = lnh_core.result.key;
-            const uint64_t v = lnh_core.result.value;
-            const bool in_scope = !single_chunk || key_in_chunk(k, base, limit);
-            if (in_scope) {
-                const bool seed = key_world_y(k) <= seed_y ||
-                                  (boundary_seeds && key_on_chunk_boundary(k));
-                if (seed) {
-                    if (!lnh_ins_sync(scratch, k, clean_value(v))) return false;
-                    ++st.seeds;
-                    ++st.inserts;
+            uint128_t keys[COPY_BATCH];
+            uint64_t vals[COPY_BATCH];
+            uint32_t n = 0;
+            bool more = true;
+            while (n < COPY_BATCH && more) {
+                const bool in_scope = !single_chunk ||
+                                      key_in_chunk(cur_k, base, limit);
+                if (in_scope) {
+                    const bool seed = key_world_y(cur_k) <= seed_y ||
+                        (boundary_seeds && key_on_chunk_boundary(cur_k));
+                    if (seed) {
+                        keys[n] = cur_k;
+                        vals[n] = clean_value(cur_v);
+                        ++n;
+                        ++st.seeds;
+                        ++st.inserts;
+                    }
+                }
+                if (lnh_next(str, cur_k)) {
+                    cur_k = lnh_core.result.key;
+                    cur_v = lnh_core.result.value;
+                } else {
+                    more = false;
                 }
             }
-            if (!lnh_next(str, k)) break;
+            for (uint32_t i = 0; i < n; ++i)
+                if (!lnh_ins_sync(scratch, keys[i], vals[i])) return false;
+            if (!more) break;
         }
     }
 
-    // 3. Mark seeds as visited in str (SCRATCH is a separate structure, so
-    //    updating str while walking the frontier is safe).
+    // 3. Mark seeds as visited in str.  Read a batch of frontier keys first,
+    //    then update str, so traversal of SCRATCH is not interleaved with
+    //    writes to another structure.
     if (lnh_get_first(scratch)) {
+        uint128_t cur_k = lnh_core.result.key;
         for (;;) {
-            const uint128_t k = lnh_core.result.key;
-            ++st.searches;
-            if (lnh_search(str, k)) {
-                const uint64_t v = lnh_core.result.value;
-                if (!(v & VISITED_BIT)) {
-                    if (!lnh_ins_sync(str, k, v | VISITED_BIT)) return false;
-                    ++st.inserts;
+            uint128_t keys[COPY_BATCH];
+            uint32_t n = 0;
+            bool more = true;
+            while (n < COPY_BATCH && more) {
+                keys[n++] = cur_k;
+                if (lnh_next(scratch, cur_k)) {
+                    cur_k = lnh_core.result.key;
+                } else {
+                    more = false;
                 }
             }
-            if (!lnh_next(scratch, k)) break;
+            for (uint32_t i = 0; i < n; ++i) {
+                const uint128_t k = keys[i];
+                ++st.searches;
+                if (lnh_search(str, k)) {
+                    const uint64_t v = lnh_core.result.value;
+                    if (!(v & VISITED_BIT)) {
+                        if (!lnh_ins_sync(str, k, v | VISITED_BIT))
+                            return false;
+                        ++st.inserts;
+                    }
+                }
+            }
+            if (!more) break;
         }
     }
 
