@@ -26,6 +26,13 @@
   const loadingEl = $('loading');
   const loadingText = $('loading-text');
   const toastEl = $('toast');
+  const copyLocationBtn = $('copy-location');
+  const gotoLocationBtn = $('goto-location');
+  const gotoModal = $('goto-modal');
+  const gotoForm = $('goto-form');
+  const gotoInput = $('goto-input');
+  const gotoCancelBtn = $('goto-cancel');
+  const gotoStatus = $('goto-status');
 
   let viewer = null;
   let toastTimer = 0;
@@ -80,6 +87,10 @@
       connBadge.dataset.state = state;
       connBadge.textContent = text;
       submitBtn.disabled = state === 'connecting';
+      const online = state === 'online';
+      copyLocationBtn.disabled = !online;
+      gotoLocationBtn.disabled = !online;
+      if (!online) closeGotoModal();
       if (state === 'online') disconnectBtn.classList.remove('hidden');
       else if (state === 'offline') disconnectBtn.classList.add('hidden');
     },
@@ -259,6 +270,39 @@
         : 'primitives/pruned use the CSG preset above; field, seed, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
     }
   }
+  function gotoModalOpen() {
+    return !gotoModal.classList.contains('hidden');
+  }
+  function closeGotoModal() {
+    gotoModal.classList.add('hidden');
+    gotoStatus.textContent = '';
+  }
+  function openGotoModal() {
+    if (!controller.getState().authenticated) return;
+    gotoStatus.textContent = '';
+    gotoInput.value = '';
+    gotoModal.classList.remove('hidden');
+    gotoInput.focus();
+  }
+  async function copyText(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+      ta.remove();
+      return !!ok;
+    } catch (_) {
+      return false;
+    }
+  }
   function genModalOpen() {
     return !genModal.classList.contains('hidden');
   }
@@ -316,6 +360,36 @@
     }
     adminStatus.textContent = 'Applying settings…';
   });
+  copyLocationBtn.addEventListener('click', async () => {
+    const text = controller.copyLocation();
+    if (!text) {
+      ui.showToast('Not connected to the world.');
+      return;
+    }
+    if (await copyText(text)) {
+      ui.showToast('Location copied.');
+    } else if (typeof window.prompt === 'function') {
+      window.prompt('Copy this location:', text);
+    } else {
+      ui.showToast('Could not copy the location.');
+    }
+  });
+  gotoLocationBtn.addEventListener('click', openGotoModal);
+  gotoCancelBtn.addEventListener('click', closeGotoModal);
+  gotoModal.addEventListener('click', (ev) => {
+    if (ev.target === gotoModal) closeGotoModal();
+  });
+  gotoForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const result = controller.gotoLocation(gotoInput.value);
+    if (!result.ok) {
+      gotoStatus.textContent = result.error || 'Invalid location.';
+      gotoInput.focus();
+      return;
+    }
+    closeGotoModal();
+    ui.showToast('Moved to location.');
+  });
   genOpenBtn.addEventListener('click', openGenModal);
   genCancelBtn.addEventListener('click', cancelGenModal);
   $('admin-mode').addEventListener('change', syncGenModeFields);
@@ -333,9 +407,13 @@
     if (ev.target === genModal) cancelGenModal();
   });
   document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && genModalOpen()) {
+    if (ev.key !== 'Escape') return;
+    if (genModalOpen()) {
       ev.preventDefault();
       cancelGenModal();
+    } else if (gotoModalOpen()) {
+      ev.preventDefault();
+      closeGotoModal();
     }
   });
   $('admin-reset').addEventListener('click', () => {

@@ -263,6 +263,12 @@ the CLI flags/defaults, or use another `--db`.
   chunk a client has already seen.
 - **RAM cache.**  LRU of 4096-byte voxel payloads, bounded by
   `--memory-chunks`; hits/misses/evictions are reported.
+- **Location sharing.**  Every user (admin or not) has **Copy location** and
+  **Go to location** buttons in the viewport panel.  Copy puts the current
+  position and view rotation on the clipboard as JSON
+  (`{"eye":[x,y,z],"forward":[fx,fy,fz]}`); Go opens an input to paste such a
+  location and teleports the camera there, immediately updating the server-side
+  view and look direction.
 - **Per-user views.**  A camera message describes a chunk; the server keeps
   the sphere of radius `view-radius` around it (Euclidean chunk distance, so
   fractional radii select intermediate shells), sends missing chunks and sends
