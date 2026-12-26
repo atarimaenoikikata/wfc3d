@@ -3,7 +3,8 @@
 CPU-only proof-of-concept emulator for the TeraCloud GPC (Leonhard Euler).
 It executes the real RISC-V `sw_kernel.rawbinary` programs from the course
 examples and implements the host-visible GPC interfaces (MMIO, message queues,
-LNH).
+LNH).  In `wfc3d` it is used to develop and test LNH-heavy kernel code
+(sparse layers, set operations, BFS, CSG) locally without the board.
 
 ## What is implemented
 
@@ -74,8 +75,9 @@ edu08: range PASS
 edu09: insert/duplicate/lookup/byte-identity/invalid PASS
 ```
 
-The WFC kernel's `ping` and `world_stats` handlers were also checked manually
-against the rawbinary from `~/wfc3d/kernel/sw-kernel/sw_kernel.rawbinary`.
+The `wfc3d` kernel's `ping` and `world_stats` handlers were also checked
+manually against the rawbinary from `~/wfc3d/kernel/sw-kernel/sw_kernel.rawbinary`;
+the same shim is used for the LNH layer/CSG/BFS handlers.
 
 
 ## C/C++ shim (`liblnh64.so` replacement)

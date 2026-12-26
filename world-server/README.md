@@ -1,10 +1,17 @@
 # world-server
 
-Standalone multi-user web server for the WFC voxel world.  One server process
-owns the GPC and one world at a time; users log in with a shared password and
-each gets an independent WebGL2 view (the existing `wfc3d/static/viewer.js`)
-with their own camera.  A separate admin password unlocks world reset, world
-settings and server shutdown.  No notebook or Jupyter is needed.
+Standalone multi-user web server for the **wfc3d** voxel world, built around
+the GPC's LNH structures.  One server process owns the GPC and one world at a
+time; users log in with a shared password and each gets an independent WebGL2
+view (the existing `wfc3d/static/viewer.js`) with their own camera.  A separate
+admin password unlocks world reset, world settings and server shutdown.  No
+notebook or Jupyter is needed.
+
+The server is centred on sparse LNH layers (structures 2–7): generation,
+hardware CSG composition (`AND`/`OR`/`NOT` over key sets), chunk extraction and
+BFS reachability pruning all run on the GPC.  WFC remains available as the
+default baseline generator and as a source that can be materialised into LNH
+layers.
 
 ```
 browser (viewer.js + static/app.js + static/main.js)
@@ -13,20 +20,14 @@ browser (viewer.js + static/app.js + static/main.js)
 world-server (aiohttp)
    ├─ sessions / per-user camera, view subscriptions, round-robin scheduler
    ├─ RAM payload cache + SQLite canonical chunk store
-   └─ one GPC worker thread (World or LayeredWorld on the kernel)
+   └─ one GPC worker thread (World or LayeredWorld; LNH layers, CSG and BFS)
 ```
 
 ## Generation modes
 
 `--mode` (or the admin panel **Mode** selector) chooses how each chunk is
-built:
+built.  The LNH-centric modes are listed first; `wfc` is the default baseline:
 
-- `wfc` (default) — standard WFC on the GPC, optional Python canopy overlay;
-  canonical chunks store 512 tile ids.
-- `hybrid` — WFC + canopy are materialised into sparse LNH layers (struct 2–7)
-  and composed by the kernel's hardware CSG (`layer_csg`); chunks are
-  bit-identical to `wfc` for the same generation order and store the final
-  4096-byte voxel payload.
 - `primitives` — the LNH-only ablation: **no WFC and no canopy**; integer
   primitives are emitted on the GPC into LNH layers, composed by hardware CSG,
   and extracted back.  The geometry comes from a separate **CSG preset**
@@ -41,6 +42,13 @@ built:
   ground/support seeds (and chunk-boundary seeds when streaming one chunk at a
   time) using sparse key arithmetic, and unreachable floating debris is
   deleted.  The stats panel shows BFS cycles and pruned voxel counts.
+- `hybrid` — WFC + canopy are materialised into sparse LNH layers (struct 2–7)
+  and composed by the kernel's hardware CSG (`layer_csg`); chunks are
+  bit-identical to `wfc` for the same generation order and store the final
+  4096-byte voxel payload.
+- `wfc` (default) — standard WFC on the GPC, optional Python canopy overlay;
+  canonical chunks store 512 tile ids.  This is the compatibility/baseline
+  mode; its seam domains live in LNH structure 1.
 
 All modes stream arbitrary chunks on demand; layer modes clear the scratch
 structures 2–7 per chunk, so LNH memory stays bounded by one chunk (plus WFC
@@ -248,11 +256,11 @@ the CLI flags/defaults, or use another `--db`.
 ## Storage, determinism and scheduling
 
 - **Canonical store.**  A chunk is generated once and stored immutably in
-  SQLite (WAL mode).  In `wfc` mode the row holds 512 tile ids (voxels are
-  derived on read); in `hybrid`/`primitives` modes it holds the final
-  4096-byte voxel payload produced by LNH CSG.  It is never regenerated, so
-  eviction, restarts and concurrent users cannot change a chunk a client has
-  already seen.
+  SQLite (WAL mode).  In the LNH layer modes (`hybrid`/`primitives`/`pruned`)
+  the row holds the final 4096-byte voxel payload produced by LNH CSG; in
+  `wfc` mode it holds 512 tile ids (voxels are derived on read).  It is never
+  regenerated, so eviction, restarts and concurrent users cannot change a
+  chunk a client has already seen.
 - **RAM cache.**  LRU of 4096-byte voxel payloads, bounded by
   `--memory-chunks`; hits/misses/evictions are reported.
 - **Per-user views.**  A camera message describes a chunk; the server keeps
