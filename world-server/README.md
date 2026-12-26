@@ -228,7 +228,7 @@ shared world):
 | `--solidity` | `0.30` | density field solidity |
 | `--attempts` | `4` | attempts per seam-tolerance step |
 | `--csg-preset` | `garden` | CSG geometry preset for `primitives`/`pruned` (`garden`, `spires`, `caverns`, `crystals`) |
-| `--view-radius` | `1` | spherical chunk radius around each camera, `0..12`; fractional values allowed (0 = 1 chunk, 1 = 7, 1.5 = 19, 1.75 = 27) |
+| `--view-radius` | `5` | spherical chunk radius around each camera, `0..12`; fractional values allowed (0 = 1 chunk, 1 = 7, 1.5 = 19, 1.75 = 27, 5 = 515) |
 | `--memory-chunks` | `2000` | hot voxel payloads kept in server RAM |
 | `--lnh-chunks` | `2000` | chunks kept in GPC LNH as seam constraints (notebook value) |
 | `--db` | `world-server/data/world.sqlite3` | SQLite canonical store |

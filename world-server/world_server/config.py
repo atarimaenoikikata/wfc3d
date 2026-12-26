@@ -20,7 +20,7 @@ WORLD_DEFAULTS = {
     "solidity": 0.30,
     "attempts": 4,
     "csg_preset": "garden",
-    "view_radius": 1.0,
+    "view_radius": 5.0,
     "memory_chunks": 2000,
     "lnh_chunks": 2000,
 }
@@ -112,7 +112,7 @@ class Config:
     csg_preset: str = "garden"
 
     # View and storage limits.
-    view_radius: float = 1.0
+    view_radius: float = 5.0
     memory_chunks: int = 2000
     lnh_chunks: int = 2000
     ephemeral: bool = False

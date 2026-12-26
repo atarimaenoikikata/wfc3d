@@ -130,7 +130,7 @@ def parse_args(argv=None):
     ap.add_argument("--view-radius", type=float, default=None,
                     help="spherical chunk radius around each camera (0..12); "
                          "fractional values allowed (default: stored, else "
-                         "1 = 7 chunks)")
+                         "5 = 515 chunks)")
     ap.add_argument("--memory-chunks", type=int, default=None,
                     help="hot chunk payloads kept in server RAM (default: stored, else 2000)")
     ap.add_argument("--lnh-chunks", type=int, default=None,

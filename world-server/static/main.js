@@ -102,7 +102,7 @@
       const radius = Number(world.view_radius);
       worldSub.textContent = (usesWfc
         ? 'seed ' + world.seed
-        : 'csg ' + (world.csg_preset || 'garden')) +
+        : 'csg ' + (world.csg_preset || 'garden') + ' · seed ' + world.seed) +
         ' · view radius ' +
         (Number.isFinite(radius) ? radius : world.view_radius) +
         ' · chunk ' + world.chunk_size + '³ voxels' +
@@ -267,7 +267,7 @@
     if (note) {
       note.textContent = showWfc
         ? 'CSG preset applies only to primitives/pruned. WFC modes generate geometry from WFC + canopy.'
-        : 'primitives/pruned use the CSG preset above; field, seed, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
+        : 'primitives/pruned use the CSG preset above and the seed (garden is seeded); field, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
     }
   }
   function gotoModalOpen() {
@@ -327,10 +327,10 @@
   function readGenSettings() {
     const num = (id) => Number($(id).value);
     const mode = $('admin-mode').value;
-    const settings = { preset: $('admin-preset').value, mode };
+    const settings = { preset: $('admin-preset').value, mode,
+                       seed: num('admin-seed') };
     if (WFCApp.modeUsesWfc(mode)) {
       settings.field = $('admin-field').value;
-      settings.seed = num('admin-seed');
       settings.solidity = num('admin-solidity');
       settings.attempts = num('admin-attempts');
     }

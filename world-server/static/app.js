@@ -21,8 +21,9 @@
     return Array.isArray(c) && c.length === 3 && c.every(Number.isInteger);
   }
 
-  // WFC-only world settings apply to wfc/hybrid; primitives/pruned emit fixed
-  // integer geometry and do not use field/seed/solidity/attempts.
+  // WFC-only world settings apply to wfc/hybrid; primitives/pruned emit
+  // integer geometry and do not use field/solidity/attempts.  The seed is
+  // always sent (the default garden CSG preset is seeded).
   function modeUsesWfc(mode) {
     return mode === 'wfc' || mode === 'hybrid';
   }
