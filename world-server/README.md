@@ -56,6 +56,12 @@ seam domains in structure 1 for `hybrid`).  The mode is part of the world
 identity: switching modes resets the canonical store.  Existing `wfc`
 databases keep their legacy identity and resume unchanged.
 
+The kernel is split into modules and built as separate images per profile
+(`wfc`, `wfc_canopy`, `hybrid`, `hybrid_canopy`, `primitives`, `pruned`, ...).
+The generator loads only the image needed for the current mode/field and
+reloads the GPC kernel when a settings change requires a different module set;
+changes such as seed, solidity, attempts or CSG preset keep the loaded image.
+
 ```bash
 # Show the LNH-only primitives world in the browser:
 WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \

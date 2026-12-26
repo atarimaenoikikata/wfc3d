@@ -18,6 +18,7 @@ from pathlib import Path
 
 from wfc3d.gpc import Kernel
 from wfc3d.layers import LayeredWorld
+from wfc3d.profiles import PROFILE_MODULES, profile_for
 from wfc3d.world import World
 
 
@@ -26,12 +27,12 @@ class GpcGenerator:
                  build: bool, seed: int, field: str, field_args: dict,
                  attempts: int, lnh_chunks: int, mode: str = "wfc",
                  csg_preset: str = "garden"):
-        self.kernel = Kernel(kernel_dir, device=device)
+        self.profile = profile_for(mode, field)
+        self.kernel = Kernel(kernel_dir, device=device, profile=self.profile)
         if build:
             self.kernel.build()
         self.kernel.load()
-        self.kernel.init_tileset(tileset)
-        self.kernel.layer_clear(0)
+        self._reset_kernel_state(tileset)
         self._setup(
             tileset, seed=seed, field=field, field_args=field_args,
             attempts=attempts, lnh_chunks=lnh_chunks, mode=mode,
@@ -87,12 +88,28 @@ class GpcGenerator:
         self._last_layer_meta = dict(meta)
         return payload, meta
 
+    def _reset_kernel_state(self, tileset) -> None:
+        modules = PROFILE_MODULES[self.profile]
+        if "wfc" in modules:
+            self.kernel.init_tileset(tileset, clear=True)
+        if "layers" in modules:
+            self.kernel.layer_clear(0)
+
     def reconfigure(self, tileset, *, seed: int, field: str, field_args: dict,
                     attempts: int, lnh_chunks: int, mode: str = "wfc",
                     csg_preset: str = "garden") -> None:
-        """Apply new world settings: reload the tileset and clear LNH."""
-        self.kernel.init_tileset(tileset, clear=True)
-        self.kernel.layer_clear(0)
+        """Apply new world settings: reload the tileset and clear LNH.
+
+        If the new mode/field requires a different set of kernel modules, the
+        matching kernel image is loaded first.  Settings that keep the same
+        module set (seed, solidity, attempts, CSG preset, ...) reuse the
+        currently loaded image.
+        """
+        new_profile = profile_for(mode, field)
+        if new_profile != self.profile:
+            self.kernel.reload(new_profile)
+            self.profile = new_profile
+        self._reset_kernel_state(tileset)
         self._setup(
             tileset, seed=seed, field=field, field_args=field_args,
             attempts=attempts, lnh_chunks=lnh_chunks, mode=mode,

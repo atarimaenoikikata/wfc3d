@@ -351,12 +351,22 @@ def main(argv=None) -> int:
         wanted = list(DEFAULT_CONFIGS)
     coords = parse_coords(args.coords)
 
-    kernel_image = Path(args.kernel_dir) / "sw-kernel" / "sw_kernel.rawbinary"
-    if not kernel_image.is_file():
+    from wfc3d.profiles import profile_for
+    needed = sorted({profile_for(DEFAULT_CONFIGS[name]["mode"],
+                                 DEFAULT_CONFIGS[name]["field"])
+                     for name in wanted})
+    missing_images = [
+        Path(args.kernel_dir) / "sw-kernel" / f"sw_kernel_{profile}.rawbinary"
+        for profile in needed
+        if not (Path(args.kernel_dir) / "sw-kernel" /
+                f"sw_kernel_{profile}.rawbinary").is_file()
+    ]
+    if missing_images:
         raise SystemExit(
-            f"kernel image not found: {kernel_image}\n"
-            "Build it on a machine with the RISC-V toolchain (make -C kernel) "
-            "or copy it next to the sources.")
+            "kernel image(s) not found:\n  " +
+            "\n  ".join(str(p) for p in missing_images) +
+            "\nBuild them on a machine with the RISC-V toolchain "
+            "(make -C kernel) or copy them next to the sources.")
 
     results: dict[str, dict] = {}
     for name in wanted:

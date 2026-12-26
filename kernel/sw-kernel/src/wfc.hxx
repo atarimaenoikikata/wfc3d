@@ -22,6 +22,7 @@
 #include "lnh64.h"
 #include "lnh64.hxx"
 #include "gpc_io_swk.h"
+#include "common.hxx"
 
 namespace wfc {
 
@@ -31,7 +32,7 @@ static const int NW = NC / 64;        // 8 words in a cell bitmap
 static const int NDW = NC / 16;       // 32 words of packed 4-bit densities
 static const int MAX_TILES = 64;
 static const int MAX_BUCKETS = 16;
-static const int COORD_BIAS = 32768;  // chunk coordinate bias (16-bit field)
+static const int COORD_BIAS = wfc3d::COORD_BIAS;  // chunk coordinate bias (16-bit field)
 static const int STRUCT = 1;          // LNH structure that holds the world
 
 static const int DX[6] = {1, -1, 0, 0, 0, 0};

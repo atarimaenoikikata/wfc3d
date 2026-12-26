@@ -14,6 +14,10 @@ from typing import Iterable, Sequence
 
 import numpy as np
 
+from .profiles import (
+    ABI_VERSION, PROFILE_MODULES, PROFILE_NAMES, modules_from_mask,
+)
+
 MAGIC = 0x57464333  # 'WFC3'
 
 # Reply codes of generate_chunk
@@ -40,27 +44,60 @@ def stop_graphdb() -> None:
 class Kernel:
     """Builds, loads and drives the GPC software kernel."""
 
-    def __init__(self, kernel_dir: str | os.PathLike, *, device: str | None = None):
+    def __init__(self, kernel_dir: str | os.PathLike, *, device: str | None = None,
+                 profile: str = "full"):
+        if profile not in PROFILE_MODULES:
+            raise ValueError(f"unknown kernel profile {profile!r}; available: "
+                             + ", ".join(PROFILE_NAMES))
         self.dir = Path(kernel_dir)
-        self.swk = self.dir / "sw-kernel" / "sw_kernel.rawbinary"
+        self.profile = profile
+        self.swk = self.image_path(profile)
         self.handlers_h = self.dir / "include" / "gpc_handlers.h"
         self.device = device
         self.gpc = None
+        self.tileset = None
+        self.modules: frozenset[str] | None = None
+
+    def image_path(self, profile: str | None = None) -> Path:
+        profile = self.profile if profile is None else profile
+        if profile not in PROFILE_MODULES:
+            raise ValueError(f"unknown kernel profile {profile!r}; available: "
+                             + ", ".join(PROFILE_NAMES))
+        return self.dir / "sw-kernel" / f"sw_kernel_{profile}.rawbinary"
 
     # -- build / load -------------------------------------------------------
-    def build(self, clean: bool = False) -> Path:
+    def build(self, clean: bool = False, profile: str | None = None) -> Path:
+        if profile is not None and profile not in PROFILE_MODULES:
+            raise ValueError(f"unknown kernel profile {profile!r}; available: "
+                             + ", ".join(PROFILE_NAMES))
         if clean:
             subprocess.run(["make", "clean"], cwd=self.dir, check=True,
                            stdout=subprocess.DEVNULL)
-        subprocess.run(["make"], cwd=self.dir, check=True,
-                       stdout=subprocess.DEVNULL)
-        if not self.swk.is_file() or self.swk.stat().st_size == 0:
-            raise KernelError(f"build produced no kernel image: {self.swk}")
-        return self.swk
+        if profile is None:
+            subprocess.run(["make"], cwd=self.dir, check=True,
+                           stdout=subprocess.DEVNULL)
+        else:
+            subprocess.run(["make", "-C", "sw-kernel-lib"], cwd=self.dir,
+                           check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(["make", "-C", "sw-kernel", f"PROFILE={profile}"],
+                           cwd=self.dir, check=True,
+                           stdout=subprocess.DEVNULL)
+        image = self.image_path(profile)
+        if not image.is_file() or image.stat().st_size == 0:
+            raise KernelError(f"build produced no kernel image: {image}")
+        return image
 
-    def load(self) -> None:
+    def load(self, profile: str | None = None) -> None:
         from gpc64io.base import GPC
 
+        if profile is not None:
+            if profile not in PROFILE_MODULES:
+                raise ValueError(f"unknown kernel profile {profile!r}; available: "
+                                 + ", ".join(PROFILE_NAMES))
+            self.profile = profile
+        self.swk = self.image_path(self.profile)
+        if not self.swk.is_file() or self.swk.stat().st_size == 0:
+            raise KernelError(f"kernel image not found: {self.swk}")
         if self.gpc is not None:
             self.close()
         stop_graphdb()
@@ -70,6 +107,27 @@ class Kernel:
             self.close()
             raise KernelError(f"load_swk failed with code {status}")
         self.gpc.def_handlers(str(self.handlers_h))
+        self.tileset = None
+        self.modules = None
+        abi, mask = self.kernel_info()
+        if abi != ABI_VERSION:
+            self.close()
+            raise KernelError(
+                f"kernel ABI mismatch: image {self.profile!r} has {abi}, "
+                f"host expects {ABI_VERSION}")
+        loaded = modules_from_mask(mask)
+        required = PROFILE_MODULES[self.profile]
+        missing = sorted(required - loaded)
+        if missing:
+            self.close()
+            raise KernelError(
+                f"kernel image {self.profile!r} is missing module(s): "
+                + ", ".join(missing))
+        self.modules = loaded
+
+    def reload(self, profile: str) -> None:
+        """Close the device and load a different kernel image profile."""
+        self.load(profile)
 
     def close(self) -> None:
         if self.gpc is not None:
@@ -114,7 +172,26 @@ class Kernel:
     def _finish(self, timeout: float = 600.0) -> None:
         self._require().wait_ready(timeout=timeout)
 
+    def _require_modules(self, *names: str) -> None:
+        if self.modules is None:
+            raise KernelError("kernel is not loaded")
+        missing = [name for name in names if name not in self.modules]
+        if missing:
+            raise KernelError(
+                f"kernel profile {self.profile!r} does not provide module(s): "
+                + ", ".join(missing))
+
     # -- handlers -----------------------------------------------------------
+    def kernel_info(self) -> tuple[int, int]:
+        """Return (ABI version, compiled module bitmask)."""
+        self._start("kernel_info")
+        self._send_words([MAGIC])
+        self._finish()
+        status, abi, mask = (int(v) for v in self._recv_words(3))
+        if status != 0:
+            raise KernelError(f"kernel_info failed with status {status}")
+        return abi, mask
+
     def ping(self, value: int = 0) -> tuple[int, int]:
         self._start("ping")
         self._send_words([value, 0xBEEF])
@@ -131,6 +208,7 @@ class Kernel:
 
     def init_tileset(self, tileset, *, clear: bool = True) -> tuple[int, int, int]:
         """Upload tileset (compat masks + weights). Returns (status, tiles, cells)."""
+        self._require_modules("wfc",)
         self._start("init_tileset")
         self._send_words(tileset.to_words(clear_world=clear))
         self._finish()
@@ -148,6 +226,7 @@ class Kernel:
         ``density`` is the target fill fraction of the 512 cells (0..1); it is
         packed as 4-bit buckets, one nibble per cell.
         """
+        self._require_modules("wfc",)
         words = [MAGIC, cx, cy, cz, seed, attempts]
         words += [int(v) for v in pack_density(density)]
         self._start("generate_chunk")
@@ -159,6 +238,7 @@ class Kernel:
 
     def get_chunk(self, cx: int, cy: int, cz: int) -> tuple[int, int, np.ndarray]:
         """Read a stored chunk back from LNH. Returns (status, found, tiles)."""
+        self._require_modules("wfc",)
         self._start("get_chunk")
         self._send_words([MAGIC, cx, cy, cz])
         self._finish()
@@ -167,6 +247,7 @@ class Kernel:
         return status, found, _unpack(packed)
 
     def delete_chunk(self, cx: int, cy: int, cz: int) -> int:
+        self._require_modules("wfc",)
         self._start("delete_chunk")
         self._send_words([MAGIC, cx, cy, cz])
         self._finish()
@@ -174,6 +255,7 @@ class Kernel:
 
     def world_stats(self) -> tuple[int, int, int]:
         """(stored cells, tiles, weight bands)."""
+        self._require_modules("wfc",)
         self._start("world_stats")
         self._send_words([MAGIC])
         self._finish()
@@ -183,6 +265,7 @@ class Kernel:
     def seam_domains(self, cx: int, cy: int, cz: int,
                      tol: int = -1) -> tuple[int, np.ndarray]:
         """Debug: initial (seam-constrained) domains of a chunk. Returns (tol, domains)."""
+        self._require_modules("wfc",)
         self._start("seam_domains")
         self._send_words([MAGIC, cx, cy, cz, tol])
         self._finish()
@@ -197,6 +280,7 @@ class Kernel:
         Returns 128 uint64 words packing 16x16x16 voxels at 2 bits each:
         0=empty, 1=bark, 2=moss.
         """
+        self._require_modules("canopy",)
         self._start("canopy_mask")
         self._send_words([MAGIC, cx, cy, cz, int(seed) & 0xFFFFFFFFFFFFFFFF])
         self._finish()
@@ -208,6 +292,7 @@ class Kernel:
     # -- sparse LNH voxel layers (structures 2..7) --------------------------
     def layer_stats(self) -> tuple[int, ...]:
         """Record counts of LNH structures 1..7."""
+        self._require_modules("layers",)
         self._start("layer_stats")
         self._send_words([MAGIC])
         self._finish()
@@ -215,6 +300,7 @@ class Kernel:
 
     def layer_clear(self, struct: int = 0) -> int:
         """Clear one layer (2..7) or all layers (0). Returns status."""
+        self._require_modules("layers",)
         self._start("layer_clear")
         self._send_words([MAGIC, int(struct)])
         self._finish()
@@ -222,6 +308,7 @@ class Kernel:
 
     def layer_emit_wfc(self, cx: int, cy: int, cz: int) -> tuple[int, int]:
         """Materialise the stored WFC chunk into layer BASE (struct 2)."""
+        self._require_modules("emit_wfc", "wfc", "layers")
         self._start("layer_emit_wfc")
         self._send_words([MAGIC, cx, cy, cz])
         self._finish()
@@ -231,6 +318,7 @@ class Kernel:
     def layer_emit_canopy(self, cx: int, cy: int, cz: int,
                           seed: int) -> tuple[int, int]:
         """Materialise the canopy overlay into layer DETAIL (struct 5)."""
+        self._require_modules("emit_canopy", "canopy", "layers")
         self._start("layer_emit_canopy")
         self._send_words([MAGIC, cx, cy, cz, int(seed) & 0xFFFFFFFFFFFFFFFF])
         self._finish()
@@ -246,6 +334,7 @@ class Kernel:
         2=caverns, 3=crystals).  Returns
         (status, base, top, carve, detail) record counts.
         """
+        self._require_modules("primitives", "layers")
         self._start("layer_emit_primitives")
         self._send_words([MAGIC, cx, cy, cz,
                           int(seed) & 0xFFFFFFFFFFFFFFFF, int(preset)])
@@ -256,6 +345,7 @@ class Kernel:
     def layer_load(self, struct: int, cx: int, cy: int, cz: int,
                    vox: np.ndarray) -> tuple[int, int]:
         """Upload a host-provided (16,16,16) material array into one layer."""
+        self._require_modules("layers",)
         arr = np.ascontiguousarray(vox, dtype=np.uint8).reshape(-1)
         if arr.size != CANOPY_MASK_WORDS * 32:
             raise ValueError(f"expected 4096 material bytes, got {arr.size}")
@@ -272,6 +362,7 @@ class Kernel:
 
         Returns (status, cycles, records_in_R).
         """
+        self._require_modules("layers",)
         self._start("layer_csg")
         self._send_words([MAGIC, int(op), int(a), int(b), int(r)])
         self._finish()
@@ -290,6 +381,7 @@ class Kernel:
         chunk boundaries present in the layer.  ``scratch`` (default struct 7)
         is used as the LNH BFS frontier and is left empty.
         """
+        self._require_modules("prune", "layers")
         single = coords is not None
         cx, cy, cz = (int(v) for v in coords) if single else (0, 0, 0)
         flags = (1 if single else 0) | (2 if boundary else 0)
@@ -309,6 +401,7 @@ class Kernel:
     def layer_extract(self, struct: int, cx: int, cy: int, cz: int
                       ) -> tuple[int, int, np.ndarray]:
         """Extract one 16^3 chunk from a layer via ordered LNH traversal."""
+        self._require_modules("layers",)
         self._start("layer_extract")
         self._send_words([MAGIC, int(struct), cx, cy, cz])
         self._finish()

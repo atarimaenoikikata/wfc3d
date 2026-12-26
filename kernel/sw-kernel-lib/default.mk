@@ -11,7 +11,7 @@ include $(SW_KERNEL_LIB_DIR)/common.mk
 TARGET_DIR = $(sort $(dir $(TARGET))) #Сортировка удаляет дубликаты
 COMMON_DIR = ../include
 SRC_DIR   = src
-OBJ_DIR   = obj
+OBJ_DIR   ?= obj
 CXXFLAGS += -Iinclude -I$(SW_KERNEL_LIB_DIR)/include $(AUX_INCLUDE) 
 CFLAGS += -Iinclude -I$(SW_KERNEL_LIB_DIR)/include $(AUX_INCLUDE) 
 LDFLAGS += -L$(SW_KERNEL_LIB_DIR)/lib/ -lsw-kernel

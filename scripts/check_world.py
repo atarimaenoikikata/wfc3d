@@ -38,7 +38,7 @@ def main():
         bad_seam = 0
         for c in world._chunks.values():
             bad_in += len(reference.check_chunk(ts, c.tiles))
-            for (axis, sign), cnt in world.seam_report(c.coords).items():
+            for cnt in world.seam_report(c.coords).values():
                 bad_seam += cnt
         print(f"violations inside chunks: {bad_in}, across seams: {bad_seam}", flush=True)
         print("lnh cells:", world.lnh_cells(), "chunks:", len(world._chunks), flush=True)

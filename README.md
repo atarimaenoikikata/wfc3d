@@ -18,13 +18,19 @@ WFC (Wave Function Collapse) в проекте — один из генерат�
 ```
 proj/
   kernel/                     программное ядро для GPC (RISC-V, C++)
-    sw-kernel/src/sw_kernel_main.cpp   обработчики (протокол обмена MQ)
+    sw-kernel/src/sw_kernel_main.cpp   ядро и условная диспетчеризация модулей
     sw-kernel/src/wfc.hxx              WFC-генератор поверх LNH (домены, MRV, швы)
-    sw-kernel/src/layers.hxx           LNH-слои: CSG, BFS, извлечение вокселей
+    sw-kernel/src/canopy.hxx           генератор canopy-маски
+    sw-kernel/src/layers.hxx           LNH-слои, CSG, извлечение вокселей
+    sw-kernel/src/emit_wfc.hxx         WFC -> слой BASE
+    sw-kernel/src/emit_canopy.hxx      canopy -> слой DETAIL
+    sw-kernel/src/primitives.hxx       целочисленные CSG-примитивы
+    sw-kernel/src/prune.hxx            LNH BFS-чистка достижимости
     sw-kernel-lib/                     библиотека LNH/MQ (из примеров TeraCloud)
     include/gpc_handlers.h             id обработчиков = номера строк
   wfc3d/                      python-пакет
-    gpc.py                    загрузка ядра, обмен по очередям сообщений
+    gpc.py                    загрузка профиля ядра, обмен по очередям сообщений
+    profiles.py               профили модулей и profile_for(mode, field)
     tileset.py                тайлы 2x2x2, сокеты, совместимость, приоры
     samples.py                периодические образцы -> тайлсеты
     density.py                поля целевой плотности (форма мира)
@@ -190,6 +196,18 @@ canopy слоями LNH и аппаратным CSG, а `wfc` — базовый
 панели статистики видны режим, число записей слоёв, такты CSG и BFS, число
 удалённых вокселей.
 
+## Модули ядра и профили
+
+Ядро собирается не одним образом, а набором профилей: `full`, `wfc`,
+`wfc_canopy`, `hybrid`, `hybrid_canopy`, `primitives`, `pruned`, `layers`
+(`make -C kernel` собирает все, `make -C kernel PROFILE=wfc` — один).
+Каждый образ содержит только нужные модули; `kernel_info` возвращает ABI и
+битовую маску модулей, которую хост проверяет при загрузке. `Kernel(...,
+profile="wfc")` выбирает образ; world-server выбирает минимальный профиль по
+`mode`/`field` и перезагружает образ только при смене набора модулей (смена
+seed/solidity/attempts/CSG-пресета образ не перезагружает). Полный образ
+остаётся доступен как `sw_kernel.rawbinary` для совместимости.
+
 ## Использование как библиотеки
 
 ```python
@@ -197,7 +215,8 @@ from wfc3d.gpc import Kernel
 from wfc3d.tileset import get as get_tileset
 from wfc3d.world import World, chunks_around
 
-k = Kernel("kernel"); k.build(); k.load()
+k = Kernel("kernel"); k.build(); k.load()   # profile="full" по умолчанию
+# или k = Kernel("kernel", profile="wfc"); ...
 ts = get_tileset("caves")            # caves | islands | terrain | spires | arches | grove
 k.init_tileset(ts)
 world = World(k, ts, seed=42, field="caverns", field_args={"solidity": 0.3})
@@ -221,7 +240,7 @@ k.close()
 | шагов распространения на чанк | ~24 тыс. |
 | LNH: вставка / поиск | ~300 / ~93 такта |
 | тактовая частота ядра (по TSC) | ~145 МГц |
-| RAM ядра | ~26 КБ из 64 КБ |
+| RAM ядра | full ~47 КБ, wfc ~29 КБ, primitives ~13 КБ из 64 КБ |
 
 ## Бенчмарк генераторов: GPC против gpc-emu
 

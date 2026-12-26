@@ -1,4 +1,36 @@
 SW_KERNEL_LIB_DIR = ../sw-kernel-lib
 AUX_INCLUDE = -I../include
-TARGET = sw_kernel.rawbinary sw_kernel.dump
+
+# Kernel image profiles.  Each profile compiles only the modules it needs;
+# keep the names and module sets in sync with wfc3d/profiles.py.
+PROFILE ?= full
+TARGET = sw_kernel_$(PROFILE).rawbinary sw_kernel_$(PROFILE).dump
+# Profile-specific object directory: the same sources are compiled with
+# different module defines for each image.
+OBJ_DIR = obj/$(PROFILE)
 include $(SW_KERNEL_LIB_DIR)/default.mk
+
+ifeq ($(PROFILE),full)
+PROFILE_DEFS = -DMOD_WFC -DMOD_CANOPY -DMOD_LAYERS -DMOD_EMIT_WFC \
+               -DMOD_EMIT_CANOPY -DMOD_PRIMITIVES -DMOD_PRUNE
+else ifeq ($(PROFILE),wfc)
+PROFILE_DEFS = -DMOD_WFC
+else ifeq ($(PROFILE),wfc_canopy)
+PROFILE_DEFS = -DMOD_WFC -DMOD_CANOPY
+else ifeq ($(PROFILE),hybrid)
+PROFILE_DEFS = -DMOD_WFC -DMOD_LAYERS -DMOD_EMIT_WFC
+else ifeq ($(PROFILE),hybrid_canopy)
+PROFILE_DEFS = -DMOD_WFC -DMOD_CANOPY -DMOD_LAYERS -DMOD_EMIT_WFC \
+               -DMOD_EMIT_CANOPY
+else ifeq ($(PROFILE),primitives)
+PROFILE_DEFS = -DMOD_LAYERS -DMOD_PRIMITIVES
+else ifeq ($(PROFILE),pruned)
+PROFILE_DEFS = -DMOD_LAYERS -DMOD_PRIMITIVES -DMOD_PRUNE
+else ifeq ($(PROFILE),layers)
+PROFILE_DEFS = -DMOD_LAYERS
+else
+$(error unknown PROFILE '$(PROFILE)')
+endif
+
+CXXFLAGS += $(PROFILE_DEFS)
+CFLAGS += $(PROFILE_DEFS)

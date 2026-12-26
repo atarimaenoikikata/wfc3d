@@ -3,14 +3,58 @@
 #include "lnh64.hxx"
 #include "gpc_io_swk.h"
 #include "gpc_handlers.h"
+#include "module_defs.h"
+#include "common.hxx"
+#ifdef MOD_WFC
 #include "wfc.hxx"
+#endif
+#ifdef MOD_CANOPY
 #include "canopy.hxx"
+#endif
+#ifdef MOD_LAYERS
 #include "layers.hxx"
+#endif
+#ifdef MOD_EMIT_WFC
+#include "emit_wfc.hxx"
+#endif
+#ifdef MOD_EMIT_CANOPY
+#include "emit_canopy.hxx"
+#endif
+#ifdef MOD_PRIMITIVES
+#include "primitives.hxx"
+#endif
+#ifdef MOD_PRUNE
+#include "prune.hxx"
+#endif
 
 extern lnh lnh_core;
 volatile unsigned int event_source;
 
 static const uint64_t MAGIC = 0x57464333ull;  // 'WFC3'
+
+static const uint64_t MODULE_MASK =
+#ifdef MOD_WFC
+    WFC3D_MOD_WFC |
+#endif
+#ifdef MOD_CANOPY
+    WFC3D_MOD_CANOPY |
+#endif
+#ifdef MOD_LAYERS
+    WFC3D_MOD_LAYERS |
+#endif
+#ifdef MOD_EMIT_WFC
+    WFC3D_MOD_EMIT_WFC |
+#endif
+#ifdef MOD_EMIT_CANOPY
+    WFC3D_MOD_EMIT_CANOPY |
+#endif
+#ifdef MOD_PRIMITIVES
+    WFC3D_MOD_PRIMITIVES |
+#endif
+#ifdef MOD_PRUNE
+    WFC3D_MOD_PRUNE |
+#endif
+    0ull;
 
 // ---------------------------------------------------------------------------
 // Wire helpers (message queues carry 64-bit words, host -> GPC and back)
@@ -25,6 +69,7 @@ static void read(uint32_t count) {
 
 static inline int64_t i32(uint32_t i) { return (int64_t)words[i]; }
 
+#ifdef MOD_WFC
 // 512 tile ids packed as bytes: 64 words.  Uncollapsed cells (should not
 // happen) are sent as 0.
 static void send_chunk() {
@@ -38,6 +83,7 @@ static void send_chunk() {
         mq_send(word);
     }
 }
+#endif
 
 }  // namespace wire
 
@@ -53,6 +99,7 @@ void ping() {
     mq_send(w);
 }
 
+#ifdef MOD_WFC
 // Upload the tileset: face compatibility masks, density priors, border masks.
 void init_tileset() {
     wire::read(4);
@@ -189,6 +236,8 @@ void seam_domains() {
     for (int i = 0; i < wfc::NC; ++i) mq_send(wfc::dom[i]);
 }
 
+#endif
+
 // Micro-benchmark of the LNH operations used by the propagation.
 // Uses structure 7 so the world in structure 1 is left untouched.
 void bench_lnh() {
@@ -217,6 +266,7 @@ void bench_lnh() {
     lnh_del_str_sync(BS);
 }
 
+#ifdef MOD_CANOPY
 // Generate deterministic 3D canopy arch/trunk overlay for one chunk.
 // Input: MAGIC, cx, cy, cz, seed (5 words).
 // Reply: status (0) + 128 words (2 bits per voxel: 0=empty, 1=bark, 2=moss).
@@ -231,10 +281,13 @@ void canopy_mask() {
     for (int i = 0; i < canopy::MASK_WORDS; ++i) mq_send(out[i]);
 }
 
+#endif
+
 // ---------------------------------------------------------------------------
 // Sparse LNH voxel layers (structures 2..7)
 // ---------------------------------------------------------------------------
 
+#ifdef MOD_EMIT_WFC
 // Materialise a stored WFC chunk into the BASE layer (struct 2).
 void layer_emit_wfc() {
     wire::read(4);
@@ -246,6 +299,8 @@ void layer_emit_wfc() {
     mq_send(count);
 }
 
+#endif
+#ifdef MOD_EMIT_CANOPY
 // Materialise the canopy overlay into the DETAIL layer (struct 5).
 void layer_emit_canopy() {
     wire::read(5);
@@ -257,6 +312,8 @@ void layer_emit_canopy() {
     mq_send(count);
 }
 
+#endif
+#ifdef MOD_PRIMITIVES
 // Synthetic integer primitives for the LNH-only ablation mode.
 // Input: MAGIC, cx, cy, cz, seed (reserved), csg_preset.
 void layer_emit_primitives() {
@@ -274,6 +331,8 @@ void layer_emit_primitives() {
     mq_send(counts[3]);
 }
 
+#endif
+#ifdef MOD_LAYERS
 // Load a host-provided 16^3 material array into one layer (512 packed words).
 void layer_load() {
     wire::read(5);
@@ -300,6 +359,8 @@ void layer_load() {
     mq_send(count);
 }
 
+#endif
+#ifdef MOD_LAYERS
 // Hardware set algebra: op 0=AND, 1=OR, 2=NOT; result in R.
 void layer_csg() {
     wire::read(5);
@@ -319,6 +380,8 @@ void layer_csg() {
     mq_send(layers::count_records(R));
 }
 
+#endif
+#ifdef MOD_PRUNE
 // LNH BFS reachability pruning on a layer (normally FINAL, struct 6).
 // Request: MAGIC, str, scratch, cx, cy, cz, seed_y, flags
 //   flags bit0 = restrict to the chunk (cx,cy,cz)
@@ -357,6 +420,8 @@ void layer_prune() {
     mq_send(st.inserts);
 }
 
+#endif
+#ifdef MOD_LAYERS
 // Stream one chunk of a layer back to the host (512 words = 4096 materials).
 void layer_extract() {
     wire::read(5);
@@ -376,6 +441,8 @@ void layer_extract() {
     }
 }
 
+#endif
+#ifdef MOD_LAYERS
 // Clear one layer (2..7) or all layers when struct == 0.
 void layer_clear() {
     wire::read(2);
@@ -392,6 +459,8 @@ void layer_clear() {
     mq_send(0u);
 }
 
+#endif
+#ifdef MOD_LAYERS
 // Record counts of structures 1..7 (ordered traversal; lnh_get_num is
 // unreliable after set operations on this firmware).
 void layer_stats() {
@@ -400,29 +469,56 @@ void layer_stats() {
     for (uint64_t s = 1; s <= 7; ++s) mq_send(layers::count_records(s));
 }
 
+#endif
+// Kernel ABI version and compiled module bitmask.
+void kernel_info() {
+    wire::read(1);
+    if (wire::words[0] != MAGIC) { mq_send(3); return; }
+    mq_send(0u);
+    mq_send(WFC3D_ABI_VERSION);
+    mq_send(MODULE_MASK);
+}
+
 int main() {
     lnh_init();
     for (;;) {
         while (!gpc_start());
         event_source = gpc_config();
         if (event_source == __event__(ping)) ping();
+#ifdef MOD_WFC
         if (event_source == __event__(init_tileset)) init_tileset();
         if (event_source == __event__(generate_chunk)) generate_chunk();
         if (event_source == __event__(get_chunk)) get_chunk();
         if (event_source == __event__(delete_chunk)) delete_chunk();
         if (event_source == __event__(world_stats)) world_stats();
         if (event_source == __event__(seam_domains)) seam_domains();
+#endif
         if (event_source == __event__(bench_lnh)) bench_lnh();
+#ifdef MOD_CANOPY
         if (event_source == __event__(canopy_mask)) canopy_mask();
+#endif
+#ifdef MOD_EMIT_WFC
         if (event_source == __event__(layer_emit_wfc)) layer_emit_wfc();
+#endif
+#ifdef MOD_EMIT_CANOPY
         if (event_source == __event__(layer_emit_canopy)) layer_emit_canopy();
+#endif
+#ifdef MOD_PRIMITIVES
         if (event_source == __event__(layer_emit_primitives)) layer_emit_primitives();
+#endif
+#ifdef MOD_LAYERS
         if (event_source == __event__(layer_load)) layer_load();
         if (event_source == __event__(layer_csg)) layer_csg();
+#endif
+#ifdef MOD_PRUNE
         if (event_source == __event__(layer_prune)) layer_prune();
+#endif
+#ifdef MOD_LAYERS
         if (event_source == __event__(layer_extract)) layer_extract();
         if (event_source == __event__(layer_clear)) layer_clear();
         if (event_source == __event__(layer_stats)) layer_stats();
+#endif
+        if (event_source == __event__(kernel_info)) kernel_info();
         set_gpc_state(READY);
     }
 }

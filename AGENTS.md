@@ -16,15 +16,22 @@ known limitations remain (see below).
 ## Repository layout
 ```
 kernel/                     GPC software kernel (riscv64 C++)
-  sw-kernel/src/sw_kernel_main.cpp  handlers: ping, init_tileset, generate_chunk,
-                                    get_chunk, delete_chunk, world_stats,
-                                    bench_lnh, seam_domains
+  sw-kernel/src/sw_kernel_main.cpp  core handlers + conditional module dispatch
   sw-kernel/src/wfc.hxx            WFC solver (domains, sockets, MRV, seams)
+  sw-kernel/src/canopy.hxx         deterministic canopy mask generator
+  sw-kernel/src/layers.hxx         LNH layers, hardware CSG, chunk extraction
+  sw-kernel/src/emit_wfc.hxx       WFC chunk -> LNH BASE layer
+  sw-kernel/src/emit_canopy.hxx    canopy mask -> LNH DETAIL layer
+  sw-kernel/src/primitives.hxx     integer CSG geometry presets
+  sw-kernel/src/prune.hxx          LNH BFS reachability pruning
+  sw-kernel/Makefile               builds one image per PROFILE (wfc, hybrid, ...)
   sw-kernel-lib/                   vendored LNH/MQ/chains library
   include/gpc_handlers.h           handler ids = line numbers (cpp-preprocessed)
+  include/module_defs.h            kernel ABI version + module bitmask
   include/common_struct.h          wire structs (documentation)
 wfc3d/                      Python package
-  gpc.py                    build/load kernel, ctypes gpc64io wrapper, handlers
+  gpc.py                    build/load kernel profile, ctypes gpc64io wrapper
+  profiles.py               kernel profile -> module sets and profile_for(mode, field)
   tileset.py                Tile/Tileset, sockets, compat masks, density priors
   samples.py                periodic voxel samples -> tilesets (6 presets incl. grove)
   density.py                target fill-fraction fields (6 fields incl. canopy)
@@ -35,9 +42,9 @@ wfc3d/                      Python package
   static/viewer.js          WebGL2 voxel renderer (mesher + fly camera)
 notebook/wfc3d.py           jupytext percent source -> wfc3d.ipynb
 notebook/wfc3d.ipynb        executed notebook with outputs
-scripts/                    deploy.sh, checks, benchmarks (incl. bench_generators.py
-                            + bench_generators_emu.sh, check_emu_parity.py
-                            + check_emu_parity_emu.sh), previews
+scripts/                    deploy.sh, checks (incl. check_profiles.py), benchmarks
+                            (incl. bench_generators.py + bench_generators_emu.sh,
+                            check_emu_parity.py + check_emu_parity_emu.sh), previews
 results/                    generated images + results/world.html
 local-notes/                historical agent notes + local env instructions (gitignored)
 gpc-doc/                    GPC documentation dump (gitignored)
@@ -67,7 +74,13 @@ gpc-doc/                    GPC documentation dump (gitignored)
 
 ## Wire protocol / kernel facts (important when editing)
 - Handler ids are `__LINE__` in `include/gpc_handlers.h`; `def_handlers()` runs
-  `cpp` on it. Adding handlers shifts later ids (fine; keep header valid).
+  `cpp` on it. Adding handlers shifts later ids (fine; keep header valid);
+  append new handlers at the end to keep existing ids stable.
+- The kernel is built as separate images per profile (`sw_kernel_<profile>.rawbinary`,
+  see `wfc3d/profiles.py` and `kernel/sw-kernel/Makefile`). `Kernel.load(profile)`
+  validates the image's module bitmask via `kernel_info`. World-server reloads
+  the image only when the mode/field profile changes; `sw_kernel.rawbinary` is
+  the `full` compatibility alias.
 - Requests: `[MAGIC=0x57464333, ...]`. `generate_chunk` header is 6 words
   (magic, cx, cy, cz, seed, attempts) + **32 words** of packed 4-bit densities
   (`NDW = NC/16`), replies 5 words + 64 words of packed tile ids.
@@ -116,8 +129,9 @@ Run from the project root on a machine with GPC (see `local-notes/AGENTS.md`
 for this environment's remote setup):
 ```bash
 # Build kernel and run end-to-end check
-make -C kernel
+make -C kernel                 # builds all profiles + sw_kernel.rawbinary alias
 python3 scripts/check_kernel.py caves uniform 1 7
+python3 scripts/check_profiles.py
 
 # Other GPC checks / benchmarks
 python3 scripts/check_world.py caves 1 7

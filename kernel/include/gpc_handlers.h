@@ -43,4 +43,7 @@ DECLARE_EVENT_HANDLER(layer_extract);
 DECLARE_EVENT_HANDLER(layer_clear);
 DECLARE_EVENT_HANDLER(layer_stats);
 
+// Kernel ABI version and compiled module bitmask.
+DECLARE_EVENT_HANDLER(kernel_info);
+
 #endif
