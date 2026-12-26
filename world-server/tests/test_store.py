@@ -119,9 +119,10 @@ class StoreTests(unittest.TestCase):
         spires = apply_patch(cfg, {"mode": "primitives", "csg_preset": "spires"})
         self.assertEqual(spires.csg_preset, "spires")
         self.assertEqual(spires.world_identity()["csg_preset"], "spires")
-        # Only the changed/seeded garden geometry needs a version bump; the
-        # fixed spires/caverns/crystals identities stay compatible.
-        self.assertNotIn("csg_version", spires.world_identity())
+        # Every CSG preset is now seeded geometry, so all layer-mode
+        # identities carry the geometry version.
+        self.assertEqual(spires.world_identity()["csg_version"],
+                         CSG_GEOMETRY_VERSION)
         default_layer = apply_patch(cfg, {"mode": "primitives"})
         self.assertEqual(default_layer.csg_preset, "garden")
         self.assertNotIn("csg_preset", default_layer.world_identity())

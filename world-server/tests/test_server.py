@@ -920,9 +920,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(gen.reconfigures[-1]["csg_preset"], "spires")
                 self.assertEqual(service.store.stats()["chunks"], 0)
 
-                # The seed is part of layer-mode identity too (garden is
-                # seeded), so changing it resets the layer world and reaches
-                # the generator.
+                # The seed is part of layer-mode identity too (all CSG
+                # presets are seeded), so changing it resets the layer world
+                # and reaches the generator.
                 await admin.send({"type": "admin", "action": "set_settings",
                                   "settings": {"mode": "pruned",
                                                "csg_preset": "garden",

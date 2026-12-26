@@ -33,12 +33,14 @@ built.  The LNH-centric modes are listed first; `wfc` is the default baseline:
   and extracted back.  The geometry comes from a separate **CSG preset**
   (`--csg-preset`, independent of the WFC `preset`): `garden` (seeded
   hash-placed rooted blobs, moss caps, undulating ground, tunnels/shafts and
-  floating debris), `spires` (rolling ground, tall tapered towers, a stone
-  ring and debris), `caverns` (deep strata, winding tunnels, underground
-  chambers, pillars and debris), `crystals` (tall chalk crystal clusters,
-  rolling ground, moss caps and debris).  `garden` varies with `--seed`;
-  the other presets are still fixed integer geometry.  This is the mode that
-  shows what LNH alone contributes.
+  floating debris), `spires` (seeded rolling ground, hash-placed tapered
+  leaning towers, hash-selected arches/rings/bridges, moss caps and debris),
+  `caverns` (seeded strata, a hashed tunnel-node lattice with hash-selected
+  connected tunnel segments, chambers, vertical shafts, pillars and debris),
+  `crystals` (seeded ground, hash-placed chalk crystal clusters with satellites,
+  moss caps and floating shards).  All four presets are seeded, non-periodic,
+  seam-consistent functions of `(seed, chunk)` and vary with `--seed`.  This
+  is the mode that shows what LNH alone contributes.
 - `pruned` — `primitives` plus an LNH BFS reachability pass (`layer_prune`):
   FINAL is normalised in place, a frontier queue in SCRATCH grows from
   ground/support seeds (and chunk-boundary seeds when streaming one chunk at a
@@ -196,8 +198,8 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   immediately add/remove chunks for the new view radius.
 - **World gen settings** — a button in the Admin panel opens a modal with
   `preset`, `field`, `mode`, `seed`, `solidity`, `attempts` and `csg_preset`.
-  `seed` is always shown and sent (`garden` uses it in `primitives`/`pruned`;
-  `spires`/`caverns`/`crystals` ignore it).  In `primitives`/`pruned` modes
+  `seed` is always shown and sent (all CSG presets use it in
+  `primitives`/`pruned`, as do WFC/canopy).  In `primitives`/`pruned` modes
   the WFC-only fields (`field`, `solidity`, `attempts`) are hidden, disabled
   and omitted from the payload, while `csg_preset` is shown; in `wfc`/`hybrid`
   the CSG preset is hidden, disabled and omitted.  `preset` remains because it
@@ -227,7 +229,7 @@ shared world):
 | `--preset` | `caves` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`, `grove`) |
 | `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `canopy`) |
 | `--mode` | `wfc` | generation mode (`wfc`, `hybrid`, `primitives`, `pruned`) |
-| `--seed` | `20260214` | world seed (WFC/canopy and the seeded `garden` CSG preset) |
+| `--seed` | `20260214` | world seed (WFC/canopy and all seeded CSG presets) |
 | `--solidity` | `0.30` | density field solidity |
 | `--attempts` | `4` | attempts per seam-tolerance step |
 | `--csg-preset` | `garden` | CSG geometry preset for `primitives`/`pruned` (`garden`, `spires`, `caverns`, `crystals`) |
@@ -251,7 +253,7 @@ canonical chunk from disk.
 
 The SQLite database records the world identity (`preset`, `field`, `seed`,
 `solidity`, `attempts`, plus `mode` when it is not the default `wfc`,
-`csg_version` for the seeded `garden` preset in `primitives`/`pruned`, and
+`csg_version` for all seeded presets in `primitives`/`pruned`, and
 `csg_preset` when it is non-default in `primitives`/`pruned`) and the full
 admin-editable settings (including `mode`, `csg_preset`, `view_radius`,
 `memory_chunks`, `lnh_chunks`).  On restart, world flags are optional: without

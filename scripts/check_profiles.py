@@ -136,7 +136,11 @@ def check_layers() -> int:
         ("hybrid_canopy", "hybrid", "canopy", "garden"),
         ("primitives", "primitives", "canopy", "garden"),
         ("primitives", "primitives", "canopy", "spires"),
+        ("primitives", "primitives", "canopy", "caverns"),
+        ("primitives", "primitives", "canopy", "crystals"),
         ("pruned", "pruned", "canopy", "garden"),
+        ("pruned", "pruned", "canopy", "spires"),
+        ("pruned", "pruned", "canopy", "caverns"),
         ("pruned", "pruned", "canopy", "crystals"),
     )
     for profile, mode, field, preset in cases:

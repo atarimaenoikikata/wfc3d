@@ -29,7 +29,7 @@ GENERATION_KEYS = ("preset", "field", "mode", "seed", "solidity", "attempts",
 # Version of the LNH/CSG primitive geometry.  Bump when a CSG preset's output
 # changes so old cached layer-mode chunks are not reused; WFC/hybrid identities
 # stay byte-compatible with existing databases.
-CSG_GEOMETRY_VERSION = 2
+CSG_GEOMETRY_VERSION = 3
 RUNTIME_KEYS = ("view_radius", "memory_chunks", "lnh_chunks")
 WORLD_KEYS = GENERATION_KEYS + RUNTIME_KEYS
 
@@ -53,11 +53,9 @@ def world_identity_for(settings: dict) -> dict:
         # minimal while still distinguishing non-default presets.
         if s["csg_preset"] != WORLD_DEFAULTS["csg_preset"]:
             identity["csg_preset"] = s["csg_preset"]
-        # The default garden preset changed from fixed geometry to seeded
-        # hashed geometry; version its identity so old cached layer-mode
-        # chunks are rejected.  The other presets are still unchanged.
-        if s["csg_preset"] == WORLD_DEFAULTS["csg_preset"]:
-            identity["csg_version"] = CSG_GEOMETRY_VERSION
+        # All CSG presets are seeded hashed geometry; version every layer-mode
+        # identity so old cached fixed-periodic chunks are rejected.
+        identity["csg_version"] = CSG_GEOMETRY_VERSION
     return identity
 
 
