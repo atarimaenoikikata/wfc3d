@@ -55,6 +55,13 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                         self.assertIn('src="viewer.js"', text)
                         self.assertIn('src="static/app.js"', text)
                         self.assertIn('src="static/main.js"', text)
+                        self.assertIn('id="copy-location"', text)
+                        self.assertIn('id="goto-location"', text)
+                        self.assertIn('id="goto-modal"', text)
+                        # Location buttons live in the normal viewport panel,
+                        # not inside the admin-only panel.
+                        self.assertLess(text.index('id="location-actions"'),
+                                        text.index('id="admin-panel"'))
                         self.assertNotIn('="/', text)
                     async with s.get(http + "/healthz") as r:
                         self.assertEqual((await r.json())["ok"], True)

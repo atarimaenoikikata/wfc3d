@@ -24,6 +24,10 @@
       <span><kbd>Esc</kbd> release</span>
     </div>
     <div id="tls-warning" class="warn hidden">No TLS: password and chunks are sent in clear text.</div>
+    <div id="location-actions" class="location-actions">
+      <button id="copy-location" type="button" disabled>Copy location</button>
+      <button id="goto-location" type="button" disabled>Go to location</button>
+    </div>
   </div>
 
   <aside id="stats-panel" class="panel" aria-label="Server statistics">
@@ -72,6 +76,25 @@
       <p id="admin-status" class="admin-status" role="status"></p>
     </form>
   </details>
+
+  <div id="goto-modal" class="modal hidden" role="dialog" aria-modal="true"
+       aria-labelledby="goto-modal-title" aria-describedby="goto-modal-desc">
+    <form id="goto-form" class="modal-card" autocomplete="off">
+      <h2 id="goto-modal-title">Go to location</h2>
+      <p id="goto-modal-desc" class="muted">Paste a location copied from the world
+        (position and view rotation).</p>
+      <div class="admin-grid">
+        <label for="goto-input">Location</label>
+        <input id="goto-input" type="text" spellcheck="false"
+               placeholder='{"eye":[...],"forward":[...]}'>
+      </div>
+      <div class="modal-actions">
+        <button id="goto-apply" type="submit">Go</button>
+        <button id="goto-cancel" type="button" class="secondary">Cancel</button>
+      </div>
+      <p id="goto-status" class="admin-status" role="status"></p>
+    </form>
+  </div>
 
   <div id="gen-modal" class="modal hidden" role="dialog" aria-modal="true"
        aria-labelledby="gen-modal-title" aria-describedby="gen-modal-desc">

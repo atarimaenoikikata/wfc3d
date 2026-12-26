@@ -33,6 +33,67 @@
     return mode === 'primitives' || mode === 'pruned';
   }
 
+  function validVector(v) {
+    return Array.isArray(v) && v.length === 3 &&
+      v.every((n) => typeof n === 'number' && Number.isFinite(n));
+  }
+
+  function roundTo(v, digits) {
+    const f = Math.pow(10, digits);
+    return Math.round(v * f) / f;
+  }
+
+  function formatLocation(location) {
+    if (!location || !validVector(location.eye))
+      throw new Error('No current location.');
+    const out = { eye: location.eye.map((v) => roundTo(v, 2)) };
+    if (validVector(location.forward)) {
+      const len = Math.hypot(location.forward[0], location.forward[1], location.forward[2]);
+      if (len > 1e-9) {
+        out.forward = location.forward.map((v) => roundTo(v / len, 4));
+      }
+    }
+    return JSON.stringify(out);
+  }
+
+  function parseVector(v) {
+    if (!validVector(v)) return null;
+    return v.slice();
+  }
+
+  function parseLocation(text) {
+    if (typeof text !== 'string' || text.trim() === '')
+      throw new Error('Paste a location first.');
+    const trimmed = text.trim();
+    let data;
+    try {
+      data = JSON.parse(trimmed);
+    } catch (_) {
+      // Also accept a bare "x,y,z" (position only) or "x,y,z; fx,fy,fz".
+      const nums = trimmed.match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g);
+      if (!nums || (nums.length !== 3 && nums.length !== 6))
+        throw new Error('Invalid location format.');
+      const vals = nums.map(Number);
+      data = vals.length === 6
+        ? { eye: vals.slice(0, 3), forward: vals.slice(3) }
+        : { eye: vals };
+    }
+    if (Array.isArray(data)) data = { eye: data };
+    if (!data || typeof data !== 'object')
+      throw new Error('Invalid location format.');
+    const eye = parseVector(data.eye);
+    if (!eye) throw new Error('Location has no valid position.');
+    let forward = null;
+    if (data.forward !== undefined && data.forward !== null) {
+      forward = parseVector(data.forward);
+      if (!forward) throw new Error('Location has an invalid view direction.');
+      const len = Math.hypot(forward[0], forward[1], forward[2]);
+      if (!(len > 1e-9)) throw new Error('Location view direction is zero.');
+      forward = forward.map((v) => v / len);
+    }
+    return { eye, forward };
+  }
+
   // Binary chunk frame: "WCH1" + int32 LE cx,cy,cz + 4096 material bytes.
   function decodeChunk(buffer) {
     let u8;
@@ -479,8 +540,56 @@
       return true;
     }
 
+    function currentLocation() {
+      if (!viewer || typeof viewer.eye !== 'function') return null;
+      const eye = parseVector(viewer.eye());
+      if (!eye) return null;
+      let forward = null;
+      if (typeof viewer.forward === 'function') {
+        const f = parseVector(viewer.forward());
+        if (f) {
+          const len = Math.hypot(f[0], f[1], f[2]);
+          if (len > 1e-9) forward = f.map((v) => v / len);
+        }
+      }
+      return { eye, forward };
+    }
+
+    function copyLocation() {
+      const location = currentLocation();
+      if (!location) return null;
+      try { return formatLocation(location); }
+      catch (_) { return null; }
+    }
+
+    function gotoLocation(input) {
+      if (!viewer) return { ok: false, error: 'Not connected to the world.' };
+      let location;
+      try {
+        location = typeof input === 'string'
+          ? parseLocation(input)
+          : parseLocation(JSON.stringify(input));
+      } catch (e) {
+        return { ok: false, error: e.message || 'Invalid location.' };
+      }
+      if (typeof viewer.setEye !== 'function')
+        return { ok: false, error: 'Viewer cannot move the camera.' };
+      let setForward = null;
+      if (location.forward) {
+        if (typeof viewer.setForward === 'function') setForward = viewer.setForward.bind(viewer);
+        else if (typeof viewer.setLook === 'function') setForward = viewer.setLook.bind(viewer);
+        if (!setForward)
+          return { ok: false, error: 'Viewer cannot restore view rotation.' };
+      }
+      viewer.setEye(location.eye);
+      if (setForward) setForward(location.forward);
+      sendCamera(true);
+      return { ok: true, location };
+    }
+
     return {
       start, stop, dispose, loadingText, admin,
+      copyLocation, gotoLocation, currentLocation,
       refreshLoading: updateLoading,
       getState: () => ({
         authenticated, stopped, loaded: loaded.size, errors: errors.size,
@@ -491,5 +600,5 @@
   }
 
   return { createController, decodeChunk, formatBytes, formatDuration, keyOf,
-           modeUsesWfc, modeUsesCsgPreset };
+           modeUsesWfc, modeUsesCsgPreset, formatLocation, parseLocation };
 });

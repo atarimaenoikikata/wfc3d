@@ -737,11 +737,27 @@ const WFC = (() => {
       setEye(p) {
         // Defensive: a malformed payload (empty list, null, ...) must not put
         // NaN/undefined into the camera, the HUD would then throw every frame.
-        if (!p || typeof p.length !== 'number' || p.length !== 3) return;
+        if (!p || typeof p.length !== 'number' || p.length !== 3) return false;
         const q = [Number(p[0]), Number(p[1]), Number(p[2])];
-        if (!q.every(Number.isFinite)) return;
+        if (!q.every(Number.isFinite)) return false;
         eye[0] = q[0]; eye[1] = q[1]; eye[2] = q[2];
         dirtyView = true;
+        return true;
+      },
+      setForward(f) {
+        // Restore a look direction (e.g. from a copied location).  The vector
+        // is normalised before deriving yaw/pitch, matching forwardVec().
+        if (!f || typeof f.length !== 'number' || f.length !== 3) return false;
+        const q = [Number(f[0]), Number(f[1]), Number(f[2])];
+        if (!q.every(Number.isFinite)) return false;
+        const len = Math.hypot(q[0], q[1], q[2]);
+        if (!(len > 1e-9)) return false;
+        const x = q[0] / len, y = q[1] / len, z = q[2] / len;
+        pitch = Math.max(-1.5, Math.min(1.5, Math.asin(Math.max(-1, Math.min(1, y)))));
+        if (Math.hypot(x, z) > 1e-9) yaw = Math.atan2(z, x);
+        lastLookForward = null;
+        dirtyView = true;
+        return true;
       },
       eye: () => eye.slice(),
       setEnvironment(env) {

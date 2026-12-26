@@ -84,7 +84,13 @@ class FakeViewer {
   forward() { return this.forwardVec ? this.forwardVec.slice() : null; }
   fireCamera() { if (this.listener) this.listener(this.cameraChunk()); }
   fireLook() { if (this.lookListener) this.lookListener(this.forward()); }
-  setEye(p) { this.eyePos = p.slice(); }
+  setEye(p) { this.eyePos = p.slice(); return true; }
+  setForward(f) {
+    const len = Math.hypot(f[0], f[1], f[2]);
+    if (!(len > 1e-9)) return false;
+    this.forwardVec = f.map((v) => v / len);
+    return true;
+  }
   eye() { return this.eyePos.slice(); }
 }
 
@@ -158,6 +164,55 @@ check('modeUsesWfc identifies WFC-backed generation modes', () => {
   assert.strictEqual(App.modeUsesCsgPreset('hybrid'), false);
   assert.strictEqual(App.modeUsesCsgPreset('primitives'), true);
   assert.strictEqual(App.modeUsesCsgPreset('pruned'), true);
+});
+
+check('location format includes position and rotation and parses back', () => {
+  const text = App.formatLocation({
+    eye: [8.123, 26, 8], forward: [0, 0, 2],
+  });
+  assert.deepStrictEqual(JSON.parse(text), {
+    eye: [8.12, 26, 8], forward: [0, 0, 1],
+  });
+  const parsed = App.parseLocation(text);
+  assert.deepStrictEqual(parsed.eye, [8.12, 26, 8]);
+  assert.deepStrictEqual(parsed.forward, [0, 0, 1]);
+  // Bare position and compact "eye; forward" text are accepted too.
+  assert.deepStrictEqual(App.parseLocation('1, 2, 3').eye, [1, 2, 3]);
+  assert.deepStrictEqual(App.parseLocation('1,2,3; 0,1,0').forward, [0, 1, 0]);
+  assert.throws(() => App.parseLocation(''), /Paste/);
+  assert.throws(() => App.parseLocation('{"eye":[1,2]}'), /position/);
+  assert.throws(() => App.parseLocation('{"eye":[1,2,3],"forward":[0,0,0]}'), /zero/);
+});
+
+check('normal users can copy and go to a location with rotation', () => {
+  const { controller, viewers, ws } = setup();
+  controller.start('pw'); ws().open(); ws().receive(WELCOME);
+  const viewer = viewers[0];
+  viewer.eyePos = [40.25, 26, -8.5];
+  viewer.forwardVec = [0, 0, 1];
+  assert.strictEqual(controller.getState().admin, false);
+  const text = controller.copyLocation();
+  assert(text, 'no location copied');
+  const parsed = JSON.parse(text);
+  assert.deepStrictEqual(parsed.eye, [40.25, 26, -8.5]);
+  assert.deepStrictEqual(parsed.forward, [0, 0, 1]);
+  // Jump within the same chunk and change rotation: the camera message must
+  // still be sent immediately so the server updates look priority.
+  const sentBefore = ws().sent.length;
+  const res = controller.gotoLocation(JSON.stringify({
+    eye: [1, 2, 3], forward: [0, 0, 1],
+  }));
+  assert.strictEqual(res.ok, true, res.error);
+  assert.deepStrictEqual(viewer.eye(), [1, 2, 3]);
+  assert.deepStrictEqual(viewer.forward(), [0, 0, 1]);
+  const cam = ws().sent[ws().sent.length - 1];
+  assert.strictEqual(ws().sent.length, sentBefore + 1);
+  assert.deepStrictEqual(cam, {
+    type: 'camera', chunk: [0, 0, 0], eye: [1, 2, 3], forward: [0, 0, 1],
+  });
+  const bad = controller.gotoLocation('not a location');
+  assert.strictEqual(bad.ok, false);
+  assert.deepStrictEqual(viewer.eye(), [1, 2, 3], 'bad location moved the camera');
 });
 
 check('auth is the first WebSocket message; welcome creates the viewer', () => {

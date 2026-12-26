@@ -171,6 +171,20 @@ check('setEye([x,y,z]) moves the camera', () => {
   v.dispose();
 });
 
+// 3b. a copied look direction restores the camera rotation
+check('setForward restores view rotation and rejects invalid vectors', () => {
+  const v = WFC.createViewer(makeContainer(), { height: 400 });
+  assert.strictEqual(v.setForward([0, 0, 2]), true);
+  const f = v.forward();
+  assert(Math.abs(f[0]) < 1e-9 && Math.abs(f[1]) < 1e-9 && Math.abs(f[2] - 1) < 1e-9,
+    'forward: ' + f.join(','));
+  assert.strictEqual(v.setForward([0, 0, 0]), false);
+  assert.strictEqual(v.setForward([1, 2]), false);
+  assert.strictEqual(v.setForward(null), false);
+  assert(Math.abs(v.forward()[2] - 1) < 1e-9, 'invalid vector changed rotation');
+  v.dispose();
+});
+
 // 4. empty palette must fall back to the default instead of magenta-everything
 check('empty palette is ignored', () => {
   drawCalls = 0;
