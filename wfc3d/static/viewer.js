@@ -494,8 +494,8 @@ const WFC = (() => {
       if (isLocked()) return;
       if (!last) return;
       if (e.stopPropagation) e.stopPropagation();
-      yaw -= (e.clientX - last[0]) * 0.005;
-      pitch += (e.clientY - last[1]) * 0.005;
+      yaw += (e.clientX - last[0]) * 0.005;
+      pitch -= (e.clientY - last[1]) * 0.005;
       pitch = Math.max(-1.5, Math.min(1.5, pitch));
       last = [e.clientX, e.clientY];
       dirtyView = true;
@@ -503,8 +503,8 @@ const WFC = (() => {
     // Pointer lock reports raw mouse deltas through mousemove, not pointermove.
     canvas.addEventListener('mousemove', (e) => {
       if (!isLocked()) return;
-      yaw -= (e.movementX || 0) * 0.005;
-      pitch += (e.movementY || 0) * 0.005;
+      yaw += (e.movementX || 0) * 0.005;
+      pitch -= (e.movementY || 0) * 0.005;
       pitch = Math.max(-1.5, Math.min(1.5, pitch));
       dirtyView = true;
     });
