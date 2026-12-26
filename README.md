@@ -43,6 +43,8 @@ proj/
   scripts/bench_lnh.py        микро-бенчмарк LNH
   scripts/bench_generators.py бенчмарк генераторов world-server по конфигурациям
   scripts/bench_generators_emu.sh  тот же бенчмарк через gpc-emu (без GPC)
+  scripts/check_emu_parity.py проверка совпадения LNH-генерации GPC и gpc-emu
+  scripts/check_emu_parity_emu.sh  та же проверка через gpc-emu (без GPC)
   results/                    превью и автономный HTML (создаётся при запуске)
 ```
 
@@ -278,6 +280,28 @@ ssh ... 'cd ~/wfc3d && python3 scripts/check_layers.py grove 20260214'
 
 `scripts/check_layers.py` дополнительно сверяет LNH-слои и BFS с
 NumPy-эталоном бит в бит, включая переходы через границу чанков.
+
+### Совпадение генерации на GPC и gpc-emu
+
+`scripts/check_emu_parity.py` прогоняет детерминированный набор чанков в
+LNH-режимах (`primitives` и `pruned` по всем CSG-пресетам, плюс `hybrid`) и
+сохраняет SHA-256 4096-байтового payload-а каждого чанка и сырых слоёв LNH
+(`BASE`/`TOP`/`CARVE`/`DETAIL`/`FINAL`). Снимки с реального GPC и из `gpc-emu`
+сравниваются побитово; любое расхождение payload-а или слоёв — ошибка.
+
+```bash
+# локально через gpc-emu shim
+scripts/check_emu_parity_emu.sh --out /tmp/emu.json
+
+# на машине с GPC
+python3 scripts/check_emu_parity.py --no-build --out /tmp/gpc.json
+
+# сравнить снимки (можно на любой машине)
+python3 scripts/check_emu_parity.py --compare-only /tmp/emu.json /tmp/gpc.json
+```
+
+`--configs` и `--coords` позволяют сузить набор; `--baseline FILE` совмещает
+генерацию и сравнение в одном запуске.
 
 ## Границы применимости WFC-генератора
 
