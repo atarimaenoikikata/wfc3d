@@ -74,7 +74,7 @@
   let toastTimer = 0;
   let currentWorld = null;
   let pendingAdminSource = null;
-  let horizontalMove = false;
+  let horizontalMove = true;
 
   function renderHorizontalMove() {
     if (!horizontalMoveBtn) return;
@@ -98,7 +98,8 @@
 
   function eyeKey(world) {
     const format = world.format || 'chunks';
-    const mode = world.mode || (format === 'morton' ? 'fields' : 'wfc');
+    const mode = world.mode || (format === 'morton' ? 'fields'
+      : format === 'wfc-tileset' ? 'fine' : 'primitives');
     return 'wfc-eye:' + [format, world.preset, world.field,
       world.canopy ? 'canopy' : '', mode,
       world.csg_preset || '', world.seed, world.solidity,
@@ -173,7 +174,8 @@
     setWorld(world) {
       currentWorld = world;
       const format = world.format || 'chunks';
-      const mode = world.mode || (format === 'morton' ? 'fields' : 'wfc');
+      const mode = world.mode || (format === 'morton' ? 'fields'
+      : format === 'wfc-tileset' ? 'fine' : 'primitives');
       const usesWfc = WFCApp.modeUsesWfc(mode, format);
       const radius = Number(world.view_radius);
       const height = Number(world.view_height);
@@ -388,7 +390,8 @@
     setVal('admin-field', world.field);
     const canopyEl = $('admin-canopy');
     if (canopyEl) canopyEl.checked = !!world.canopy;
-    const mode = world.mode || (format === 'morton' ? 'fields' : 'wfc');
+    const mode = world.mode || (format === 'morton' ? 'fields'
+      : format === 'wfc-tileset' ? 'fine' : 'primitives');
     fillModeOptions(format, mode);
     fillCsgPresets($('admin-mode').value, world.csg_preset, format);
     setVal('admin-seed', world.seed);

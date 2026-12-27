@@ -107,9 +107,11 @@ def parse_args(argv=None):
     ap.add_argument("--reset-db", action="store_true",
                     help="wipe the canonical store before starting and use the CLI "
                          "world settings (or defaults) instead of the stored ones")
-    ap.add_argument("--ephemeral", action="store_true",
+    ap.add_argument("--ephemeral", action=argparse.BooleanOptionalAction,
+                    default=True,
                     help="keep chunks in RAM only: no SQLite DB or other world files "
-                         "are read or written; settings come from CLI/defaults")
+                         "are read or written; settings come from CLI/defaults "
+                         "(default: on; use --no-ephemeral to persist)")
     ap.add_argument("--format", default=None, choices=WORLD_FORMATS,
                     help="chunk-source format: chunks (per-chunk WFC/LNH layers), "
                          "morton (global Morton-key LNH world), or wfc-tileset "
@@ -118,7 +120,7 @@ def parse_args(argv=None):
     ap.add_argument("--preset", default=None,
                     help="tileset preset: caves|islands|terrain|spires|arches|grove "
                          "(wfc-tileset shows this preset's tiles; default: "
-                         "stored world, else caves)")
+                         "stored world, else grove)")
     ap.add_argument("--field", default=None,
                     help="density field: uniform|terrain|caverns|islands|spires|plateaus "
                          "(ignored by wfc-tileset; default: stored world, else caverns)")
@@ -149,7 +151,8 @@ def parse_args(argv=None):
                          "lattice|roots|coral|ruins; morton fields uses "
                          "hills|caverns, morton csg uses garden|spires; "
                          "morton hierarchical and wfc-tileset ignore it "
-                         "(default: stored world, else the mode's first preset)")
+                         "(default: stored world, else spires for primitives, "
+                         "otherwise the mode's first preset)")
     ap.add_argument("--view-radius", type=float, default=None,
                     help="horizontal (XZ) chunk radius around each camera (0..12); "
                          "fractional values allowed (default: stored, else 5)")
@@ -180,7 +183,8 @@ def main(argv=None) -> int:
                     "shutdown) are disabled")
     db_path = Path(args.db)
     if args.ephemeral and args.reset_db:
-        log.error("--ephemeral and --reset-db cannot be combined")
+        log.error("--ephemeral and --reset-db cannot be combined; "
+                  "pass --no-ephemeral to use --reset-db")
         return 1
     if args.ephemeral:
         db_meta = None

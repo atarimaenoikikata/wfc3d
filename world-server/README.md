@@ -9,9 +9,10 @@ notebook or Jupyter is needed.
 
 The server is centred on sparse LNH layers (structures 2–7): generation,
 hardware CSG composition (`AND`/`OR`/`NOT` over key sets), chunk extraction and
-BFS reachability pruning all run on the GPC.  WFC remains available as the
-default baseline generator and as a source that can be materialised into LNH
-layers.
+BFS reachability pruning all run on the GPC.  The default world is an
+ephemeral `primitives`/`spires` world with the `grove` preset; WFC remains
+available as the compatibility baseline generator and as a source that can be
+materialised into LNH layers.
 
 ```
 browser (viewer.js + static/app.js + static/main.js)
@@ -67,9 +68,9 @@ world-server (aiohttp)
   `format: "wfc-tileset"`, `preset`, `mode` and `gallery_version` (1).
 
 For the `chunks` format, `--mode` chooses how each chunk is built.  The
-LNH-centric modes are listed first; `wfc` is the default baseline:
+LNH-centric modes are listed first; `primitives` is the default:
 
-- `primitives` — the LNH-only ablation: **no WFC**; integer primitives are
+- `primitives` (default) — the LNH-only ablation: **no WFC**; integer primitives are
   emitted on the GPC into LNH layers, composed by hardware CSG, and extracted
   back.  The optional canopy overlay can be enabled with `--canopy` / the
   admin **Canopy** checkbox (emitted into DETAIL).  The geometry comes from a
@@ -100,7 +101,7 @@ LNH-centric modes are listed first; `wfc` is the default baseline:
   is materialised into sparse LNH layers (struct 2–7) and composed by the
   kernel's hardware CSG (`layer_csg`); chunks are bit-identical to `wfc` for
   the same generation order and store the final 4096-byte voxel payload.
-- `wfc` (default) — standard WFC on the GPC, with an optional Python canopy
+- `wfc` — standard WFC on the GPC, with an optional Python canopy
   overlay controlled by the independent `canopy` generation flag (checkbox
   **Canopy** in the admin panel, `--canopy` on the CLI); canonical chunks
   store 512 tile ids.  This is the compatibility/baseline mode; its seam
@@ -164,14 +165,18 @@ WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   python3 world-server/server.py --trusted-proxy --host 127.0.0.1 --port 8765
 ```
 
-### Ephemeral mode (no disk)
+### Ephemeral mode (no disk, default)
 
-Add `--ephemeral` to keep the whole canonical world in process RAM and never
-open SQLite or create the DB directory/files:
+The server is ephemeral by default: it keeps the whole canonical world in
+process RAM and never opens SQLite or creates the DB directory/files.  Pass
+`--no-ephemeral` to persist to SQLite:
 
 ```bash
 WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
-  python3 world-server/server.py --allow-insecure --ephemeral
+  python3 world-server/server.py --allow-insecure
+# Persistent SQLite world instead:
+WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+  python3 world-server/server.py --allow-insecure --no-ephemeral
 ```
 
 In this mode startup ignores the stored DB (and `--db`), uses CLI flags/defaults
@@ -179,8 +184,9 @@ for the world, and does not read `data/world.sqlite3`.  Admin reset/settings
 still work in memory; shutting down loses all chunks and admin changes.
 Generated chunks stay in the in-memory canonical store until reset/exit, so RAM
 use grows with the number of unique chunks visited.  `--ephemeral` and
-`--reset-db` cannot be combined.  The statistics panel shows storage mode
-`memory` and the in-memory canonical chunk count/bytes.
+`--reset-db` cannot be combined (so `--reset-db` needs `--no-ephemeral`).  The
+statistics panel shows storage mode `memory` and the in-memory canonical chunk
+count/bytes.
 
 ### Background service helper
 
@@ -203,7 +209,8 @@ process list; for tests only).  The separate admin password comes from
 `WFC_ADMIN_PASSWORD`, `--admin-password-file FILE`, or `--admin-password`.
 If no admin password is configured, admin actions are disabled and a warning
 is logged; if both passwords are equal the server refuses to start.  The
-canonical store defaults to `world-server/data/world.sqlite3`.
+canonical SQLite store (with `--no-ephemeral`) defaults to
+`world-server/data/world.sqlite3`.
 
 ### TLS and reverse proxy
 
@@ -270,7 +277,7 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   `canopy` is an independent checkbox that enables the sweeping branch/trunk
   overlay; it replaces the old separate `canopy` density field (the terraced
   grove terrain is now the `plateaus` field).  Switching **Format**
-  auto-selects a compatible mode and CSG preset (`chunks`: `wfc`/`garden`;
+  auto-selects a compatible mode and CSG preset (`chunks`: `primitives`/`spires`;
   `morton`: `fields`/`hills`; `wfc-tileset`: `fine`/hidden `garden`) and
   updates the mode and CSG preset option lists.
   For `wfc-tileset`, `mode` lists exactly `fine` (`2³ tile board`) and
@@ -313,21 +320,21 @@ shared world):
 | flag | default | meaning |
 |---|---|---|
 | `--format` | `chunks` | chunk-source format (`chunks` per-chunk WFC/LNH layers, `morton` global Morton-key LNH world, `wfc-tileset` CPU-only floating WFC tileset gallery) |
-| `--preset` | `caves` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`, `grove`); selects the tileset shown by `wfc-tileset` |
+| `--preset` | `grove` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`, `grove`); selects the tileset shown by `wfc-tileset` |
 | `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `plateaus`); ignored by `morton` `fields`/`csg` and `wfc-tileset`, used by `morton` `hierarchical` |
 | `--canopy` / `--no-canopy` | off | enable/disable the sweeping canopy overlay for all `chunks` modes (`wfc`, `hybrid`, `primitives`, `pruned`); independent of the density field (ignored by `morton` and `wfc-tileset`) |
-| `--mode` | `wfc` (`chunks`) / `fields` (`morton`) / `fine` (`wfc-tileset`) | `chunks`: `wfc`, `hybrid`, `primitives`, `pruned`; `morton`: `fields`, `csg`, `hierarchical`; `wfc-tileset`: `fine`, `macro` |
+| `--mode` | `primitives` (`chunks`) / `fields` (`morton`) / `fine` (`wfc-tileset`) | `chunks`: `wfc`, `hybrid`, `primitives`, `pruned`; `morton`: `fields`, `csg`, `hierarchical`; `wfc-tileset`: `fine`, `macro` |
 | `--seed` | `20260214` | world seed (WFC/canopy, seeded CSG presets and morton worlds); ignored by `wfc-tileset` |
 | `--solidity` | `0.30` | density field solidity (also morton solidity); ignored by `wfc-tileset` |
 | `--attempts` | `4` | attempts per seam-tolerance step; ignored by `morton` `fields`/`csg` and `wfc-tileset`, used by `morton` `hierarchical` |
-| `--csg-preset` | mode default | `chunks` `primitives`: `garden` (default), `spires`, `caverns`, `crystals`; `chunks` `pruned`: `lattice` (default), `roots`, `coral`, `ruins`; `morton` `fields`: `hills` (default), `caverns`; `morton` `csg`: `garden` (default), `spires`; ignored by `morton` `hierarchical` and `wfc-tileset` |
+| `--csg-preset` | `spires` for `primitives`, otherwise mode default | `chunks` `primitives`: `spires` (default), `garden`, `caverns`, `crystals`; `chunks` `pruned`: `lattice` (default), `roots`, `coral`, `ruins`; `morton` `fields`: `hills` (default), `caverns`; `morton` `csg`: `garden` (default), `spires`; ignored by `morton` `hierarchical` and `wfc-tileset` |
 | `--view-radius` | `5` | horizontal (XZ) chunk radius around each camera, `0..12`; fractional values allowed (with height 5: radius 0 = 11 chunks, 1 = 55, 2 = 143, 5 = 891) |
 | `--view-height` | `5` | vertical (Y) chunk half-height around each camera, `0..12`; fractional values allowed (with radius 0: height 0 = 1 chunk, 2 = 5) |
 | `--memory-chunks` | `2000` | hot voxel payloads kept in server RAM |
 | `--lnh-chunks` | `2000` | chunks kept in GPC LNH as seam constraints (notebook value) |
 | `--db` | `world-server/data/world.sqlite3` | SQLite canonical store |
 | `--reset-db` | off | wipe the store before starting and use CLI settings/defaults |
-| `--ephemeral` | off | keep canonical chunks in RAM only; no DB/files touched |
+| `--ephemeral` / `--no-ephemeral` | on | keep canonical chunks in RAM only; no DB/files touched (`--no-ephemeral` enables SQLite persistence) |
 | `--kernel-dir` | `kernel/` | kernel sources / image |
 | `--device` | `$GPC_DEVICE` | GPC device path |
 | `--stats-interval` | `1.0` | seconds between statistics broadcasts |
@@ -345,9 +352,11 @@ settings (including `format`, `mode`, `canopy`, `csg_preset`, `view_radius`,
 `view_height`, `memory_chunks`, `lnh_chunks`).  For `chunks` worlds the identity keeps the
 legacy fields (`preset`, `field`, `seed`, `solidity`, `attempts`, plus
 `canopy: true` when the overlay is enabled for any `chunks` mode, `mode`
-when it is not the default `wfc`, `csg_version` (currently 4) for all seeded
-presets in `primitives`/`pruned`, and `csg_preset` when it is non-default for
-its mode) with no `format` key, so existing databases resume unchanged as
+unless it is the legacy baseline `wfc`, `csg_version` (currently 4) for all
+seeded presets in `primitives`/`pruned`, and `csg_preset` when it is not the
+baseline preset for its mode (`garden` for `primitives`, `lattice` for
+`pruned`; the fresh `primitives` default `spires` is therefore recorded
+explicitly)) with no `format` key, so existing databases resume unchanged as
 `chunks`.  For `morton` `fields`/`csg` worlds the identity records
 `format: "morton"`, `preset`, `seed`, `field_args.solidity`, `mode`,
 `csg_preset` and `morton_version`; for `morton` `hierarchical` it records
@@ -383,10 +392,10 @@ start fresh from the CLI flags/defaults, or use another `--db`.
   position and view rotation on the clipboard as JSON
   (`{"eye":[x,y,z],"forward":[fx,fy,fz]}`); Go opens an input to paste such a
   location and teleports the camera there, immediately updating the server-side
-  view and look direction.  Next to them, the **WASD: camera-relative /
-  WASD: horizontal** toggle (available to every user) locks WASD movement to
-  the horizontal XZ plane at a constant Y when enabled; Q/E still move
-  vertically.
+  view and look direction.  Next to them, the **WASD: horizontal /
+  WASD: camera-relative** toggle (available to every user) locks WASD movement
+  to the horizontal XZ plane at a constant Y; horizontal is the default and
+  clicking switches to camera-relative movement; Q/E still move vertically.
 - **Per-user views.**  A camera message describes a chunk; the server keeps
   a vertical cylinder around it: chunks within horizontal (X/Z) Euclidean
   distance `view-radius` and vertical (Y) offset `view-height`.  Both are

@@ -82,6 +82,7 @@
   }
 
   function defaultCsgPreset(mode, format) {
+    if ((format || 'chunks') === 'chunks' && mode === 'primitives') return 'spires';
     const list = csgPresetsForMode(mode, format);
     return list.length ? list[0] : 'garden';
   }

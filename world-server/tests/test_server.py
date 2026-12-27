@@ -22,6 +22,7 @@ def make_config(tmpdir, **kw):
         kw["view_height"] = kw.get("view_radius", 0)
     base = dict(
         password="secret", admin_password="admin", allow_insecure=True,
+        ephemeral=False, preset="caves", mode="wfc", csg_preset="garden",
         db_path=Path(tmpdir) / "world.sqlite3",
         view_radius=0, stats_interval=0.05, failure_cooldown=30.0,
         memory_chunks=2000, lnh_chunks=2000,
@@ -1117,9 +1118,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(gen.reconfigures), before)
                 self.assertEqual(service.store.stats()["chunks"], 1)
 
-                # Switch morton -> chunks: auto-defaults mode wfc / garden and
-                # resets; chunks still stream 4096-byte voxel payloads but the
-                # canonical store is back to 512 tile ids.
+                # Switch morton -> chunks: auto-defaults mode primitives /
+                # spires and resets; chunks still stream 4096-byte voxel
+                # payloads.
                 await admin.send({"type": "admin", "action": "set_settings",
                                   "settings": {"format": "chunks"}})
                 seen = await admin.wait_for(
@@ -1129,15 +1130,15 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     lambda it: it[0] == "json" and it[1].get("type") == "welcome")
                 world = seen[-1][1]["world"]
                 self.assertEqual(world["format"], "chunks")
-                self.assertEqual(world["mode"], "wfc")
-                self.assertEqual(world["csg_preset"], "garden")
+                self.assertEqual(world["mode"], "primitives")
+                self.assertEqual(world["csg_preset"], "spires")
                 self.assertEqual(gen.reconfigures[-1]["format"], "chunks")
                 self.assertEqual(service.store.stats()["chunks"], 0)
                 chunks_payload = await get_chunk()
                 self.assertEqual(len(chunks_payload), 4096)
-                self.assertEqual(service.store.stats()["payload_bytes"], 512)
+                self.assertEqual(service.store.stats()["payload_bytes"], 4096)
                 st = service.lnh_stats()
-                self.assertEqual(st["mode"], "wfc")
+                self.assertEqual(st["mode"], "primitives")
                 self.assertNotEqual(st.get("format"), "morton")
                 await admin.close()
 
@@ -1225,7 +1226,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 st = service.lnh_stats()
                 self.assertEqual(st["layer_records"], 42)
 
-                # Back to morton hierarchical, then chunks wfc.
+                # Back to morton hierarchical, then chunks primitives.
                 world = await set_settings({"mode": "hierarchical"})
                 self.assertEqual((world["format"], world["mode"]),
                                  ("morton", "hierarchical"))
@@ -1233,10 +1234,10 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 world = await set_settings({"format": "chunks"})
                 self.assertEqual((world["format"], world["mode"],
                                   world["csg_preset"]),
-                                 ("chunks", "wfc", "garden"))
-                self.assertEqual(service.lnh_stats()["mode"], "wfc")
+                                 ("chunks", "primitives", "spires"))
+                self.assertEqual(service.lnh_stats()["mode"], "primitives")
                 self.assertEqual(len(await get_chunk()), 4096)
-                self.assertEqual(service.store.stats()["payload_bytes"], 512)
+                self.assertEqual(service.store.stats()["payload_bytes"], 4096)
                 await admin.close()
 
     async def test_wfc_tileset_admin_switch_and_gallery(self):
@@ -1344,11 +1345,11 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 world = await set_settings({"format": "chunks"})
                 self.assertEqual((world["format"], world["mode"],
                                   world["csg_preset"]),
-                                 ("chunks", "wfc", "garden"))
+                                 ("chunks", "primitives", "spires"))
                 self.assertEqual(gen.reconfigures[-1]["format"], "chunks")
-                self.assertEqual(service.lnh_stats()["mode"], "wfc")
+                self.assertEqual(service.lnh_stats()["mode"], "primitives")
                 self.assertEqual(len(await get_chunk()), 4096)
-                self.assertEqual(service.store.stats()["payload_bytes"], 512)
+                self.assertEqual(service.store.stats()["payload_bytes"], 4096)
                 await admin.close()
 
     async def test_create_app_wfc_tileset_uses_gallery_without_gpc(self):
@@ -1391,6 +1392,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                          ("wfc-tileset", "macro", "caves"))
         args = parse_args(["--format", "wfc-tileset", "--mode", "fine"])
         self.assertEqual((args.format, args.mode), ("wfc-tileset", "fine"))
+        defaults = parse_args([])
+        self.assertTrue(defaults.ephemeral)
+        self.assertFalse(parse_args(["--no-ephemeral"]).ephemeral)
         empty_cli = {k: None for k in
                      ("format", "preset", "field", "mode", "seed", "solidity",
                       "attempts", "csg_preset", "view_radius", "view_height",

@@ -91,7 +91,12 @@ class StoreTests(unittest.TestCase):
     def test_admin_password_must_differ_and_settings_validate(self):
         with self.assertRaises(ValueError):
             Config(password="same", admin_password="same")
-        cfg = Config(password="user", admin_password="admin")
+        defaults = Config(password="user", admin_password="admin")
+        self.assertEqual((defaults.preset, defaults.mode,
+                          defaults.csg_preset, defaults.ephemeral),
+                         ("grove", "primitives", "spires", True))
+        cfg = Config(password="user", admin_password="admin",
+                     preset="caves", mode="wfc")
         self.assertEqual(cfg.csg_preset, "garden")
         self.assertEqual(Config(password="user", mode="pruned").csg_preset,
                          "lattice")
@@ -306,7 +311,18 @@ class StoreTests(unittest.TestCase):
     def test_morton_format_settings_identity_and_store(self):
         from world_server.config import WORLD_FORMATS, world_identity_for
         self.assertEqual(WORLD_FORMATS, ("chunks", "morton", "wfc-tileset"))
-        cfg = Config(password="u", admin_password="a")
+        default_cfg = Config(password="u", admin_password="a")
+        self.assertEqual((default_cfg.preset, default_cfg.mode,
+                          default_cfg.csg_preset),
+                         ("grove", "primitives", "spires"))
+        self.assertEqual(default_cfg.world_identity(), {
+            "preset": "grove", "field": "caverns", "seed": 20260214,
+            "field_args": {"solidity": 0.30}, "attempts": 4,
+            "mode": "primitives", "csg_preset": "spires",
+            "csg_version": CSG_GEOMETRY_VERSION,
+        })
+        cfg = Config(password="u", admin_password="a",
+                     preset="caves", mode="wfc")
         # Legacy chunks identity stays byte-compatible (no format key).
         self.assertNotIn("format", cfg.world_identity())
         self.assertEqual(cfg.world_identity(), {
@@ -347,7 +363,7 @@ class StoreTests(unittest.TestCase):
                          ("morton", "fields", "hills"))
         back = apply_patch(morton, {"format": "chunks"})
         self.assertEqual((back.format, back.mode, back.csg_preset),
-                         ("chunks", "wfc", "garden"))
+                         ("chunks", "primitives", "spires"))
         morton_csg = apply_patch(cfg, {"format": "morton", "mode": "csg"})
         self.assertEqual((morton_csg.mode, morton_csg.csg_preset),
                          ("csg", "garden"))
@@ -407,7 +423,7 @@ class StoreTests(unittest.TestCase):
         )
         self.assertEqual(modes_for_format("wfc-tileset"), ("fine", "macro"))
         self.assertEqual(default_mode_for("wfc-tileset"), "fine")
-        self.assertEqual(default_mode_for("chunks"), "wfc")
+        self.assertEqual(default_mode_for("chunks"), "primitives")
         self.assertEqual(default_mode_for("morton"), "fields")
         self.assertIn("fine", all_world_modes())
         self.assertIn("macro", all_world_modes())
@@ -479,7 +495,7 @@ class StoreTests(unittest.TestCase):
                          ("wfc-tileset", "fine", "garden"))
         back = apply_patch(switched, {"format": "chunks"})
         self.assertEqual((back.format, back.mode, back.csg_preset),
-                         ("chunks", "wfc", "garden"))
+                         ("chunks", "primitives", "spires"))
         # CLI/default resolution.
         empty_cli = {k: None for k in
                      ("format", "preset", "field", "mode", "seed", "solidity",
@@ -536,8 +552,8 @@ class StoreTests(unittest.TestCase):
                       "memory_chunks", "lnh_chunks")}
         fresh = resolve_world_settings(empty_cli, None)
         self.assertEqual(fresh["format"], "chunks")
-        self.assertEqual(fresh["mode"], "wfc")
-        self.assertEqual(fresh["csg_preset"], "garden")
+        self.assertEqual(fresh["mode"], "primitives")
+        self.assertEqual(fresh["csg_preset"], "spires")
         mfresh = resolve_world_settings({**empty_cli, "format": "morton"}, None)
         self.assertEqual((mfresh["format"], mfresh["mode"], mfresh["csg_preset"]),
                          ("morton", "fields", "hills"))
@@ -620,8 +636,9 @@ class StoreTests(unittest.TestCase):
             # Without a DB, built-in defaults + flags are used; the CSG
             # preset default follows the selected mode.
             fresh = resolve_world_settings(empty_cli, None)
-            self.assertEqual((fresh["preset"], fresh["field"]), ("caves", "caverns"))
-            self.assertEqual(fresh["csg_preset"], "garden")
+            self.assertEqual((fresh["preset"], fresh["field"]), ("grove", "caverns"))
+            self.assertEqual(fresh["mode"], "primitives")
+            self.assertEqual(fresh["csg_preset"], "spires")
             fresh_pruned = resolve_world_settings({**empty_cli, "mode": "pruned"}, None)
             self.assertEqual(fresh_pruned["csg_preset"], "lattice")
             fresh_pruned_explicit = resolve_world_settings(

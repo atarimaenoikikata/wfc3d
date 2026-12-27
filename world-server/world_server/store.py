@@ -21,6 +21,8 @@ import threading
 import time
 from pathlib import Path
 
+from wfc3d.layers import default_csg_preset
+
 from .config import (
     WORLD_DEFAULTS, WORLD_KEYS, WORLD_FORMATS, default_mode_for,
     modes_for_format,
@@ -76,7 +78,8 @@ def read_world_meta(path: str | os.PathLike) -> dict | None:
     if not isinstance(identity, dict):
         return None
     fmt = identity.get("format", WORLD_DEFAULTS["format"])
-    mode = identity.get("mode", WORLD_DEFAULTS["mode"])
+    # Legacy chunks identities omitted ``mode`` and were always WFC.
+    mode = identity.get("mode", "wfc")
     if fmt in WORLD_FORMATS and mode not in modes_for_format(fmt):
         mode = default_mode_for(fmt)
     derived = {
@@ -90,7 +93,7 @@ def read_world_meta(path: str | os.PathLike) -> dict | None:
         "solidity": identity.get("field_args", {}).get(
             "solidity", WORLD_DEFAULTS["solidity"]),
         "attempts": identity.get("attempts", WORLD_DEFAULTS["attempts"]),
-        "csg_preset": identity.get("csg_preset", WORLD_DEFAULTS["csg_preset"]),
+        "csg_preset": identity.get("csg_preset", default_csg_preset(mode)),
         "view_radius": WORLD_DEFAULTS["view_radius"],
         "view_height": WORLD_DEFAULTS["view_height"],
         "memory_chunks": WORLD_DEFAULTS["memory_chunks"],

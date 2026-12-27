@@ -178,7 +178,7 @@ check('CSG preset options depend on mode', () => {
   assert.deepStrictEqual(App.csgPresetsForMode('hierarchical'), []);
   assert.deepStrictEqual(App.csgPresetsForMode('hierarchical', 'morton'), []);
   assert.deepStrictEqual(App.csgPresetsForMode('hybrid'), []);
-  assert.strictEqual(App.defaultCsgPreset('primitives'), 'garden');
+  assert.strictEqual(App.defaultCsgPreset('primitives'), 'spires');
   assert.strictEqual(App.defaultCsgPreset('pruned'), 'lattice');
   const list = App.csgPresetsForMode('pruned');
   list.push('extra');

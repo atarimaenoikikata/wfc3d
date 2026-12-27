@@ -23,14 +23,14 @@ MAX_VIEW_RADIUS = 12.0
 MAX_VIEW_HEIGHT = 12.0
 WORLD_DEFAULTS = {
     "format": "chunks",
-    "preset": "caves",
+    "preset": "grove",
     "field": "caverns",
     "canopy": False,
-    "mode": "wfc",
+    "mode": "primitives",
     "seed": 20260214,
     "solidity": 0.30,
     "attempts": 4,
-    "csg_preset": "garden",
+    "csg_preset": "spires",
     "view_radius": 5.0,
     "view_height": 5.0,
     "memory_chunks": 2000,
@@ -94,7 +94,7 @@ def default_mode_for(format_: str = "chunks") -> str:
         return default_morton_mode()
     if format_ == "wfc-tileset":
         return TILESET_GALLERY_MODES[0]
-    return "wfc"
+    return "primitives"
 
 
 def all_world_modes() -> tuple[str, ...]:
@@ -130,6 +130,8 @@ def default_csg_preset_for(mode: str, format_: str = "chunks") -> str:
             presets = morton_presets_for_mode(mode)
             return presets[0] if presets else "hills"
         return str(morton.default_morton_preset(mode))
+    if mode == "primitives":
+        return "spires"
     return default_csg_preset(mode)
 
 
@@ -331,7 +333,7 @@ class Config:
 
     # One shared world, fixed at startup.
     format: str = "chunks"
-    preset: str = "caves"
+    preset: str = "grove"
     field: str = "caverns"
     canopy: bool = False
     mode: str | None = None
@@ -345,7 +347,7 @@ class Config:
     view_height: float = 5.0
     memory_chunks: int = 2000
     lnh_chunks: int = 2000
-    ephemeral: bool = False
+    ephemeral: bool = True
     db_path: Path = dc_field(default_factory=lambda: Path("data/world.sqlite3"))
 
     # GPC worker.
