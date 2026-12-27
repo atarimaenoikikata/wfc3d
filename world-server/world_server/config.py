@@ -182,8 +182,7 @@ def world_identity_for(settings: dict) -> dict:
     # Keep the legacy WFC identity byte-compatible with databases created
     # before layer modes existed; only non-default modes add a field.  The
     # legacy field="canopy" implies the overlay, so it keeps its old identity.
-    if (s.get("canopy") and s["field"] != "canopy"
-            and s["mode"] in ("wfc", "hybrid")):
+    if s.get("canopy") and s["field"] != "canopy":
         identity["canopy"] = True
     if s["mode"] != "wfc":
         identity["mode"] = s["mode"]

@@ -48,9 +48,11 @@ world-server (aiohttp)
 For the `chunks` format, `--mode` chooses how each chunk is built.  The
 LNH-centric modes are listed first; `wfc` is the default baseline:
 
-- `primitives` — the LNH-only ablation: **no WFC and no canopy**; integer
-  primitives are emitted on the GPC into LNH layers, composed by hardware CSG,
-  and extracted back.  The geometry comes from a separate **CSG preset**
+- `primitives` — the LNH-only ablation: **no WFC**; integer primitives are
+  emitted on the GPC into LNH layers, composed by hardware CSG, and extracted
+  back.  The optional canopy overlay can be enabled with `--canopy` / the
+  admin **Canopy** checkbox (emitted into DETAIL).  The geometry comes from a
+  separate **CSG preset**
   (`--csg-preset`, independent of the WFC `preset`): `garden` (seeded
   hash-placed rooted blobs, moss caps, undulating ground, tunnels/shafts and
   floating debris), `spires` (seeded rolling ground, hash-placed tapered
@@ -63,7 +65,7 @@ LNH-centric modes are listed first; `wfc` is the default baseline:
   is the mode that shows what LNH alone contributes.
 - `pruned` — a separate generator with its own **CSG preset** set
   (`lattice`, `roots`, `coral`, `ruins`), independent of the `primitives`
-  presets.  Each preset emits a dense seeded candidate scaffold/network (a
+  presets; the optional canopy overlay is also supported.  Each preset emits a dense seeded candidate scaffold/network (a
   space-frame lattice, rooted tendrils, branching chalk coral, or blocky ruin
   walls/columns) that is connected to the ground/spine by construction, then
   carves/erodes tunnels, pockets and one-voxel moats to sever selected interior
@@ -92,8 +94,8 @@ unchanged.  Morton `hierarchical` adds `hier_version` (1) and WFC fields to
 the Morton identity.
 
 The kernel is split into modules and built as separate images per profile
-(`wfc`, `wfc_canopy`, `hier`, `hybrid`, `hybrid_canopy`, `primitives`, `pruned`,
-`morton`, ...).  The generator loads only the image needed for the current
+(`wfc`, `wfc_canopy`, `hier`, `hybrid`, `hybrid_canopy`, `primitives`,
+`primitives_canopy`, `pruned`, `pruned_canopy`, `morton`, ...).  The generator loads only the image needed for the current
 format/mode/field/canopy flag and reloads the GPC kernel when a settings change
 requires a different module set; changes such as seed, solidity, attempts or CSG
 preset keep the loaded image.
@@ -245,11 +247,10 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   and CSG preset option lists.
   In the `chunks` format, `wfc`/`hybrid` show `field`, `canopy`, `solidity`
   and `attempts` and hide/omit `csg_preset`;
-  `primitives`/`pruned` hide/omit the
-  WFC-only fields (`field`, `canopy`, `solidity`, `attempts`) and show
-  `csg_preset` with a mode-dependent option list (`primitives`: `garden`,
-  `spires`, `caverns`, `crystals`; `pruned`: `lattice`, `roots`, `coral`,
-  `ruins`).
+  `primitives`/`pruned` show `canopy` and `csg_preset` (with a mode-dependent
+  option list: `primitives`: `garden`, `spires`, `caverns`, `crystals`;
+  `pruned`: `lattice`, `roots`, `coral`, `ruins`) and hide/omit the WFC-only
+  fields (`field`, `solidity`, `attempts`).
   In the `morton` format, `mode` lists `fields`, `csg` and `hierarchical`.
   For `fields`/`csg`, `seed` and `solidity` are shown/sent,
   `field`/`canopy`/`attempts` are hidden and omitted, and `csg_preset` is shown
@@ -282,7 +283,7 @@ shared world):
 | `--format` | `chunks` | chunk-source format (`chunks` per-chunk WFC/LNH layers, `morton` global Morton-key LNH world) |
 | `--preset` | `caves` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`, `grove`) |
 | `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `plateaus`); ignored by `morton` `fields`/`csg`, used by `morton` `hierarchical` |
-| `--canopy` / `--no-canopy` | off | enable/disable the sweeping canopy overlay for `chunks` `wfc`/`hybrid`; independent of the density field (ignored by `primitives`/`pruned` and `morton`) |
+| `--canopy` / `--no-canopy` | off | enable/disable the sweeping canopy overlay for all `chunks` modes (`wfc`, `hybrid`, `primitives`, `pruned`); independent of the density field (ignored by `morton`) |
 | `--mode` | `wfc` (`chunks`) / `fields` (`morton`) | `chunks`: `wfc`, `hybrid`, `primitives`, `pruned`; `morton`: `fields`, `csg`, `hierarchical` |
 | `--seed` | `20260214` | world seed (WFC/canopy, seeded CSG presets and morton worlds) |
 | `--solidity` | `0.30` | density field solidity (also morton solidity) |
@@ -311,7 +312,7 @@ The SQLite database records the world identity and the full admin-editable
 settings (including `format`, `mode`, `canopy`, `csg_preset`, `view_radius`,
 `view_height`, `memory_chunks`, `lnh_chunks`).  For `chunks` worlds the identity keeps the
 legacy fields (`preset`, `field`, `seed`, `solidity`, `attempts`, plus
-`canopy: true` when the overlay is enabled for `wfc`/`hybrid`, `mode`
+`canopy: true` when the overlay is enabled for any `chunks` mode, `mode`
 when it is not the default `wfc`, `csg_version` (currently 4) for all seeded
 presets in `primitives`/`pruned`, and `csg_preset` when it is non-default for
 its mode) with no `format` key, so existing databases resume unchanged as

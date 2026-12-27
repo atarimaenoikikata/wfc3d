@@ -388,11 +388,11 @@
           note.textContent = 'morton builds a global Morton-key LNH world from the seed and solidity. fields uses hills/caverns and csg uses garden/spires (own CSG preset list); field, canopy and attempts are hidden and not sent. Preset still selects the palette and atmosphere.';
         }
       } else if (showWfc) {
-        note.textContent = 'chunks WFC modes generate geometry from WFC, with an optional sweeping canopy overlay; field, solidity and attempts apply. CSG preset applies only to primitives/pruned. Preset still selects the palette and atmosphere.';
+        note.textContent = 'chunks WFC modes generate geometry from WFC, with an optional sweeping canopy overlay; field, canopy, solidity and attempts apply. CSG preset applies only to primitives/pruned. Preset still selects the palette and atmosphere.';
       } else if (mode === 'pruned') {
-        note.textContent = 'pruned uses its own CSG presets (lattice/roots/coral/ruins), seed, erosion and LNH BFS pruning; field, canopy, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
+        note.textContent = 'pruned uses its own CSG presets (lattice/roots/coral/ruins), seed, erosion and LNH BFS pruning, plus the optional canopy overlay; field, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
       } else {
-        note.textContent = 'primitives uses its own CSG presets (garden/spires/caverns/crystals) and the seed; field, canopy, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
+        note.textContent = 'primitives uses its own CSG presets (garden/spires/caverns/crystals), seed and the optional canopy overlay; field, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
       }
     }
   }

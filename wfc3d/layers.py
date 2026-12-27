@@ -25,14 +25,14 @@ Modes:
   ``hybrid``     WFC chunks (and optionally canopy) materialised into layers,
                  then composed by hardware CSG.  With grove + canopy this is
                  bit-identical to the existing world.
-  ``primitives`` no WFC and no canopy: tiny integer spheres/slab/tunnels are
-                 emitted on the GPC and composed by LNH.  This isolates what
-                 LNH itself contributes.
+  ``primitives`` no WFC: tiny integer spheres/slab/tunnels are emitted on the
+                 GPC and composed by LNH (optionally with the canopy overlay
+                 in DETAIL).  This isolates what LNH itself contributes.
   ``pruned``     its own set of dense seeded candidate scaffolds/network
                  presets (lattice/roots/coral/ruins) with carved/eroded
-                 moats and voids, then the LNH BFS reachability pass on FINAL
-                 keeps only pieces connected to ground/chunk boundaries and
-                 deletes the severed islands.
+                 moats and voids, optionally with the canopy overlay, then the
+                 LNH BFS reachability pass on FINAL keeps only pieces connected
+                 to ground/chunk boundaries and deletes the severed islands.
   ``external``   the host uploads arbitrary (16,16,16) material arrays into
                  layers; the kernel only stores/composes/extracts them.
 """
@@ -243,6 +243,11 @@ class LayeredWorld:
                                else bool(use_canopy))
             if not self.use_wfc and not self.use_canopy:
                 raise ValueError("hybrid mode needs WFC and/or canopy enabled")
+        elif mode in ("primitives", "pruned"):
+            self.use_wfc = False
+            if use_canopy is None and canopy is not None:
+                use_canopy = canopy
+            self.use_canopy = bool(use_canopy) if use_canopy is not None else False
         else:
             self.use_wfc = False
             self.use_canopy = False
@@ -334,6 +339,14 @@ class LayeredWorld:
                 for i, v in enumerate((b, t, ca, d)):
                     totals[i] += v
             self.emit_counts = dict(zip(("base", "top", "carve", "detail"), totals))
+            if self.use_canopy:
+                n = 0
+                for c in coords:
+                    status, count = self.kernel.layer_emit_canopy(*c, self.seed)
+                    if status:
+                        raise RuntimeError(f"layer_emit_canopy failed: {status}")
+                    n += count
+                self.emit_counts["canopy"] = n
         else:  # external: layers are expected to be loaded before compose()
             pass
 
@@ -401,6 +414,11 @@ class LayeredWorld:
                 ("base", "top", "carve", "detail"),
                 (int(b), int(t), int(c), int(d)),
             ))
+            if self.use_canopy:
+                status, count = self.kernel.layer_emit_canopy(*coords, self.seed)
+                if status:
+                    raise RuntimeError(f"layer_emit_canopy failed: {status}")
+                self.emit_counts["canopy"] = int(count)
             meta["csg_preset"] = self.csg_preset
         # external mode: layers are expected to be loaded before compose().
 

@@ -143,10 +143,12 @@ def check_layers() -> int:
         ("hybrid", "hybrid", "uniform", "garden", False),
         ("hybrid_canopy", "hybrid", "plateaus", "garden", True),
         ("primitives", "primitives", "plateaus", "garden", False),
+        ("primitives_canopy", "primitives", "plateaus", "garden", True),
         ("primitives", "primitives", "plateaus", "spires", False),
         ("primitives", "primitives", "plateaus", "caverns", False),
         ("primitives", "primitives", "plateaus", "crystals", False),
         ("pruned", "pruned", "plateaus", "lattice", False),
+        ("pruned_canopy", "pruned", "plateaus", "lattice", True),
         ("pruned", "pruned", "plateaus", "roots", False),
         ("pruned", "pruned", "plateaus", "coral", False),
         ("pruned", "pruned", "plateaus", "ruins", False),
@@ -194,7 +196,9 @@ def check_generator_reload() -> int:
 
         for mode, field, canopy, preset, expected in (
             ("primitives", "plateaus", False, "spires", "primitives"),
+            ("primitives", "plateaus", True, "spires", "primitives_canopy"),
             ("pruned", "plateaus", False, "lattice", "pruned"),
+            ("pruned", "plateaus", True, "lattice", "pruned_canopy"),
             ("pruned", "plateaus", False, "roots", "pruned"),
             ("hybrid", "plateaus", True, "crystals", "hybrid_canopy"),
             ("wfc", "uniform", False, "garden", "wfc"),

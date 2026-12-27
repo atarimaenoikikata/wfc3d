@@ -214,8 +214,8 @@ check('format-aware helpers expose chunks and morton formats', () => {
   assert.strictEqual(App.modeUsesWfc('hierarchical', 'morton'), true);
   assert.strictEqual(App.modeUsesCanopy('wfc'), true);
   assert.strictEqual(App.modeUsesCanopy('hybrid'), true);
-  assert.strictEqual(App.modeUsesCanopy('primitives'), false);
-  assert.strictEqual(App.modeUsesCanopy('pruned'), false);
+  assert.strictEqual(App.modeUsesCanopy('primitives'), true);
+  assert.strictEqual(App.modeUsesCanopy('pruned'), true);
   assert.strictEqual(App.modeUsesCanopy('hierarchical', 'morton'), false);
   assert.strictEqual(App.modeUsesCsgPreset('hierarchical', 'morton'), false);
   assert.deepStrictEqual(App.csgPresetsForMode('hierarchical', 'morton'), []);
@@ -254,11 +254,11 @@ check('genSettingsFor builds format-aware admin setting payloads', () => {
   });
   assert.deepStrictEqual(App.genSettingsFor('chunks', 'primitives', values), {
     format: 'chunks', preset: 'caves', mode: 'primitives', seed: 7,
-    csg_preset: 'garden',
+    csg_preset: 'garden', canopy: true,
   });
   assert.deepStrictEqual(App.genSettingsFor('chunks', 'pruned', values), {
     format: 'chunks', preset: 'caves', mode: 'pruned', seed: 7,
-    csg_preset: 'garden',
+    csg_preset: 'garden', canopy: true,
   });
   assert.deepStrictEqual(
     App.genSettingsFor('morton', 'fields', Object.assign({}, values, {

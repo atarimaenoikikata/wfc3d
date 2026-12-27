@@ -43,42 +43,42 @@ for _p in (str(ROOT), str(ROOT / "world-server")):
 # layers and hardware CSG composition.
 DEFAULT_CONFIGS = {
     "primitives-garden": {
-        "preset": "grove", "field": "plateaus", "canopy": True,
+        "preset": "grove", "field": "plateaus",
         "mode": "primitives",
         "csg_preset": "garden",
     },
     "primitives-spires": {
-        "preset": "grove", "field": "plateaus", "canopy": True,
+        "preset": "grove", "field": "plateaus",
         "mode": "primitives",
         "csg_preset": "spires",
     },
     "primitives-caverns": {
-        "preset": "grove", "field": "plateaus", "canopy": True,
+        "preset": "grove", "field": "plateaus",
         "mode": "primitives",
         "csg_preset": "caverns",
     },
     "primitives-crystals": {
-        "preset": "grove", "field": "plateaus", "canopy": True,
+        "preset": "grove", "field": "plateaus",
         "mode": "primitives",
         "csg_preset": "crystals",
     },
     "pruned-lattice": {
-        "preset": "grove", "field": "plateaus", "canopy": True,
+        "preset": "grove", "field": "plateaus",
         "mode": "pruned",
         "csg_preset": "lattice",
     },
     "pruned-roots": {
-        "preset": "grove", "field": "plateaus", "canopy": True,
+        "preset": "grove", "field": "plateaus",
         "mode": "pruned",
         "csg_preset": "roots",
     },
     "pruned-coral": {
-        "preset": "grove", "field": "plateaus", "canopy": True,
+        "preset": "grove", "field": "plateaus",
         "mode": "pruned",
         "csg_preset": "coral",
     },
     "pruned-ruins": {
-        "preset": "grove", "field": "plateaus", "canopy": True,
+        "preset": "grove", "field": "plateaus",
         "mode": "pruned",
         "csg_preset": "ruins",
     },

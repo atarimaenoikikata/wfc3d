@@ -170,9 +170,14 @@ class StoreTests(unittest.TestCase):
         self.assertNotEqual(canopy.world_identity(), cfg.world_identity())
         self.assertEqual(
             apply_patch(cfg, {"canopy": True}).world_identity()["canopy"], True)
-        self.assertNotIn(
-            "canopy",
-            apply_patch(cfg, {"mode": "primitives", "canopy": True}).world_identity())
+        self.assertEqual(
+            apply_patch(cfg, {"mode": "primitives",
+                              "canopy": True}).world_identity()["canopy"],
+            True)
+        self.assertEqual(
+            apply_patch(cfg, {"mode": "pruned",
+                              "canopy": True}).world_identity()["canopy"],
+            True)
 
     def test_morton_hierarchical_identity_and_store(self):
         from world_server.config import (

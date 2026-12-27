@@ -172,7 +172,7 @@ k.close()
 ```
 Fields: `uniform`, `terrain`, `caverns`, `islands`, `spires`, `plateaus`.
 Canopy overlay is an independent option (`use_canopy` / world-server `canopy`
-checkbox, `--canopy`), not a field. Chunk generation
+checkbox, `--canopy`) for all `chunks` modes, not a field. Chunk generation
 on one GPC is ~0.25–0.30 s (16^3 voxels), ~1.1k LNH lookups and ~24k
 propagation steps per chunk; kernel RAM ~26 KB / 64 KB.
 

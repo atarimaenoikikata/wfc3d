@@ -29,7 +29,11 @@ PROFILE_MODULES = {
     "hybrid_canopy": frozenset(
         {"wfc", "canopy", "layers", "emit_wfc", "emit_canopy"}),
     "primitives": frozenset({"layers", "primitives"}),
+    "primitives_canopy": frozenset(
+        {"layers", "primitives", "canopy", "emit_canopy"}),
     "pruned": frozenset({"layers", "primitives", "prune"}),
+    "pruned_canopy": frozenset(
+        {"layers", "primitives", "prune", "canopy", "emit_canopy"}),
     "layers": frozenset({"layers"}),
     "morton": frozenset({"layers", "morton"}),
 }
@@ -51,7 +55,7 @@ def profile_for(mode: str, field: str, format: str = "chunks",
     """Return the minimal kernel profile for a world mode and density field.
 
     ``canopy`` (or the legacy ``field == "canopy"``) enables the canopy overlay
-    module for the chunks WFC modes.
+    module for the chunks modes.
     """
     if format not in ("chunks", "morton"):
         raise ValueError(f"unknown world format {format!r}")
@@ -65,7 +69,7 @@ def profile_for(mode: str, field: str, format: str = "chunks",
     if mode == "hybrid":
         return "hybrid_canopy" if use_canopy else "hybrid"
     if mode == "primitives":
-        return "primitives"
+        return "primitives_canopy" if use_canopy else "primitives"
     if mode == "pruned":
-        return "pruned"
+        return "pruned_canopy" if use_canopy else "pruned"
     raise ValueError(f"unknown world mode {mode!r}")
