@@ -111,6 +111,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual((new.password, new.admin_password), ("user", "admin"))
         for bad in ({"field": "nope"}, {"field": "canopy"},
                     {"canopy": 1}, {"canopy": "yes"},
+                    {"biomes": 1}, {"biomes": "yes"},
                     {"preset": "nope"}, {"mode": "nope"},
                     {"mode": 1}, {"csg_preset": "nope"}, {"csg_preset": 1},
                     {"seed": -1},
@@ -184,6 +185,196 @@ class StoreTests(unittest.TestCase):
                               "canopy": True}).world_identity()["canopy"],
             True)
 
+    def test_biomes_identity_settings_and_resolution(self):
+        from world_server.config import (
+            HIER_VERSION, mode_uses_biomes, world_identity_for,
+        )
+        self.assertTrue(mode_uses_biomes("chunks", "wfc"))
+        self.assertTrue(mode_uses_biomes("chunks", "hybrid"))
+        self.assertFalse(mode_uses_biomes("chunks", "primitives"))
+        self.assertFalse(mode_uses_biomes("chunks", "pruned"))
+        self.assertTrue(mode_uses_biomes("morton", "hierarchical"))
+        self.assertFalse(mode_uses_biomes("morton", "fields"))
+        self.assertFalse(mode_uses_biomes("morton", "csg"))
+        self.assertFalse(mode_uses_biomes("wfc-tileset", "fine"))
+        self.assertFalse(mode_uses_biomes("wfc-tileset", "macro"))
+        # Non-boolean values are rejected by Config and apply_patch.
+        for bad in (1, "yes"):
+            with self.assertRaises(ValueError):
+                Config(password="u", mode="wfc", biomes=bad)
+            with self.assertRaises(ValueError):
+                apply_patch(Config(password="u", mode="wfc"), {"biomes": bad})
+        defaults = Config(password="u")
+        self.assertFalse(defaults.biomes)
+        self.assertIs(defaults.public_world()["biomes"], False)
+        self.assertIn("biomes", defaults.persisted_settings())
+        # chunks wfc/hybrid: enabled biomes add the identity key, disabled/absent
+        # keeps the legacy identity.
+        wfc = Config(password="u", mode="wfc")
+        self.assertNotIn("biomes", wfc.world_identity())
+        wfc_biomes = Config(password="u", mode="wfc", biomes=True)
+        self.assertTrue(wfc_biomes.biomes)
+        self.assertEqual(wfc_biomes.world_identity()["biomes"], True)
+        self.assertNotEqual(wfc_biomes.world_identity(), wfc.world_identity())
+        hybrid = Config(password="u", mode="hybrid")
+        self.assertNotIn("biomes", hybrid.world_identity())
+        hybrid_biomes = Config(password="u", mode="hybrid", biomes=True)
+        self.assertEqual(hybrid_biomes.world_identity()["biomes"], True)
+        self.assertEqual(hybrid_biomes.world_identity()["mode"], "hybrid")
+        self.assertNotIn("biomes",
+                         apply_patch(hybrid_biomes,
+                                     {"biomes": False}).world_identity())
+        # primitives/pruned normalize biomes to False and omit it from identity.
+        for mode in ("primitives", "pruned"):
+            cfg = Config(password="u", mode=mode, biomes=True)
+            self.assertFalse(cfg.biomes)
+            self.assertNotIn("biomes", cfg.world_identity())
+        self.assertFalse(
+            apply_patch(wfc_biomes, {"mode": "primitives"}).biomes)
+        self.assertNotIn(
+            "biomes",
+            apply_patch(wfc_biomes, {"mode": "pruned"}).world_identity())
+        switched = apply_patch(wfc_biomes, {"mode": "primitives"})
+        self.assertFalse(apply_patch(switched, {"mode": "wfc"}).biomes)
+        # morton hierarchical honors biomes; fields/csg normalize it away.
+        hier = Config(password="u", format="morton", mode="hierarchical")
+        self.assertFalse(hier.biomes)
+        self.assertNotIn("biomes", hier.world_identity())
+        hier_biomes = Config(password="u", format="morton",
+                             mode="hierarchical", biomes=True)
+        self.assertTrue(hier_biomes.biomes)
+        self.assertEqual(hier_biomes.world_identity()["biomes"], True)
+        self.assertEqual(hier_biomes.world_identity()["hier_version"],
+                         HIER_VERSION)
+        self.assertEqual(
+            world_identity_for({"format": "morton", "preset": "caves",
+                                "field": "terrain", "mode": "hierarchical",
+                                "seed": 1, "solidity": 0.3, "attempts": 4,
+                                "biomes": True})["biomes"],
+            True)
+        self.assertNotIn(
+            "biomes",
+            world_identity_for({"format": "morton", "preset": "caves",
+                                "field": "terrain", "mode": "hierarchical",
+                                "seed": 1, "solidity": 0.3, "attempts": 4,
+                                "biomes": False}))
+        for mode in ("fields", "csg"):
+            cfg = Config(password="u", format="morton", mode=mode, biomes=True)
+            self.assertFalse(cfg.biomes)
+            self.assertNotIn("biomes", cfg.world_identity())
+            patched = apply_patch(
+                Config(password="u", format="morton", mode=mode),
+                {"biomes": True})
+            self.assertFalse(patched.biomes)
+            self.assertNotIn("biomes", patched.world_identity())
+            self.assertNotIn(
+                "biomes",
+                world_identity_for({"format": "morton", "preset": "caves",
+                                    "mode": mode, "seed": 1, "solidity": 0.3,
+                                    "biomes": True}))
+        # wfc-tileset ignores and normalizes biomes.
+        gallery = Config(password="u", format="wfc-tileset", biomes=True)
+        self.assertFalse(gallery.biomes)
+        self.assertNotIn("biomes", gallery.world_identity())
+        self.assertEqual(
+            world_identity_for({"format": "wfc-tileset", "preset": "caves",
+                                "mode": "fine", "biomes": True}),
+            world_identity_for({"format": "wfc-tileset", "preset": "caves",
+                                "mode": "fine"}))
+        patched_gallery = apply_patch(
+            Config(password="u", format="wfc-tileset"), {"biomes": True})
+        self.assertFalse(patched_gallery.biomes)
+        # CLI resolution: fresh worlds apply biomes only to applicable modes.
+        empty_cli = {k: None for k in
+                     ("format", "preset", "field", "canopy", "biomes", "mode",
+                      "seed", "solidity", "attempts", "csg_preset",
+                      "view_radius", "view_height", "memory_chunks",
+                      "lnh_chunks")}
+        self.assertTrue(resolve_world_settings(
+            {**empty_cli, "mode": "wfc", "biomes": True}, None)["biomes"])
+        self.assertTrue(resolve_world_settings(
+            {**empty_cli, "mode": "hybrid", "biomes": True}, None)["biomes"])
+        self.assertTrue(resolve_world_settings(
+            {**empty_cli, "format": "morton", "mode": "hierarchical",
+             "biomes": True}, None)["biomes"])
+        for cli in ({"mode": "primitives", "biomes": True},
+                    {"mode": "pruned", "biomes": True},
+                    {"format": "morton", "mode": "fields", "biomes": True},
+                    {"format": "morton", "mode": "csg", "biomes": True},
+                    {"format": "wfc-tileset", "biomes": True}):
+            resolved = resolve_world_settings({**empty_cli, **cli}, None)
+            self.assertFalse(Config(password="u", **resolved).biomes)
+        # Stored biomes world: matching CLI resumes, mismatch is rejected.
+        with tempfile.TemporaryDirectory() as td:
+            hier_path = Path(td) / "hier_biomes.sqlite3"
+            hier_cfg = Config(password="u", admin_password="a", format="morton",
+                              mode="hierarchical", preset="grove",
+                              field="caverns", seed=9, biomes=True)
+            store = ChunkStore(hier_path, hier_cfg.world_identity(),
+                               settings=hier_cfg.persisted_settings())
+            store.close()
+            hier_meta = read_world_meta(hier_path)
+            self.assertEqual(hier_meta["identity"]["biomes"], True)
+            self.assertEqual(hier_meta["settings"]["biomes"], True)
+            hier_resolved = resolve_world_settings(empty_cli, hier_meta)
+            self.assertEqual(hier_resolved, hier_cfg.persisted_settings())
+            with self.assertRaises(ValueError):
+                resolve_world_settings(
+                    {**empty_cli, "format": "morton", "mode": "hierarchical",
+                     "biomes": False}, hier_meta)
+            path = Path(td) / "biomes.sqlite3"
+            cfg = Config(password="u", admin_password="a", preset="caves",
+                         field="caverns", mode="wfc", seed=7, biomes=True,
+                         db_path=path)
+            store = ChunkStore(path, cfg.world_identity(),
+                               settings=cfg.persisted_settings())
+            store.close()
+            meta = read_world_meta(path)
+            self.assertEqual(meta["identity"]["biomes"], True)
+            self.assertEqual(meta["settings"]["biomes"], True)
+            resolved = resolve_world_settings(empty_cli, meta)
+            self.assertEqual(resolved, cfg.persisted_settings())
+            self.assertTrue(resolved["biomes"])
+            resumed = resolve_world_settings(
+                {**empty_cli, "biomes": True, "mode": "wfc",
+                 "preset": "caves", "seed": 7}, meta)
+            self.assertTrue(resumed["biomes"])
+            with self.assertRaises(ValueError):
+                resolve_world_settings({**empty_cli, "biomes": False}, meta)
+            # A stored world without biomes rejects enabling it via CLI.
+            plain_path = Path(td) / "plain.sqlite3"
+            plain = Config(password="u", admin_password="a", preset="caves",
+                           field="caverns", mode="wfc", seed=7,
+                           db_path=plain_path)
+            store = ChunkStore(plain_path, plain.world_identity(),
+                               settings=plain.persisted_settings())
+            store.close()
+            plain_meta = read_world_meta(plain_path)
+            self.assertFalse(plain_meta["settings"]["biomes"])
+            self.assertFalse(
+                resolve_world_settings(empty_cli, plain_meta)["biomes"])
+            with self.assertRaises(ValueError):
+                resolve_world_settings({**empty_cli, "biomes": True},
+                                       plain_meta)
+            # Legacy identities without a biomes key remain accepted.
+            legacy_path = Path(td) / "legacy.sqlite3"
+            legacy_ident = {
+                "preset": "spires", "field": "spires", "seed": 3,
+                "field_args": {"solidity": 0.35}, "attempts": 1,
+            }
+            legacy = ChunkStore(legacy_path, legacy_ident)
+            legacy.close()
+            legacy_meta = read_world_meta(legacy_path)
+            self.assertFalse(legacy_meta["settings"]["biomes"])
+            self.assertEqual(legacy_meta["identity"], legacy_ident)
+            legacy_resolved = resolve_world_settings(empty_cli, legacy_meta)
+            self.assertFalse(legacy_resolved["biomes"])
+            self.assertFalse(resolve_world_settings(
+                {**empty_cli, "biomes": False}, legacy_meta)["biomes"])
+            with self.assertRaises(ValueError):
+                resolve_world_settings({**empty_cli, "biomes": True},
+                                       legacy_meta)
+
     def test_morton_hierarchical_identity_and_store(self):
         from world_server.config import (
             HIER_VERSION, WORLD_MODES, csg_presets_for_mode_format,
@@ -256,9 +447,9 @@ class StoreTests(unittest.TestCase):
         self.assertNotIn("csg_preset", norm)
         fresh = resolve_world_settings(
             {k: None for k in
-             ("format", "preset", "field", "mode", "seed", "solidity",
-              "attempts", "csg_preset", "view_radius", "view_height",
-              "memory_chunks", "lnh_chunks")}
+             ("format", "preset", "field", "canopy", "biomes", "mode",
+              "seed", "solidity", "attempts", "csg_preset", "view_radius",
+              "view_height", "memory_chunks", "lnh_chunks")}
             | {"format": "morton", "mode": "hierarchical"}, None)
         self.assertEqual((fresh["format"], fresh["mode"], fresh["csg_preset"]),
                          ("morton", "hierarchical", "garden"))
@@ -284,25 +475,27 @@ class StoreTests(unittest.TestCase):
             store = ChunkStore(path, {"seed": 1}, settings={"seed": 1, "preset": "caves"})
             store.put_tiles((0, 0, 0), bytes([1]) * 512)
             new_settings = {"format": "chunks", "preset": "islands",
-                            "field": "terrain", "canopy": True, "mode": "wfc",
-                            "seed": 2,
+                            "field": "terrain", "canopy": True, "biomes": True,
+                            "mode": "wfc", "seed": 2,
                             "solidity": 0.4, "attempts": 2, "csg_preset": "garden",
                             "view_radius": 0, "view_height": 0,
                             "memory_chunks": 7, "lnh_chunks": 3}
             store.reset({"preset": "islands", "field": "terrain", "seed": 2,
                          "field_args": {"solidity": 0.4}, "attempts": 2,
-                         "canopy": True},
+                         "canopy": True, "biomes": True},
                         settings=new_settings)
             self.assertEqual(store.stats()["chunks"], 0)
             self.assertIsNone(store.get_tiles((0, 0, 0)))
             meta = read_world_meta(path)
             self.assertEqual(meta["settings"], new_settings)
+            self.assertEqual(meta["settings"]["biomes"], True)
             self.assertEqual(meta["identity"]["preset"], "islands")
+            self.assertEqual(meta["identity"]["biomes"], True)
             store.put_tiles((0, 0, 0), bytes([2]) * 512)
             store.close()
             store = ChunkStore(path, {"preset": "islands", "field": "terrain", "seed": 2,
                                       "field_args": {"solidity": 0.4}, "attempts": 2,
-                                      "canopy": True})
+                                      "canopy": True, "biomes": True})
             self.assertEqual(store.get_tiles((0, 0, 0)), bytes([2]) * 512)
             store.close()
             with self.assertRaises(StoreError):
@@ -498,9 +691,10 @@ class StoreTests(unittest.TestCase):
                          ("chunks", "primitives", "spires"))
         # CLI/default resolution.
         empty_cli = {k: None for k in
-                     ("format", "preset", "field", "mode", "seed", "solidity",
-                      "attempts", "csg_preset", "view_radius", "view_height",
-                      "memory_chunks", "lnh_chunks")}
+                     ("format", "preset", "field", "canopy", "biomes", "mode",
+                      "seed", "solidity", "attempts", "csg_preset",
+                      "view_radius", "view_height", "memory_chunks",
+                      "lnh_chunks")}
         fresh = resolve_world_settings(
             {**empty_cli, "format": "wfc-tileset", "preset": "arches"}, None)
         self.assertEqual((fresh["format"], fresh["preset"], fresh["mode"],
@@ -547,9 +741,10 @@ class StoreTests(unittest.TestCase):
 
     def test_resolve_world_settings_format(self):
         empty_cli = {k: None for k in
-                     ("format", "preset", "field", "mode", "seed", "solidity",
-                      "attempts", "csg_preset", "view_radius", "view_height",
-                      "memory_chunks", "lnh_chunks")}
+                     ("format", "preset", "field", "canopy", "biomes", "mode",
+                      "seed", "solidity", "attempts", "csg_preset",
+                      "view_radius", "view_height", "memory_chunks",
+                      "lnh_chunks")}
         fresh = resolve_world_settings(empty_cli, None)
         self.assertEqual(fresh["format"], "chunks")
         self.assertEqual(fresh["mode"], "primitives")
@@ -612,9 +807,10 @@ class StoreTests(unittest.TestCase):
             store.close()
             meta = read_world_meta(path)
             empty_cli = {k: None for k in
-                         ("preset", "field", "mode", "seed", "solidity",
-                          "attempts", "csg_preset", "view_radius", "view_height",
-                          "memory_chunks", "lnh_chunks")}
+                         ("preset", "field", "canopy", "biomes", "mode",
+                          "seed", "solidity", "attempts", "csg_preset",
+                          "view_radius", "view_height", "memory_chunks",
+                          "lnh_chunks")}
             # A restart without world flags resumes the stored admin settings.
             resolved = resolve_world_settings(empty_cli, meta)
             self.assertEqual(resolved, cfg.persisted_settings())

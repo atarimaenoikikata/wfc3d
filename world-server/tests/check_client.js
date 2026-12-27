@@ -162,6 +162,12 @@ check('modeUsesWfc identifies WFC-backed generation modes', () => {
   assert.strictEqual(App.modeUsesWfc('pruned'), false);
   assert.strictEqual(App.modeUsesWfc('hierarchical'), false);
   assert.strictEqual(App.modeUsesWfc('hierarchical', 'morton'), true);
+  assert.strictEqual(App.modeUsesBiomes('wfc'), true);
+  assert.strictEqual(App.modeUsesBiomes('hybrid'), true);
+  assert.strictEqual(App.modeUsesBiomes('primitives'), false);
+  assert.strictEqual(App.modeUsesBiomes('pruned'), false);
+  assert.strictEqual(App.modeUsesBiomes('hierarchical'), false);
+  assert.strictEqual(App.modeUsesBiomes('hierarchical', 'morton'), true);
   assert.strictEqual(App.modeUsesCsgPreset('wfc'), false);
   assert.strictEqual(App.modeUsesCsgPreset('hybrid'), false);
   assert.strictEqual(App.modeUsesCsgPreset('primitives'), true);
@@ -214,6 +220,15 @@ check('format-aware helpers expose chunks, morton and wfc-tileset formats', () =
     assert.strictEqual(App.modeUsesCsgPreset(mode, 'morton'), true);
   }
   assert.strictEqual(App.modeUsesWfc('hierarchical', 'morton'), true);
+  assert.strictEqual(App.modeUsesBiomes('wfc', 'chunks'), true);
+  assert.strictEqual(App.modeUsesBiomes('hybrid', 'chunks'), true);
+  assert.strictEqual(App.modeUsesBiomes('primitives', 'chunks'), false);
+  assert.strictEqual(App.modeUsesBiomes('pruned', 'chunks'), false);
+  assert.strictEqual(App.modeUsesBiomes('fields', 'morton'), false);
+  assert.strictEqual(App.modeUsesBiomes('csg', 'morton'), false);
+  assert.strictEqual(App.modeUsesBiomes('hierarchical', 'morton'), true);
+  for (const mode of ['fine', 'macro'])
+    assert.strictEqual(App.modeUsesBiomes(mode, 'wfc-tileset'), false);
   assert.strictEqual(App.modeUsesCanopy('wfc'), true);
   assert.strictEqual(App.modeUsesCanopy('hybrid'), true);
   assert.strictEqual(App.modeUsesCanopy('primitives'), true);
@@ -244,23 +259,28 @@ check('format-aware helpers expose chunks, morton and wfc-tileset formats', () =
 
 check('genSettingsFor builds format-aware admin setting payloads', () => {
   const values = {
-    preset: 'caves', field: 'caverns', canopy: true, csg_preset: 'garden',
-    seed: 7, solidity: 0.3, attempts: 4,
+    preset: 'caves', field: 'caverns', canopy: true, biomes: true,
+    csg_preset: 'garden', seed: 7, solidity: 0.3, attempts: 4,
   };
   assert.deepStrictEqual(App.genSettingsFor('chunks', 'wfc', values), {
     format: 'chunks', preset: 'caves', mode: 'wfc', seed: 7,
-    solidity: 0.3, field: 'caverns', attempts: 4, canopy: true,
+    solidity: 0.3, field: 'caverns', attempts: 4, canopy: true, biomes: true,
   });
   assert.deepStrictEqual(App.genSettingsFor('chunks', 'hybrid', values), {
     format: 'chunks', preset: 'caves', mode: 'hybrid', seed: 7,
-    solidity: 0.3, field: 'caverns', attempts: 4, canopy: true,
+    solidity: 0.3, field: 'caverns', attempts: 4, canopy: true, biomes: true,
   });
   assert.deepStrictEqual(App.genSettingsFor('chunks', 'wfc', Object.assign({}, values, {
-    canopy: false,
+    canopy: false, biomes: false,
   })), {
     format: 'chunks', preset: 'caves', mode: 'wfc', seed: 7,
-    solidity: 0.3, field: 'caverns', attempts: 4, canopy: false,
+    solidity: 0.3, field: 'caverns', attempts: 4, canopy: false, biomes: false,
   });
+  // biomes defaults to false when the value is missing for applicable modes.
+  assert.deepStrictEqual(
+    App.genSettingsFor('chunks', 'wfc', Object.assign({}, values, {
+      biomes: undefined,
+    })).biomes, false);
   assert.deepStrictEqual(App.genSettingsFor('chunks', 'primitives', values), {
     format: 'chunks', preset: 'caves', mode: 'primitives', seed: 7,
     csg_preset: 'garden', canopy: true,
@@ -291,8 +311,12 @@ check('genSettingsFor builds format-aware admin setting payloads', () => {
     })),
     {
       format: 'morton', preset: 'caves', mode: 'hierarchical', seed: 7,
-      solidity: 0.35, field: 'caverns', attempts: 4,
+      solidity: 0.35, field: 'caverns', attempts: 4, biomes: true,
     });
+  assert.deepStrictEqual(
+    App.genSettingsFor('morton', 'hierarchical', Object.assign({}, values, {
+      csg_preset: 'spires', solidity: 0.35, biomes: false,
+    })).biomes, false);
   // wfc-tileset sends only format/preset/mode; seed/field/solidity/attempts/
   // csg are irrelevant and omitted.
   assert.deepStrictEqual(

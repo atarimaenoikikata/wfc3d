@@ -59,12 +59,14 @@ class World:
     def __init__(self, kernel, tileset: Tileset, *, seed: int = 1,
                  field: str = "uniform", field_args: dict | None = None,
                  max_chunks: int = 600, attempts: int = 4,
-                 use_canopy: bool | None = None, canopy: bool | None = None):
+                 use_canopy: bool | None = None, canopy: bool | None = None,
+                 biomes: bool = False):
         self.kernel = kernel
         self.tileset = tileset
         self.seed = int(seed) & 0xFFFFFFFFFFFFFFFF
         self.field = field
         self.field_args = dict(field_args or {})
+        self.biomes = bool(biomes)
         if use_canopy is None and canopy is not None:
             use_canopy = canopy
         if use_canopy is None:
@@ -108,7 +110,8 @@ class World:
         cx, cy, cz = (int(v) for v in coords)
         # Legacy stored worlds may still carry the old field name.
         field = "plateaus" if self.field == "canopy" else self.field
-        vol = dn.field(field, cx, cy, cz, 1, 1, 1, **self.field_args)
+        vol = dn.field(field, cx, cy, cz, 1, 1, 1, seed=self.seed,
+                       biomes=self.biomes, **self.field_args)
         return dn.chunk_density(vol, cx, cy, cz, origin=(cx, cy, cz))
 
     def generate(self, coords, *, refresh: bool = False) -> Chunk:

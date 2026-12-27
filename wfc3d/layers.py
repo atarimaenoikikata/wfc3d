@@ -196,6 +196,7 @@ class LayeredWorld:
                  field: str = "plateaus", field_args: dict | None = None,
                  mode: str = "hybrid", use_wfc: bool | None = None,
                  use_canopy: bool | None = None, canopy: bool | None = None,
+                 biomes: bool = False,
                  max_chunks: int = 10000,
                  attempts: int = 4, prune: bool | None = None,
                  prune_seed_y: int = 2, prune_boundary: bool | None = None,
@@ -221,6 +222,7 @@ class LayeredWorld:
         self.seed = int(seed) & 0xFFFFFFFFFFFFFFFF
         self.field = field
         self.field_args = dict(field_args or {})
+        self.biomes = bool(biomes)
         self.mode = mode
         self.csg_preset = csg_preset
         if mode == "pruned":
@@ -302,7 +304,7 @@ class LayeredWorld:
                 world = World(self.kernel, self.tileset, seed=self.seed,
                               field=self.field, field_args=self.field_args,
                               max_chunks=self.max_chunks, attempts=self.attempts,
-                              use_canopy=self.use_canopy)
+                              use_canopy=self.use_canopy, biomes=self.biomes)
                 world.generate_region(coords, progress=progress)
                 self.wfc_world = world
                 self.stats["lookups"] += world.stats.get("lookups", 0)
@@ -384,7 +386,7 @@ class LayeredWorld:
                         self.kernel, self.tileset, seed=self.seed,
                         field=self.field, field_args=self.field_args,
                         max_chunks=self.max_chunks, attempts=self.attempts,
-                        use_canopy=self.use_canopy,
+                        use_canopy=self.use_canopy, biomes=self.biomes,
                     )
                 chunk = world.generate(coords)
                 self.wfc_world = world

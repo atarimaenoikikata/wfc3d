@@ -99,14 +99,34 @@ FIELDS = {
 }
 
 
-def field(kind: str, cx=0, cy=0, cz=0, nx=1, ny=1, nz=1, **kw) -> np.ndarray:
-    try:
-        fn = FIELDS[kind]
-    except KeyError:
-        raise KeyError(f"unknown density field {kind!r}; "
-                       f"available: {', '.join(sorted(FIELDS))}") from None
+def _eval(kind: str, cx, cy, cz, nx, ny, nz, kw: dict) -> np.ndarray:
+    fn = FIELDS[kind]
     out = np.asarray(fn(cx, cy, cz, nx, ny, nz, **kw), dtype=np.float64)
     return np.broadcast_to(out, (nx * CELLS, ny * CELLS, nz * CELLS))
+
+
+def field(kind: str, cx=0, cy=0, cz=0, nx=1, ny=1, nz=1, *,
+          seed: int = 0, biomes: bool = False, **kw) -> np.ndarray:
+    """Target fill fraction volume of a field block.
+
+    With ``biomes=True`` the field is blended from deterministic 3D biome
+    regions (see :mod:`wfc3d.biomes`) using the world ``seed``.  With
+    ``biomes=False`` the original single-field path is unchanged.
+    """
+    if kind not in FIELDS:
+        raise KeyError(f"unknown density field {kind!r}; "
+                       f"available: {', '.join(sorted(FIELDS))}") from None
+    if not biomes:
+        return _eval(kind, cx, cy, cz, nx, ny, nz, kw)
+    from . import biomes as bm
+    specs, weights = bm.biome_weights(kind, cx, cy, cz, nx, ny, nz,
+                                      seed=seed, field_args=kw)
+    if not specs:
+        return _eval(kind, cx, cy, cz, nx, ny, nz, kw)
+    out = np.zeros((nx * CELLS, ny * CELLS, nz * CELLS), dtype=np.float64)
+    for spec, w in zip(specs, weights):
+        out += w * _eval(spec.kind, cx, cy, cz, nx, ny, nz, spec.args)
+    return out
 
 
 def chunk_density(field_vol: np.ndarray, cx: int, cy: int, cz: int,

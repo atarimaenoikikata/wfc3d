@@ -682,6 +682,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
                 new_settings = {
                     "preset": "islands", "field": "terrain", "canopy": True,
+                    "biomes": True,
                     "mode": "wfc", "seed": 99, "solidity": 0.4, "attempts": 2,
                     "csg_preset": "garden",
                     "view_radius": 0, "view_height": 0,
@@ -699,6 +700,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(world["preset"], "islands")
                 self.assertEqual(world["field"], "terrain")
                 self.assertEqual(world["canopy"], True)
+                self.assertEqual(world["biomes"], True)
                 self.assertEqual(world["mode"], "wfc")
                 self.assertEqual(world["seed"], 99)
                 self.assertEqual(world["solidity"], 0.4)
@@ -719,6 +721,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(rec["seed"], 99)
                 self.assertEqual(rec["field"], "terrain")
                 self.assertEqual(rec["canopy"], True)
+                self.assertEqual(rec["biomes"], True)
                 self.assertEqual(rec["mode"], "wfc")
                 self.assertEqual(rec["field_args"], {"solidity": 0.4})
                 self.assertEqual(rec["attempts"], 2)
@@ -819,6 +822,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             new_settings = {
                 "format": "chunks",
                 "preset": "islands", "field": "terrain", "canopy": True,
+                "biomes": True,
                 "mode": "wfc", "seed": 99, "solidity": 0.4, "attempts": 2,
                 "csg_preset": "garden",
                 "view_radius": 0, "view_height": 0,
@@ -849,9 +853,18 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
             meta = read_world_meta(cfg.db_path)
             self.assertEqual(meta["settings"], new_settings)
+            self.assertEqual(meta["settings"]["biomes"], True)
+            self.assertEqual(meta["identity"]["biomes"], True)
+            self.assertEqual(gen1.reconfigures[-1]["biomes"], True)
             empty_cli = {k: None for k in new_settings}
             resolved = resolve_world_settings(empty_cli, meta)
             self.assertEqual(resolved, new_settings)
+            self.assertTrue(resolved["biomes"])
+            resumed = resolve_world_settings(
+                {**empty_cli, "biomes": True, "mode": "wfc"}, meta)
+            self.assertTrue(resumed["biomes"])
+            with self.assertRaises(ValueError):
+                resolve_world_settings({**empty_cli, "biomes": False}, meta)
 
             # Restart with the same command line (no world flags): the stored
             # admin settings are resumed and the stored chunk is served as-is.
@@ -865,6 +878,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(world["preset"], "islands")
                 self.assertEqual(world["field"], "terrain")
                 self.assertEqual(world["canopy"], True)
+                self.assertEqual(world["biomes"], True)
                 self.assertEqual(world["mode"], "wfc")
                 self.assertEqual(world["seed"], 99)
                 self.assertEqual(world["lnh_chunks"], 3)
@@ -1023,6 +1037,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn('id="admin-format"', html)
                     self.assertIn('value="chunks"', html)
                     self.assertIn('value="morton"', html)
+                    self.assertIn('id="admin-biomes"', html)
+                    self.assertIn('data-biomes-only', html)
                     self.assertLess(html.index('id="admin-format"'),
                                     html.index('id="admin-preset"'))
                     self.assertIn("chunks — per-chunk WFC/LNH layers", html)
@@ -1030,11 +1046,13 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     async with s.get(http + "/static/main.js") as r:
                         js = await r.text()
                     for token in ("admin-format", "hills", "caverns",
-                                  "csgPresetsForMode"):
+                                  "csgPresetsForMode", "admin-biomes",
+                                  "data-biomes-only"):
                         self.assertIn(token, js)
                     async with s.get(http + "/static/app.js") as r:
                         app_js = await r.text()
-                    for token in ("FORMATS", "modesForFormat", "genSettingsFor"):
+                    for token in ("FORMATS", "modesForFormat", "genSettingsFor",
+                                  "modeUsesBiomes"):
                         self.assertIn(token, app_js)
                 admin = await connect(ws_url, "admin")
                 seen = await admin.wait_for(
@@ -1395,10 +1413,14 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         defaults = parse_args([])
         self.assertTrue(defaults.ephemeral)
         self.assertFalse(parse_args(["--no-ephemeral"]).ephemeral)
+        self.assertIsNone(defaults.biomes)
+        self.assertTrue(parse_args(["--biomes"]).biomes)
+        self.assertFalse(parse_args(["--no-biomes"]).biomes)
         empty_cli = {k: None for k in
-                     ("format", "preset", "field", "mode", "seed", "solidity",
-                      "attempts", "csg_preset", "view_radius", "view_height",
-                      "memory_chunks", "lnh_chunks")}
+                     ("format", "preset", "field", "canopy", "biomes", "mode",
+                      "seed", "solidity", "attempts", "csg_preset",
+                      "view_radius", "view_height", "memory_chunks",
+                      "lnh_chunks")}
         with self.assertRaises(ValueError):
             resolve_world_settings(
                 {**empty_cli, "format": "wfc-tileset", "mode": "wfc"}, None)

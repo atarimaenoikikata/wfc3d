@@ -26,6 +26,7 @@ WORLD_DEFAULTS = {
     "preset": "grove",
     "field": "caverns",
     "canopy": False,
+    "biomes": False,
     "mode": "primitives",
     "seed": 20260214,
     "solidity": 0.30,
@@ -36,8 +37,8 @@ WORLD_DEFAULTS = {
     "memory_chunks": 2000,
     "lnh_chunks": 2000,
 }
-GENERATION_KEYS = ("format", "preset", "field", "canopy", "mode", "seed",
-                   "solidity", "attempts", "csg_preset")
+GENERATION_KEYS = ("format", "preset", "field", "canopy", "biomes", "mode",
+                   "seed", "solidity", "attempts", "csg_preset")
 # Version of the LNH/CSG primitive geometry.  Bump when a CSG preset's output
 # changes so old cached layer-mode chunks are not reused; WFC/hybrid identities
 # stay byte-compatible with existing databases.
@@ -95,6 +96,15 @@ def default_mode_for(format_: str = "chunks") -> str:
     if format_ == "wfc-tileset":
         return TILESET_GALLERY_MODES[0]
     return "primitives"
+
+
+def mode_uses_biomes(format_: str = "chunks", mode: str = "wfc") -> bool:
+    """Whether regional biome variation affects ``mode``/``format_``."""
+    if format_ == "morton":
+        return mode == MORTON_HIER_MODE
+    if format_ == "wfc-tileset":
+        return False
+    return mode in ("wfc", "hybrid")
 
 
 def all_world_modes() -> tuple[str, ...]:
@@ -181,7 +191,7 @@ def world_identity_for(settings: dict) -> dict:
         if mode not in morton_modes():
             mode = default_morton_mode()
         if mode == MORTON_HIER_MODE:
-            return {
+            identity = {
                 "format": "morton",
                 "preset": s["preset"],
                 "field": s["field"],
@@ -191,6 +201,9 @@ def world_identity_for(settings: dict) -> dict:
                 "mode": mode,
                 "hier_version": HIER_VERSION,
             }
+            if s.get("biomes"):
+                identity["biomes"] = True
+            return identity
         allowed = morton_presets_for_mode(mode)
         csg_preset = s.get("csg_preset")
         if csg_preset not in allowed:
@@ -216,6 +229,8 @@ def world_identity_for(settings: dict) -> dict:
     # legacy field="canopy" implies the overlay, so it keeps its old identity.
     if s.get("canopy") and s["field"] != "canopy":
         identity["canopy"] = True
+    if s.get("biomes") and s["mode"] in ("wfc", "hybrid"):
+        identity["biomes"] = True
     if s["mode"] != "wfc":
         identity["mode"] = s["mode"]
     if s["mode"] in ("primitives", "pruned"):
@@ -258,6 +273,8 @@ def _normalize_choices(settings: dict, *, format_changed: bool,
                 ", ".join(allowed))
     elif format_changed or s.get("csg_preset") not in allowed:
         s["csg_preset"] = default_csg_preset_for(s["mode"], fmt)
+    if not mode_uses_biomes(fmt, s["mode"]):
+        s["biomes"] = False
     return s
 
 
@@ -336,6 +353,7 @@ class Config:
     preset: str = "grove"
     field: str = "caverns"
     canopy: bool = False
+    biomes: bool = False
     mode: str | None = None
     seed: int = 20260214
     solidity: float = 0.30
@@ -372,6 +390,8 @@ class Config:
         self.kernel_dir = Path(self.kernel_dir)
         if not isinstance(self.canopy, bool):
             raise ValueError("canopy must be a boolean")
+        if not isinstance(self.biomes, bool):
+            raise ValueError("biomes must be a boolean")
         if self.format not in WORLD_FORMATS:
             raise ValueError("format must be one of: " +
                              ", ".join(WORLD_FORMATS))
@@ -380,6 +400,8 @@ class Config:
             self.mode = default_mode_for(self.format)
         if self.mode not in modes:
             raise ValueError("mode must be one of: " + ", ".join(modes))
+        if not mode_uses_biomes(self.format, self.mode):
+            self.biomes = False
         allowed = csg_presets_for_mode_format(self.mode, self.format)
         if not allowed:
             # Modes without CSG presets (Morton hierarchical) do not require
@@ -430,6 +452,7 @@ class Config:
             "preset": self.preset,
             "field": self.field,
             "canopy": self.canopy,
+            "biomes": self.biomes,
             "mode": self.mode,
             "seed": self.seed,
             "solidity": self.solidity,

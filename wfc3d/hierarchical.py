@@ -921,7 +921,8 @@ def get_hier(name: str, **kw) -> tuple[Tileset, MacroTileset]:
 # ---------------------------------------------------------------------------
 
 def macro_density(kind: str, cx: int, cy: int, cz: int,
-                  field_args: dict | None = None) -> np.ndarray:
+                  field_args: dict | None = None, *,
+                  seed: int = 0, biomes: bool = False) -> np.ndarray:
     """64 target fill fractions for macro cells of chunk ``(cx,cy,cz)``.
 
     Evaluates the existing density field at the centre voxel of each macro
@@ -929,7 +930,8 @@ def macro_density(kind: str, cx: int, cy: int, cz: int,
     macro cell raster index ``(mx<<4)|(my<<2)|mz``.
     """
     args = dict(field_args or {})
-    vol = dn.field(kind, int(cx), int(cy), int(cz), 1, 1, 1, **args)
+    vol = dn.field(kind, int(cx), int(cy), int(cz), 1, 1, 1,
+                   seed=seed, biomes=biomes, **args)
     out = np.zeros(MNC, dtype=np.float64)
     for cell, (mx, my, mz) in enumerate(MACRO_COORDS):
         out[cell] = vol[mx * 4 + 2, my * 4 + 2, mz * 4 + 2]
@@ -1583,6 +1585,7 @@ def stitch_volume(results: dict) -> tuple[np.ndarray, tuple[int, int, int]]:
 
 def generate_region(ts: Tileset, mts: MacroTileset, coords, seed: int, *,
                     field: str = "uniform", field_args: dict | None = None,
+                    biomes: bool = False,
                     max_attempts: int = 4,
                     fine_world: dict | None = None,
                     macro_world: dict | None = None,
@@ -1610,7 +1613,8 @@ def generate_region(ts: Tileset, mts: MacroTileset, coords, seed: int, *,
                     if (cx + dx, cy + dy, cz + dz) in present)
             return (-n, c)
         best = min(pending, key=key)
-        md = macro_density(field, *best, field_args=field_args)
+        md = macro_density(field, *best, field_args=field_args,
+                           seed=seed, biomes=biomes)
         res = generate_chunk(
             ts, mts, *best, chunk_seed(seed, *best),
             fine_world=fine_world, macro_world=macro_world,

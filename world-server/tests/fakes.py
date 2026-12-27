@@ -24,7 +24,7 @@ class FakeTileset:
 class FakeGenerator:
     def __init__(self, lnh_chunks=2000, delay=0.0, fail=(), mode="wfc",
                  format="chunks", csg_preset=None, preset=None,
-                 canopy=False):
+                 canopy=False, biomes=False):
         self.calls: list[tuple[int, int, int]] = []
         self.lnh: "OrderedDict[tuple[int,int,int], None]" = OrderedDict()
         self.lnh_limit = int(lnh_chunks)
@@ -35,6 +35,7 @@ class FakeGenerator:
         self.mode = mode
         self.preset = preset
         self.canopy = bool(canopy)
+        self.biomes = bool(biomes)
         self.csg_preset = csg_preset if csg_preset is not None else (
             "hills" if format == "morton" and mode == "fields" else "garden")
         self.reconfigures: list[dict] = []
@@ -42,7 +43,7 @@ class FakeGenerator:
 
     def reconfigure(self, tileset, *, seed, field, field_args, attempts, lnh_chunks,
                     mode="wfc", csg_preset=None, format="chunks", preset=None,
-                    canopy=False):
+                    canopy=False, biomes=False):
         self.lnh.clear()
         self.seed = int(seed)
         self.lnh_limit = int(lnh_chunks)
@@ -50,6 +51,7 @@ class FakeGenerator:
         self.mode = mode
         self.preset = preset
         self.canopy = bool(canopy)
+        self.biomes = bool(biomes)
         if csg_preset is None:
             csg_preset = ("hills" if format == "morton" and mode == "fields"
                           else "garden")
@@ -61,6 +63,7 @@ class FakeGenerator:
             "lnh_chunks": lnh_chunks, "mode": mode,
             "csg_preset": csg_preset, "format": format,
             "preset": preset, "canopy": self.canopy,
+            "biomes": self.biomes,
         })
 
     def generate(self, coords):
@@ -83,7 +86,8 @@ class FakeGenerator:
         if self.format == "morton":
             if self.mode == "hierarchical":
                 h = hashlib.blake2b(
-                    repr((coords, self.seed, "morton", self.mode)).encode(),
+                    repr((coords, self.seed, "morton", self.mode,
+                          self.biomes)).encode(),
                     digest_size=8).digest()
                 rng = np.random.default_rng(int.from_bytes(h, "little"))
                 payload = rng.integers(0, 3, size=4096, dtype=np.uint8).tobytes()
@@ -104,7 +108,8 @@ class FakeGenerator:
             self._last_morton_meta = dict(meta)
             return payload, meta
         h = hashlib.blake2b(
-            repr((coords, self.seed, self.mode, self.canopy)).encode(),
+            repr((coords, self.seed, self.mode, self.canopy,
+                  self.biomes)).encode(),
             digest_size=8).digest()
         rng = np.random.default_rng(int.from_bytes(h, "little"))
         if self.mode == "wfc":

@@ -33,18 +33,20 @@ world-server (aiohttp)
   selects one of `wfc`, `hybrid`, `primitives` or `pruned` (below).
 - `morton` — Morton-keyed LNH worlds generated on the GPC.  `--mode` selects
   `fields`, `csg` or `hierarchical`; all produce final 4096-byte voxel
-  payloads.  `fields` and `csg` ignore the WFC `field`, `canopy` and `attempts`
-  settings (stored but hidden in the admin panel) and each has its own CSG preset list:
+  payloads.  `fields` and `csg` ignore the WFC `field`, `canopy`, `biomes` and
+  `attempts` settings (stored but hidden in the admin panel) and each has its own CSG preset list:
   `fields` uses `hills` (default) and `caverns`; `csg` uses `garden` (default)
   and `spires`.  `hierarchical` uses two-level WFC: 4×4×4 macro tiles first,
   then macro-constrained 2×2×2 fine tiles, with fine and macro domains stored
-  in Morton-keyed LNH structure 1; `field`, `solidity`, `attempts` and the
-  `preset`-selected macro tileset apply, while `canopy` and CSG presets do not.  Switching
+  in Morton-keyed LNH structure 1; `field`, `biomes`, `solidity`, `attempts`
+  and the `preset`-selected macro tileset apply, while `canopy` and CSG
+  presets do not.  Switching
   format or mode resets the world; the `fields`/`csg` identity records
   `format`, `preset`, `seed`, `field_args.solidity`, `mode`, `csg_preset` and
   `morton_version`; the `hierarchical` identity records `format`, `preset`,
   `field`, `seed`, `field_args.solidity`, `attempts`, `mode` and
-  `hier_version` (1) with no `csg_preset`.
+  `hier_version` (1) with no `csg_preset`, plus `"biomes": true` only when
+  biomes are enabled.
 - `wfc-tileset` — CPU-only floating WFC tileset gallery (no GPC or kernel
   needed).  `--mode` selects `fine` (default, the preset's 2×2×2 tiles) or
   `macro` (the 4×4×4 hierarchical macro tiles from
@@ -63,8 +65,8 @@ world-server (aiohttp)
   Gallery chunk payloads are precomputed in 16³ uint8 material order
   `x*256 + y*16 + z`; every non-gallery chunk is an all-zero 4096-byte voxel
   payload.  `preset` selects the tileset; `field`, `seed`, `solidity`,
-  `attempts` and `csg_preset` are irrelevant (stored but hidden in the admin
-  panel and omitted from the browser settings payload).  The identity records
+  `attempts`, `canopy`, `biomes` and `csg_preset` are irrelevant (stored but
+  hidden in the admin panel and omitted from the browser settings payload).  The identity records
   `format: "wfc-tileset"`, `preset`, `mode` and `gallery_version` (1).
 
 For the `chunks` format, `--mode` chooses how each chunk is built.  The
@@ -101,11 +103,27 @@ LNH-centric modes are listed first; `primitives` is the default:
   is materialised into sparse LNH layers (struct 2–7) and composed by the
   kernel's hardware CSG (`layer_csg`); chunks are bit-identical to `wfc` for
   the same generation order and store the final 4096-byte voxel payload.
+  Supports the optional `biomes` flag (see below).
 - `wfc` — standard WFC on the GPC, with an optional Python canopy
   overlay controlled by the independent `canopy` generation flag (checkbox
   **Canopy** in the admin panel, `--canopy` on the CLI); canonical chunks
   store 512 tile ids.  This is the compatibility/baseline mode; its seam
-  domains live in LNH structure 1.
+  domains live in LNH structure 1.  Supports the optional `biomes` flag (see
+  below).
+
+`biomes` is an independent boolean generation toggle, default off, for
+WFC-backed generators only: `chunks` `wfc`/`hybrid` and `morton`
+`hierarchical`.  When enabled, a deterministic seed-dependent 3D biome map
+(large warped value-noise regions, wavelength ~96 voxels, smooth transitions)
+blends regional parameter variants of the selected density field (e.g.
+`caverns` upper/lower/wide/narrow bands, `islands` high/low/dense/wispy,
+`terrain` plains/hills/highlands, `spires` tall/short/broad, `plateaus`
+flat/terraced/rugged/high, `uniform` dense/sparse).  It is host-side only:
+the kernel is unchanged and only the density input to WFC changes, so the
+world stays infinite and order-independent.  No palette/colour recolouring is
+done yet (shape/density biomes only); definitions and weights live in
+`wfc3d/biomes.py`.  For `chunks` `primitives`/`pruned`, `morton`
+`fields`/`csg` and `wfc-tileset` the flag is ignored and normalised to false.
 
 All modes stream arbitrary chunks on demand; layer modes clear the scratch
 structures 2–7 per chunk, so LNH memory stays bounded by one chunk (plus WFC
@@ -113,7 +131,9 @@ seam domains in structure 1 for `hybrid`).  The mode and format are part of the
 world identity: switching modes or formats resets the canonical store.
 Existing `chunks`/`wfc` databases keep their legacy identity and resume
 unchanged.  Morton `hierarchical` adds `hier_version` (1) and WFC fields to
-the Morton identity.
+the Morton identity.  `biomes` adds `"biomes": true` to the identity only when
+enabled for `chunks` `wfc`/`hybrid` or `morton` `hierarchical` (default false
+is omitted, so legacy identities are unchanged); other formats/modes ignore it.
 
 The kernel is split into modules and built as separate images per profile
 (`wfc`, `wfc_canopy`, `hier`, `hybrid`, `hybrid_canopy`, `primitives`,
@@ -133,10 +153,10 @@ WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   ./world-server/world-server-service start --allow-insecure --host 0.0.0.0 \
   --preset grove --field plateaus --mode pruned --csg-preset lattice
 
-# Morton hierarchical two-level WFC:
+# Morton hierarchical two-level WFC with biome-blended density:
 WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   ./world-server/world-server-service start --allow-insecure --host 0.0.0.0 \
-  --format morton --mode hierarchical --preset caves --field caverns
+  --format morton --mode hierarchical --preset caves --field caverns --biomes
 
 # Floating WFC tileset gallery (CPU-only, no GPC needed):
 WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
@@ -272,11 +292,16 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   height.
 - **World gen settings** — a button in the Admin panel opens a modal with a
   top-level **Format** selector (`chunks`, `morton` or `wfc-tileset`) followed
-  by `preset`, `field`, `canopy`, `mode`, `seed`, `solidity`, `attempts` and
-  `csg_preset`.  `seed` is shown and sent except for `wfc-tileset`.
+  by `preset`, `field`, `canopy`, `biomes`, `mode`, `seed`, `solidity`,
+  `attempts` and `csg_preset`.  `seed` is shown and sent except for
+  `wfc-tileset`.
   `canopy` is an independent checkbox that enables the sweeping branch/trunk
   overlay; it replaces the old separate `canopy` density field (the terraced
-  grove terrain is now the `plateaus` field).  Switching **Format**
+  grove terrain is now the `plateaus` field).
+  `biomes` is an independent checkbox (**Biomes**) shown and sent only for
+  `chunks` `wfc`/`hybrid` and `morton` `hierarchical`; it is hidden/omitted
+  (and normalised to false) for all other formats/modes.
+  Switching **Format**
   auto-selects a compatible mode and CSG preset (`chunks`: `primitives`/`spires`;
   `morton`: `fields`/`hills`; `wfc-tileset`: `fine`/hidden `garden`) and
   updates the mode and CSG preset option lists.
@@ -284,8 +309,8 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   `macro` (`4³ macro tile board`); `preset` and `mode` are shown/sent while
   `seed`, `field`, `canopy`, `solidity`, `attempts` and `csg_preset` are
   hidden and omitted from the settings payload.
-  In the `chunks` format, `wfc`/`hybrid` show `field`, `canopy`, `solidity`
-  and `attempts` and hide/omit `csg_preset`;
+  In the `chunks` format, `wfc`/`hybrid` show `field`, `canopy`, `biomes`,
+  `solidity` and `attempts` and hide/omit `csg_preset`;
   `primitives`/`pruned` show `canopy` and `csg_preset` (with a mode-dependent
   option list: `primitives`: `garden`, `spires`, `caverns`, `crystals`;
   `pruned`: `lattice`, `roots`, `coral`, `ruins`) and hide/omit the WFC-only
@@ -294,8 +319,9 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   For `fields`/`csg`, `seed` and `solidity` are shown/sent,
   `field`/`canopy`/`attempts` are hidden and omitted, and `csg_preset` is shown
   with the morton list (`fields`: `hills`, `caverns`; `csg`: `garden`,
-  `spires`).  For `hierarchical`, `field`, `solidity` and `attempts` are
-  shown/sent and `canopy`/`csg_preset` are hidden/omitted.  `preset` remains because it still selects
+  `spires`).  For `hierarchical`, `field`, `biomes`, `solidity` and
+  `attempts` are shown/sent and `canopy`/`csg_preset` are hidden/omitted.
+  `preset` remains because it still selects
   the palette/atmosphere.  **Apply & Reset** always resets the world, even if no
   value changed (the database identity changes when generation settings
   differ; `preset`/`field` reload the tileset).  **Cancel** (also
@@ -323,6 +349,7 @@ shared world):
 | `--preset` | `grove` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`, `grove`); selects the tileset shown by `wfc-tileset` |
 | `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `plateaus`); ignored by `morton` `fields`/`csg` and `wfc-tileset`, used by `morton` `hierarchical` |
 | `--canopy` / `--no-canopy` | off | enable/disable the sweeping canopy overlay for all `chunks` modes (`wfc`, `hybrid`, `primitives`, `pruned`); independent of the density field (ignored by `morton` and `wfc-tileset`) |
+| `--biomes` / `--no-biomes` | off (or stored world) | enable/disable regional biome variation of the density field for WFC-backed generators (`chunks` `wfc`/`hybrid`, `morton` `hierarchical`); ignored and normalised to false by `chunks` `primitives`/`pruned`, `morton` `fields`/`csg` and `wfc-tileset` |
 | `--mode` | `primitives` (`chunks`) / `fields` (`morton`) / `fine` (`wfc-tileset`) | `chunks`: `wfc`, `hybrid`, `primitives`, `pruned`; `morton`: `fields`, `csg`, `hierarchical`; `wfc-tileset`: `fine`, `macro` |
 | `--seed` | `20260214` | world seed (WFC/canopy, seeded CSG presets and morton worlds); ignored by `wfc-tileset` |
 | `--solidity` | `0.30` | density field solidity (also morton solidity); ignored by `wfc-tileset` |
@@ -348,10 +375,12 @@ RAM cache and LNH retention are independent: evicting either never deletes the
 canonical chunk from disk.
 
 The SQLite database records the world identity and the full admin-editable
-settings (including `format`, `mode`, `canopy`, `csg_preset`, `view_radius`,
-`view_height`, `memory_chunks`, `lnh_chunks`).  For `chunks` worlds the identity keeps the
+settings (including `format`, `mode`, `canopy`, `biomes`, `csg_preset`,
+`view_radius`, `view_height`, `memory_chunks`, `lnh_chunks`).  For `chunks`
+worlds the identity keeps the
 legacy fields (`preset`, `field`, `seed`, `solidity`, `attempts`, plus
-`canopy: true` when the overlay is enabled for any `chunks` mode, `mode`
+`canopy: true` when the overlay is enabled for any `chunks` mode, `biomes:
+true` when biomes are enabled for `wfc`/`hybrid`, `mode`
 unless it is the legacy baseline `wfc`, `csg_version` (currently 4) for all
 seeded presets in `primitives`/`pruned`, and `csg_preset` when it is not the
 baseline preset for its mode (`garden` for `primitives`, `lattice` for
@@ -362,7 +391,8 @@ explicitly)) with no `format` key, so existing databases resume unchanged as
 `csg_preset` and `morton_version`; for `morton` `hierarchical` it records
 `format: "morton"`, `preset`, `field`, `seed`, `field_args.solidity`,
 `attempts`, `mode: "hierarchical"` and `hier_version` (1), without
-`csg_preset`.  For `wfc-tileset` the identity records `format: "wfc-tileset"`,
+`csg_preset`, plus `biomes: true` only when biomes are enabled.  For
+`wfc-tileset` the identity records `format: "wfc-tileset"`,
 `preset`, `mode: "fine"|"macro"` and `gallery_version` (1); its field, seed,
 solidity, attempts and CSG preset do not affect the identity.  On restart,
 world flags are optional: without them the
@@ -371,9 +401,9 @@ restart.  Runtime-limit flags (`--view-radius`, `--view-height`,
 `--memory-chunks`, `--lnh-chunks`) may override the stored values while
 resuming the same world.
 Passing generation flags (`--format`, `--preset`, `--field`, `--canopy`,
-`--mode`, `--seed`, `--solidity`, `--attempts`, `--csg-preset`) that describe a
-different world than the DB is refused; use `--reset-db` to wipe the DB and
-start fresh from the CLI flags/defaults, or use another `--db`.
+`--biomes`, `--mode`, `--seed`, `--solidity`, `--attempts`, `--csg-preset`)
+that describe a different world than the DB is refused; use `--reset-db` to
+wipe the DB and start fresh from the CLI flags/defaults, or use another `--db`.
 
 ## Storage, determinism and scheduling
 
@@ -467,7 +497,9 @@ Client -> server JSON:
   format/mode changes without `csg_preset`, the new format/mode default is
   selected.  For `wfc-tileset`, pass `"mode": "fine"|"macro"` and `"preset"`;
   seed/field/solidity/attempts/csg_preset are ignored (the admin UI omits
-  them).  A preset from another mode/format is rejected.
+  them).  Pass `"biomes": true|false` to toggle biome variation for
+  `chunks` `wfc`/`hybrid` or `morton` `hierarchical`; it is normalised to
+  false for other modes.  A preset from another mode/format is rejected.
 - `{"type":"admin","action":"shutdown"}` — admin only.
 - `{"type":"ping"}` -> `{"type":"pong"}`.
 
@@ -536,7 +568,8 @@ persistence, admin reset, settings validation/apply, persistence of admin
 settings across restarts, the `wfc-tileset` config/identity/store and gallery
 layout (fine/macro boards, non-gallery zero chunks, reconfigure, create_app
 without a GPC), ephemeral mode (no files created, reset clears memory, restart
-starts empty) and shutdown.  The Node test covers the browser
+starts empty), `biomes` settings/identity/visibility rules and shutdown.
+CPU-only biome checks live in `scripts/check_biomes.py`.  The Node test covers the browser
 controller (auth, admin role/actions, binary chunks, loading text, reconnect,
 shutdown, format-aware settings payloads including `wfc-tileset`).
 For the real GPC run the server on the GPC machine and check with a browser;

@@ -204,6 +204,7 @@ class ChunkService:
         self.generator.reconfigure(
             tileset, seed=config.seed, field=config.field,
             field_args=config.field_args, canopy=config.canopy,
+            biomes=config.biomes,
             attempts=config.attempts,
             lnh_chunks=config.lnh_chunks, mode=config.mode,
             csg_preset=config.csg_preset, format=config.format,

@@ -39,7 +39,7 @@ from wfc3d.layers import LayeredWorld, default_csg_preset
 from wfc3d.profiles import PROFILE_MODULES, profile_for
 from wfc3d.world import World, chunk_seed
 
-from .config import WORLD_FORMATS
+from .config import WORLD_FORMATS, mode_uses_biomes
 
 
 class GpcGenerator:
@@ -48,7 +48,7 @@ class GpcGenerator:
                  attempts: int, lnh_chunks: int, mode: str = "wfc",
                  csg_preset: str | None = None, format: str = "chunks",
                  preset: str | None = None, canopy: bool = False,
-                 use_canopy: bool | None = None):
+                 biomes: bool = False, use_canopy: bool | None = None):
         if format not in WORLD_FORMATS:
             raise ValueError("format must be one of: " +
                              ", ".join(WORLD_FORMATS))
@@ -72,7 +72,7 @@ class GpcGenerator:
             tileset, seed=seed, field=field, field_args=field_args,
             attempts=attempts, lnh_chunks=lnh_chunks, mode=mode,
             csg_preset=csg_preset, format=format, preset=preset,
-            canopy=canopy,
+            canopy=canopy, biomes=biomes,
         )
         self._reset_kernel_state(tileset)
 
@@ -81,7 +81,8 @@ class GpcGenerator:
                csg_preset: str | None = None,
                format: str = "chunks",
                preset: str | None = None,
-               canopy: bool = False) -> None:
+               canopy: bool = False,
+               biomes: bool = False) -> None:
         if format not in WORLD_FORMATS:
             raise ValueError("format must be one of: " +
                              ", ".join(WORLD_FORMATS))
@@ -96,6 +97,7 @@ class GpcGenerator:
         self.field = field
         self.field_args = dict(field_args)
         self.canopy = bool(canopy) or field == "canopy"
+        self.biomes = bool(biomes) and mode_uses_biomes(format, str(mode))
         self.solidity = float(self.field_args.get("solidity", 0.30))
         self.attempts = int(attempts)
         self.lnh_limit = int(lnh_chunks)
@@ -152,6 +154,7 @@ class GpcGenerator:
                 self.kernel, tileset, seed=seed, field=field,
                 field_args=field_args, max_chunks=lnh_chunks,
                 attempts=attempts, use_canopy=self.canopy,
+                biomes=self.biomes,
             )
         else:
             self.world = None
@@ -163,6 +166,7 @@ class GpcGenerator:
                 field_args=field_args, mode=mode,
                 max_chunks=lnh_chunks, attempts=attempts,
                 csg_preset=csg_preset, use_canopy=self.canopy,
+                biomes=self.biomes,
             )
             self.layers.wfc_world = self.world
 
@@ -178,7 +182,8 @@ class GpcGenerator:
     def _generate_hier(self, coords) -> tuple[bytes, dict]:
         cx, cy, cz = coords
         density = hier.macro_density(
-            self.field, cx, cy, cz, field_args=self.field_args)
+            self.field, cx, cy, cz, field_args=self.field_args,
+            seed=self.seed, biomes=self.biomes)
         result = self.kernel.generate_hier_chunk(
             cx, cy, cz, chunk_seed(self.seed, cx, cy, cz), density,
             attempts=self.attempts,
@@ -261,6 +266,7 @@ class GpcGenerator:
                     format: str = "chunks",
                     preset: str | None = None,
                     canopy: bool = False,
+                    biomes: bool = False,
                     use_canopy: bool | None = None) -> None:
         """Apply new world settings: reload the tileset and clear LNH.
 
@@ -291,7 +297,7 @@ class GpcGenerator:
             tileset, seed=seed, field=field, field_args=field_args,
             attempts=attempts, lnh_chunks=lnh_chunks, mode=mode,
             csg_preset=csg_preset, format=format, preset=preset,
-            canopy=canopy,
+            canopy=canopy, biomes=biomes,
         )
         self._reset_kernel_state(tileset, format=format)
 

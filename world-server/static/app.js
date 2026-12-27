@@ -38,7 +38,8 @@
   // fields/csg use their global Morton-key LNH world, so those do not use
   // field/attempts (Morton fields/csg still use solidity).  The seed is always
   // sent.  The canopy overlay is an optional generation flag for all chunks
-  // modes (WFC and the LNH-only CSG layer modes).
+  // modes (WFC and the LNH-only CSG layer modes).  Biomes are an optional
+  // WFC-only generation flag (chunks wfc/hybrid and Morton hierarchical).
   function modeUsesWfc(mode, format) {
     if ((format || 'chunks') === 'morton') return mode === 'hierarchical';
     if ((format || 'chunks') === 'wfc-tileset') return false;
@@ -50,6 +51,12 @@
     if ((format || 'chunks') === 'wfc-tileset') return false;
     return mode === 'wfc' || mode === 'hybrid' ||
       mode === 'primitives' || mode === 'pruned';
+  }
+
+  function modeUsesBiomes(mode, format) {
+    if ((format || 'chunks') === 'morton') return mode === 'hierarchical';
+    if ((format || 'chunks') === 'wfc-tileset') return false;
+    return mode === 'wfc' || mode === 'hybrid';
   }
 
   // CSG geometry presets apply to chunks primitives/pruned and to Morton
@@ -111,6 +118,9 @@
     }
     if (modeUsesCanopy(mode, fmt)) {
       settings.canopy = Boolean(v.canopy);
+    }
+    if (modeUsesBiomes(mode, fmt)) {
+      settings.biomes = Boolean(v.biomes);
     }
     if (modeUsesCsgPreset(mode, fmt)) {
       settings.csg_preset = v.csg_preset;
@@ -696,7 +706,7 @@
   }
 
   return { createController, decodeChunk, formatBytes, formatDuration, keyOf,
-           FORMATS, modesForFormat, modeUsesWfc, modeUsesCanopy,
+           FORMATS, modesForFormat, modeUsesWfc, modeUsesCanopy, modeUsesBiomes,
            modeUsesCsgPreset, csgPresetsForMode, defaultCsgPreset,
            genSettingsFor, formatLocation, parseLocation };
 });

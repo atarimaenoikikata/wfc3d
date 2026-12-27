@@ -12,8 +12,9 @@ from wfc3d import reference as rf
 GLYPH = " .:-=+*#%@"
 
 
-def build(ts, kind, nx=2, ny=2, nz=2, seed=3, max_attempts=8, **kw):
-    fv = dn.field(kind, 0, 0, 0, nx, ny, nz, seed=seed, **kw)
+def build(ts, kind, nx=2, ny=2, nz=2, seed=3, max_attempts=8,
+          biomes=False, **kw):
+    fv = dn.field(kind, 0, 0, 0, nx, ny, nz, seed=seed, biomes=biomes, **kw)
     world, fails = {}, 0
     for cy in range(ny):
         for cx in range(nx):
@@ -66,6 +67,8 @@ def main():
     ap.add_argument("--n", type=int, default=2)
     ap.add_argument("--seed", type=int, default=3)
     ap.add_argument("--field-args", default="")
+    ap.add_argument("--biomes", action="store_true",
+                    help="blend regional biome variants of the density field")
     args = ap.parse_args()
     kw = {}
     for item in args.field_args.split(","):
@@ -74,7 +77,7 @@ def main():
             kw[k] = float(v)
     ts = get(args.preset)
     world, fails, fv = build(ts, args.kind, args.n, args.n, args.n,
-                             seed=args.seed, **kw)
+                             seed=args.seed, biomes=args.biomes, **kw)
     vol = occupancy(world, ts, args.n, args.n, args.n)
     print(f"{args.preset}/{args.kind} fails={fails}/{args.n**3} "
           f"field={fv.mean():.2f} solid={vol.mean():.3f}")

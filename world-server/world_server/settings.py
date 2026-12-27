@@ -10,11 +10,11 @@ from wfc3d import samples
 from .config import (
     MAX_VIEW_HEIGHT, MAX_VIEW_RADIUS, WORLD_FORMATS, Config,
     csg_presets_for_mode_format, default_csg_preset_for, default_mode_for,
-    modes_for_format,
+    mode_uses_biomes, modes_for_format,
 )
 
 EDITABLE = (
-    "format", "preset", "field", "canopy", "mode", "seed", "solidity",
+    "format", "preset", "field", "canopy", "biomes", "mode", "seed", "solidity",
     "attempts", "csg_preset", "view_radius", "view_height", "memory_chunks",
     "lnh_chunks",
 )
@@ -69,13 +69,23 @@ def apply_patch(config: Config, patch) -> Config:
     else:
         new_csg = config.csg_preset
 
+    if "biomes" in patch:
+        if not isinstance(patch["biomes"], bool):
+            raise ValueError("biomes must be a boolean")
+        new_biomes = patch["biomes"]
+    else:
+        new_biomes = config.biomes
+    if not mode_uses_biomes(new_format, new_mode):
+        new_biomes = False
+
     updates = {
         "format": new_format,
         "mode": new_mode,
         "csg_preset": new_csg,
+        "biomes": new_biomes,
     }
     for key, value in patch.items():
-        if key in ("format", "mode", "csg_preset"):
+        if key in ("format", "mode", "csg_preset", "biomes"):
             continue
         if key == "preset":
             if not isinstance(value, str) or value not in samples.SAMPLE_BUILDERS:
