@@ -83,6 +83,7 @@ def read_world_meta(path: str | os.PathLike) -> dict | None:
         "attempts": identity.get("attempts", WORLD_DEFAULTS["attempts"]),
         "csg_preset": identity.get("csg_preset", WORLD_DEFAULTS["csg_preset"]),
         "view_radius": WORLD_DEFAULTS["view_radius"],
+        "view_height": WORLD_DEFAULTS["view_height"],
         "memory_chunks": WORLD_DEFAULTS["memory_chunks"],
         "lnh_chunks": WORLD_DEFAULTS["lnh_chunks"],
     }

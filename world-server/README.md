@@ -216,10 +216,11 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   resubscribe.  Settings stay the same.  A chunk already being solved on the
   GPC is allowed to finish first, then everything is cleared.
 - **Live runtime settings** — the main Admin panel holds `view_radius`,
-  `memory_chunks` and `lnh_chunks`.  **Apply settings** sends only these
-  runtime limits and applies them live without a reset: the canonical store,
-  generated chunks, caches and LNH contents are kept, and connected clients
-  immediately add/remove chunks for the new view radius.
+  `view_height`, `memory_chunks` and `lnh_chunks`.  **Apply settings** sends
+  only these runtime limits and applies them live without a reset: the
+  canonical store, generated chunks, caches and LNH contents are kept, and
+  connected clients immediately add/remove chunks for the new view radius or
+  height.
 - **World gen settings** — a button in the Admin panel opens a modal with a
   top-level **Format** selector (`chunks` or `morton`) followed by `preset`,
   `field`, `mode`, `seed`, `solidity`, `attempts` and `csg_preset`.
@@ -266,7 +267,8 @@ shared world):
 | `--solidity` | `0.30` | density field solidity (also morton solidity) |
 | `--attempts` | `4` | attempts per seam-tolerance step; ignored by `morton` |
 | `--csg-preset` | mode default | `chunks` `primitives`: `garden` (default), `spires`, `caverns`, `crystals`; `chunks` `pruned`: `lattice` (default), `roots`, `coral`, `ruins`; `morton` `fields`: `hills` (default), `caverns`; `morton` `csg`: `garden` (default), `spires` |
-| `--view-radius` | `5` | cylindrical chunk radius around each camera, `0..12`; horizontal radius and vertical half-height, fractional values allowed (0 = 1 chunk, 1 = 15, 1.5 = 27, 1.75 = 27, 2 = 65, 5 = 891) |
+| `--view-radius` | `5` | horizontal (XZ) chunk radius around each camera, `0..12`; fractional values allowed (with height 5: radius 0 = 11 chunks, 1 = 55, 2 = 143, 5 = 891) |
+| `--view-height` | `5` | vertical (Y) chunk half-height around each camera, `0..12`; fractional values allowed (with radius 0: height 0 = 1 chunk, 2 = 5) |
 | `--memory-chunks` | `2000` | hot voxel payloads kept in server RAM |
 | `--lnh-chunks` | `2000` | chunks kept in GPC LNH as seam constraints (notebook value) |
 | `--db` | `world-server/data/world.sqlite3` | SQLite canonical store |
@@ -286,7 +288,7 @@ canonical chunk from disk.
 
 The SQLite database records the world identity and the full admin-editable
 settings (including `format`, `mode`, `csg_preset`, `view_radius`,
-`memory_chunks`, `lnh_chunks`).  For `chunks` worlds the identity keeps the
+`view_height`, `memory_chunks`, `lnh_chunks`).  For `chunks` worlds the identity keeps the
 legacy fields (`preset`, `field`, `seed`, `solidity`, `attempts`, plus `mode`
 when it is not the default `wfc`, `csg_version` (currently 4) for all seeded
 presets in `primitives`/`pruned`, and `csg_preset` when it is non-default for
@@ -295,8 +297,9 @@ its mode) with no `format` key, so existing databases resume unchanged as
 `preset`, `seed`, `field_args.solidity`, `mode`, `csg_preset` and
 `morton_version`.  On restart, world flags are optional: without them the
 server resumes the settings stored in the DB, so admin changes survive a
-restart.  Runtime-limit flags (`--view-radius`, `--memory-chunks`,
-`--lnh-chunks`) may override the stored values while resuming the same world.
+restart.  Runtime-limit flags (`--view-radius`, `--view-height`,
+`--memory-chunks`, `--lnh-chunks`) may override the stored values while
+resuming the same world.
 Passing generation flags (`--format`, `--preset`, `--field`, `--mode`,
 `--seed`, `--solidity`, `--attempts`, `--csg-preset`) that describe a
 different world than the DB is refused; use `--reset-db` to wipe the DB and
@@ -324,15 +327,16 @@ start fresh from the CLI flags/defaults, or use another `--db`.
   vertically.
 - **Per-user views.**  A camera message describes a chunk; the server keeps
   a vertical cylinder around it: chunks within horizontal (X/Z) Euclidean
-  distance `view-radius` and vertical (Y) offset `view-radius` (so the
-  cylinder has the same height as a sphere of that radius, and fractional
-  radii work).  It sends missing chunks and sends `remove` for chunks that
-  left the cylinder.  Chunks already in RAM/disk are sent immediately.  Only
-  missing chunks are scheduled.  Changing `view-radius` live updates every
-  connected user's view in place.  The browser viewer's `drawDistance` and
-  `fogFar` are expanded automatically to cover the farthest cylinder corner
-  (`sqrt(2) * view-radius`), so chunks out to the selected radius are actually
-  drawn.
+  distance `view-radius` and vertical (Y) offset `view-height`.  Both are
+  independent, fractional values work, and `view-radius` changes only the
+  XZ footprint while `view-height` limits only `dy`.  It sends missing chunks
+  and sends `remove` for chunks that left the cylinder.  Chunks already in
+  RAM/disk are sent immediately.  Only missing chunks are scheduled.  Changing
+  either setting live updates every connected user's view in place.  The
+  browser viewer's `drawDistance` and `fogFar` are expanded automatically to
+  cover the farthest cylinder corner
+  (`sqrt(2 * view-radius² + view-height²)`), so chunks out to the selected
+  limits are actually drawn.
 - **Round-robin scheduler with view priority.**  The single GPC worker handles
   one chunk at a time.  At each step the next session (cyclically after the
   last served one) contributes its highest-priority missing chunk: chunks in
@@ -379,7 +383,8 @@ Client -> server JSON:
 - `{"type":"admin","action":"reset_world"}` — admin only.
 - `{"type":"admin","action":"set_settings","settings":{"seed":99,...}}` — admin
   only; partial patches are allowed.  A patch that changes only runtime limits
-  (`view_radius`, `memory_chunks`, `lnh_chunks`) is applied without a reset.
+  (`view_radius`, `view_height`, `memory_chunks`, `lnh_chunks`) is applied
+  without a reset.
   Add optional `"reset": true` to force a world reset even when the resulting
   world identity is unchanged (used by **Apply & Reset**); the reply message
   is `Settings applied; world reset.`.  For `primitives`, pass

@@ -94,7 +94,8 @@ class WorldHub:
         env = getattr(service.tileset, "env", None) or DEFAULT_ENV
         self.base_env = {k: (list(v) if isinstance(v, (list, tuple)) else v)
                          for k, v in env.items()}
-        self.world_env = self._env_for_view(self.base_env, config.view_radius)
+        self.world_env = self._env_for_view(
+            self.base_env, config.view_radius, config.view_height)
         self.tileset_factory = tileset_factory
         self.shutdown_callback = shutdown_callback
         self._maintenance = False
@@ -159,19 +160,21 @@ class WorldHub:
         self._disk_executor.shutdown(wait=True, cancel_futures=True)
 
     @staticmethod
-    def _env_for_view(base_env: dict, view_radius: float) -> dict:
+    def _env_for_view(base_env: dict, view_radius: float,
+                      view_height: float) -> dict:
         """Ensure the browser draws/fogs at least out to the view cylinder.
 
-        The server view radius is in chunks while the viewer's cull distance
-        is a chunk count from the camera and fog distances are in world
-        units.  The farthest cylinder corner is ``sqrt(2) * view_radius``
-        away in 3D, so account for that diagonal.  Keep the preset's
-        atmosphere for small radii, but expand drawDistance/fogFar when the
-        admin raises the view radius.
+        The server view radius/height are in chunks while the viewer's cull
+        distance is a chunk count from the camera and fog distances are in
+        world units.  The farthest cylinder corner is
+        ``sqrt(2 * view_radius² + view_height²)`` away in 3D, so account for
+        that diagonal.  Keep the preset's atmosphere for small views, but
+        expand drawDistance/fogFar when the admin raises either limit.
         """
         env = {k: (list(v) if isinstance(v, (list, tuple)) else v)
                for k, v in base_env.items()}
-        need = math.sqrt(2.0) * float(view_radius) + 2.0
+        need = math.sqrt(2.0 * float(view_radius) ** 2 +
+                         float(view_height) ** 2) + 2.0
         dd = env.get("drawDistance")
         if isinstance(dd, (int, float)) and not isinstance(dd, bool):
             env["drawDistance"] = max(float(dd), need)
@@ -360,9 +363,11 @@ class WorldHub:
             return
 
         self.config = new_config
-        if new_config.view_radius != old_config.view_radius:
+        view_changed = (new_config.view_radius != old_config.view_radius or
+                        new_config.view_height != old_config.view_height)
+        if view_changed:
             self.world_env = self._env_for_view(
-                self.base_env, new_config.view_radius)
+                self.base_env, new_config.view_radius, new_config.view_height)
             for s in list(self.sessions.values()):
                 if not s.closed and s.camera is not None:
                     self._refresh_view(s)
@@ -374,7 +379,7 @@ class WorldHub:
         for s in self.sessions.values():
             if not s.closed:
                 update = {"type": "world_update", "world": world}
-                if new_config.view_radius != old_config.view_radius:
+                if view_changed:
                     update["env"] = self.world_env
                 s.send_json(update)
         self.broadcast_status()
@@ -415,7 +420,8 @@ class WorldHub:
         env = getattr(self.service.tileset, "env", None) or DEFAULT_ENV
         self.base_env = {k: (list(v) if isinstance(v, (list, tuple)) else v)
                          for k, v in env.items()}
-        self.world_env = self._env_for_view(self.base_env, new_config.view_radius)
+        self.world_env = self._env_for_view(
+            self.base_env, new_config.view_radius, new_config.view_height)
         self.generated = 0
         self.failed = 0
         self.last_ms = None
@@ -457,6 +463,7 @@ class WorldHub:
         if session.camera is None:
             return
         desired = chunks_in_view(session.camera, self.config.view_radius,
+                                 self.config.view_height,
                                  forward=session.forward)
         desired_set = set(desired)
         removed = [c for c in session.loaded if c not in desired_set]

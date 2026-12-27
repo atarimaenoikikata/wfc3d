@@ -1,12 +1,11 @@
 """Per-user view selection.
 
-The view radius is measured in chunks and may be fractional.  A chunk belongs
-to a view when it lies inside a vertical cylinder around the camera chunk:
-its horizontal (X/Z) distance is at most ``radius``, and its vertical (Y)
-offset is also within ``radius`` (so the cylinder has the same height as the
-former sphere).  Chunks are returned in scheduling order: near the camera
-first, and when a look direction is known, chunks in front of the camera
-before chunks behind it.
+The view radius and height are measured in chunks and may be fractional.  A
+chunk belongs to a view when it lies inside a vertical cylinder around the
+camera chunk: its horizontal (X/Z) distance is at most ``radius``, and its
+vertical (Y) offset is at most ``height``.  Chunks are returned in scheduling
+order: near the camera first, and when a look direction is known, chunks in
+front of the camera before chunks behind it.
 """
 from __future__ import annotations
 
@@ -29,21 +28,26 @@ def normalize_forward(forward) -> tuple[float, float, float] | None:
     return (x / n, y / n, z / n)
 
 
-def chunks_in_view(center, radius: float, forward=None) -> list[tuple[int, int, int]]:
+def chunks_in_view(center, radius: float, height: float,
+                   forward=None) -> list[tuple[int, int, int]]:
     """All chunk coordinates inside the view cylinder, in priority order.
 
     Membership is horizontal distance ``sqrt(dx² + dz²) <= radius`` and
-    vertical offset ``|dy| <= radius``.  With a ``forward`` look vector,
+    vertical offset ``|dy| <= height``.  With a ``forward`` look vector,
     chunks in front of the camera are ranked ahead of equally distant chunks
     behind it while keeping very near chunks first; without one, ordering is
     nearest-first (then coordinates).
     """
     cx, cy, cz = (int(v) for v in center)
     r = float(radius)
+    h = float(height)
     if not math.isfinite(r) or r < 0:
         raise ValueError("view radius must be a finite non-negative number")
+    if not math.isfinite(h) or h < 0:
+        raise ValueError("view height must be a finite non-negative number")
     fwd = normalize_forward(forward)
     limit = int(math.floor(r + 1e-9))
+    height_limit = int(math.floor(h + 1e-9))
     r2 = r * r + 1e-9
     out: list[tuple[float, int, int, int, int]] = []
     for dx in range(-limit, limit + 1):
@@ -52,8 +56,8 @@ def chunks_in_view(center, radius: float, forward=None) -> list[tuple[int, int, 
             h2 = dx2 + dz * dz
             if h2 > r2:
                 continue
-            for dy in range(-limit, limit + 1):
-                if abs(dy) > r + 1e-9:
+            for dy in range(-height_limit, height_limit + 1):
+                if abs(dy) > h + 1e-9:
                     continue
                 d2 = h2 + dy * dy
                 priority = float(d2)

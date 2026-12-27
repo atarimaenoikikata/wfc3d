@@ -18,6 +18,8 @@ from world_server.view import chunks_in_view
 
 
 def make_config(tmpdir, **kw):
+    if "view_height" not in kw:
+        kw["view_height"] = kw.get("view_radius", 0)
     base = dict(
         password="secret", admin_password="admin", allow_insecure=True,
         db_path=Path(tmpdir) / "world.sqlite3",
@@ -58,6 +60,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                         self.assertIn('id="copy-location"', text)
                         self.assertIn('id="goto-location"', text)
                         self.assertIn('id="horizontal-move"', text)
+                        self.assertIn('id="admin-view-radius"', text)
+                        self.assertIn('id="admin-view-height"', text)
                         self.assertIn('id="goto-modal"', text)
                         # Location buttons live in the normal viewport panel,
                         # not inside the admin-only panel.
@@ -126,7 +130,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as td:
             cfg = make_config(td, view_radius=1.75, memory_chunks=30, lnh_chunks=3)
             gen = FakeGenerator(lnh_chunks=3, delay=0.003)
-            region = set(chunks_in_view((0, 0, 0), 1.75))
+            region = set(chunks_in_view((0, 0, 0), 1.75, 1.75))
             self.assertEqual(len(region), 27)
             async with run_server(cfg, gen) as (_http, ws_url, _app):
                 a = await connect(ws_url)
@@ -215,7 +219,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                                 and data["busy"] is False):
                             break
                 self.assertEqual(removed, region)
-                self.assertEqual({c[0] for c in achunks}, set(chunks_in_view((10, 0, 0), 1.75)))
+                self.assertEqual({c[0] for c in achunks}, set(chunks_in_view((10, 0, 0), 1.75, 1.75)))
                 calls_after_new = len(gen.calls)
                 self.assertEqual(calls_after_new, 54)
                 ev_seen = await a.wait_for(
@@ -249,7 +253,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as td:
             cfg = make_config(td, view_radius=1.75, memory_chunks=30)
             gen = FakeGenerator()
-            region = chunks_in_view((0, 0, 0), 1.75)
+            region = chunks_in_view((0, 0, 0), 1.75, 1.75)
             async with run_server(cfg, gen) as (http, ws_url, app):
                 service = app[SERVICE_KEY]
                 # Pre-populate the canonical store so the view comes from disk.
@@ -293,8 +297,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 await b.wait_for(lambda it: it[0] == "json" and it[1].get("type") == "welcome")
                 await b.send({"type": "camera", "chunk": [10, 0, 0]})
 
-                areg = set(chunks_in_view((0, 0, 0), 1.75))
-                breg = set(chunks_in_view((10, 0, 0), 1.75))
+                areg = set(chunks_in_view((0, 0, 0), 1.75, 1.75))
+                breg = set(chunks_in_view((10, 0, 0), 1.75, 1.75))
                 ac, _ = await a.collect_until(
                     lambda chunks, statuses, last: len(chunks) == 27 and statuses
                     and statuses[-1]["pending"] == 0 and statuses[-1]["busy"] is False)
@@ -344,15 +348,18 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                               "eye": [8, 26, 8], "forward": [1, 0, 0]})
                 await a.collect_until(
                     lambda chunks, statuses, last: (
-                        len(chunks) == len(chunks_in_view((0, 0, 0), 1))
+                        len(chunks) == len(chunks_in_view((0, 0, 0), 1, 1))
                         and statuses and statuses[-1]["pending"] == 0
                         and statuses[-1]["busy"] is False))
-                self.assertEqual(set(gen.calls), set(chunks_in_view((0, 0, 0), 1)))
-                # Centre first, then the chunk we look at; the one directly
-                # behind the camera is generated last.
+                self.assertEqual(set(gen.calls), set(chunks_in_view((0, 0, 0), 1, 1)))
+                # Centre first, then the chunk we look at; chunks behind the
+                # camera come after the ones in front.
                 self.assertEqual(gen.calls[0], (0, 0, 0))
                 self.assertEqual(gen.calls[1], (1, 0, 0))
-                self.assertEqual(gen.calls[-1], (-1, 0, 0))
+                self.assertGreater(gen.calls.index((-1, 0, 0)),
+                                   gen.calls.index((1, 0, 0)))
+                self.assertIn(gen.calls[-1], {(-1, -1, 0), (-1, 1, 0),
+                                              (-1, 0, -1), (-1, 0, 1)})
                 await a.close()
 
     async def test_turning_reorders_pending_queue_without_chunk_change(self):
@@ -383,7 +390,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as td:
             cfg = make_config(td, view_radius=1, stats_interval=0.05)
             gen = FakeGenerator(delay=0.2)
-            region = set(chunks_in_view((0, 0, 0), 1))
+            region = set(chunks_in_view((0, 0, 0), 1, 1))
             async with run_server(cfg, gen) as (_http, ws_url, app):
                 service = app[SERVICE_KEY]
                 original = service.store.get_payload_many
@@ -473,7 +480,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 await user.wait_for(
                     lambda it: it[0] == "json" and it[1].get("type") == "welcome")
                 await user.send({"type": "camera", "chunk": [0, 0, 0]})
-                base = set(chunks_in_view((0, 0, 0), 1))
+                base = set(chunks_in_view((0, 0, 0), 1, 1))
                 chunks, _ = await user.collect_until(
                     lambda chunks, statuses, last: len(chunks) == len(base)
                     and statuses and statuses[-1]["pending"] == 0)
@@ -484,7 +491,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 # Expand the view live: only the new shell is generated and no
                 # world reset / welcome / generator reconfiguration happens.
                 await admin.send({"type": "admin", "action": "set_settings",
-                                  "settings": {"view_radius": 1.5}})
+                                  "settings": {"view_radius": 1.5, "view_height": 2}})
                 seen = await admin.wait_for(
                     lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
                 self.assertTrue(seen[-1][1]["ok"])
@@ -492,15 +499,17 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("welcome",
                                  [d.get("type") for k, d in seen if k == "json"])
                 self.assertEqual(hub.config.view_radius, 1.5)
+                self.assertEqual(hub.config.view_height, 2.0)
                 self.assertEqual(gen.reconfigures, [])
                 stored = service.store.stats()["chunks"]
                 self.assertGreaterEqual(stored, len(base))
-                self.assertLessEqual(stored, len(chunks_in_view((0, 0, 0), 1.5)))
+                self.assertLessEqual(stored, len(chunks_in_view((0, 0, 0), 1.5, 2)))
                 await admin.wait_for(
                     lambda it: (it[0] == "json" and it[1].get("type") == "world_update"
-                                and it[1]["world"]["view_radius"] == 1.5))
+                                and it[1]["world"]["view_radius"] == 1.5
+                                and it[1]["world"]["view_height"] == 2))
 
-                expanded = set(chunks_in_view((0, 0, 0), 1.5))
+                expanded = set(chunks_in_view((0, 0, 0), 1.5, 2))
                 added = expanded - base
                 new_chunks, statuses, removed = [], [], set()
                 while True:
@@ -522,15 +531,17 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 for coords, payload in before.items():
                     self.assertEqual(service.get_payload(coords), payload)
 
-                # Shrink live: chunks leave the client view, nothing is deleted.
+                # Lower only view_height: the XZ footprint stays, the extra
+                # vertical layers leave the client view and nothing is deleted.
                 await admin.send({"type": "admin", "action": "set_settings",
-                                  "settings": {"view_radius": 0.5}})
+                                  "settings": {"view_height": 1}})
                 seen = await admin.wait_for(
                     lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
                 self.assertTrue(seen[-1][1]["ok"])
                 await admin.wait_for(
                     lambda it: (it[0] == "json" and it[1].get("type") == "world_update"
-                                and it[1]["world"]["view_radius"] == 0.5))
+                                and it[1]["world"]["view_height"] == 1))
+                reduced = set(chunks_in_view((0, 0, 0), 1.5, 1))
                 removed, new_chunks, statuses = set(), [], []
                 while True:
                     kind, data = await user.receive()
@@ -542,7 +553,33 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                         statuses.append(data)
                         if removed and statuses[-1]["pending"] == 0:
                             break
-                self.assertEqual(removed, expanded - {(0, 0, 0)})
+                self.assertEqual(removed, expanded - reduced)
+                self.assertEqual(new_chunks, [])
+                self.assertEqual(len(gen.calls), len(expanded))
+                self.assertEqual(service.store.stats()["chunks"], len(expanded))
+
+                # Shrink both live: chunks leave the client view, nothing is deleted.
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": {"view_radius": 0.5, "view_height": 0.5}})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertTrue(seen[-1][1]["ok"])
+                await admin.wait_for(
+                    lambda it: (it[0] == "json" and it[1].get("type") == "world_update"
+                                and it[1]["world"]["view_radius"] == 0.5
+                                and it[1]["world"]["view_height"] == 0.5))
+                removed, new_chunks, statuses = set(), [], []
+                while True:
+                    kind, data = await user.receive()
+                    if kind == "json" and data.get("type") == "remove":
+                        removed.update(tuple(c) for c in data["chunks"])
+                    elif kind == "chunk":
+                        new_chunks.append(data)
+                    elif kind == "json" and data.get("type") == "status":
+                        statuses.append(data)
+                        if removed and statuses[-1]["pending"] == 0:
+                            break
+                self.assertEqual(removed, reduced - {(0, 0, 0)})
                 self.assertEqual(new_chunks, [])
                 self.assertEqual(len(gen.calls), len(expanded))
                 self.assertEqual(service.store.stats()["chunks"], len(expanded))
@@ -565,6 +602,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
                 meta = read_world_meta(cfg.db_path)
                 self.assertEqual(meta["settings"]["view_radius"], 0.5)
+                self.assertEqual(meta["settings"]["view_height"], 0.5)
                 self.assertEqual(meta["settings"]["memory_chunks"], 2)
                 self.assertEqual(meta["settings"]["lnh_chunks"], 2)
                 await admin.close()
@@ -645,7 +683,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     "preset": "islands", "field": "terrain", "mode": "wfc",
                     "seed": 99, "solidity": 0.4, "attempts": 2,
                     "csg_preset": "garden",
-                    "view_radius": 0, "memory_chunks": 7, "lnh_chunks": 3,
+                    "view_radius": 0, "view_height": 0,
+                    "memory_chunks": 7, "lnh_chunks": 3,
                 }
                 await admin.send({"type": "admin", "action": "set_settings",
                                   "settings": new_settings})
@@ -778,7 +817,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 "preset": "islands", "field": "terrain", "mode": "wfc",
                 "seed": 99, "solidity": 0.4, "attempts": 2,
                 "csg_preset": "garden",
-                "view_radius": 0, "memory_chunks": 7, "lnh_chunks": 3,
+                "view_radius": 0, "view_height": 0,
+                "memory_chunks": 7, "lnh_chunks": 3,
             }
             gen1 = FakeGenerator()
             async with run_server(cfg, gen1) as (_http, ws_url, _app):

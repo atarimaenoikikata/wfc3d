@@ -132,7 +132,7 @@ function setup() {
 const WELCOME = JSON.stringify({
   type: 'welcome', protocol: 1,
   world: { preset: 'caves', field: 'caverns', seed: 7, solidity: 0.3, attempts: 4,
-           view_radius: 1, chunk_size: 16 },
+           view_radius: 1, view_height: 1, chunk_size: 16 },
   palette: [[0, 0, 0], [1, 2, 3]],
   env: { sky: [0.1, 0.2, 0.3], fogNear: 70, fogFar: 240, drawDistance: 7 },
 });
@@ -512,7 +512,7 @@ check('world_update applies live settings without clearing the view', () => {
   controller.start('adminpw'); ws().open(); ws().receive(adminWelcome);
   ws().receive(makeFrame(0, 1, 0));
   assert.strictEqual(viewers[0].chunks.size, 1);
-  const world = Object.assign(JSON.parse(WELCOME).world, { view_radius: 1.5 });
+  const world = Object.assign(JSON.parse(WELCOME).world, { view_radius: 1.5, view_height: 2 });
   const env = Object.assign({}, JSON.parse(WELCOME).env, { drawDistance: 4 });
   ws().receive(JSON.stringify({ type: 'admin_result', action: 'set_settings',
     ok: true, message: 'Settings applied without resetting the world.' }));

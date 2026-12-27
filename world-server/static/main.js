@@ -152,12 +152,15 @@
       worldTitle.textContent = format + ' · ' + world.preset + ' / ' +
         world.field + ' · ' + mode;
       const radius = Number(world.view_radius);
+      const height = Number(world.view_height);
       worldSub.textContent = (usesWfc
         ? 'seed ' + world.seed
         : 'csg ' + (world.csg_preset || WFCApp.defaultCsgPreset(mode, format)) +
           ' · seed ' + world.seed) +
         ' · view radius ' +
         (Number.isFinite(radius) ? radius : world.view_radius) +
+        ' · view height ' +
+        (Number.isFinite(height) ? height : world.view_height) +
         ' · chunk ' + world.chunk_size + '³ voxels' +
         (mode !== 'wfc' ? ' · LNH ' + mode : '') +
         (world.ephemeral ? ' · ephemeral (RAM only)' : '');
@@ -187,6 +190,7 @@
       if (!world) return;
       currentWorld = world;
       setVal('admin-view-radius', world.view_radius);
+      setVal('admin-view-height', world.view_height);
       setVal('admin-memory', world.memory_chunks);
       setVal('admin-lnh', world.lnh_chunks);
       // Keep the generation modal synced with welcome/world_update unless the
@@ -451,6 +455,7 @@
     const num = (id) => Number($(id).value);
     return {
       view_radius: num('admin-view-radius'),
+      view_height: num('admin-view-height'),
       memory_chunks: num('admin-memory'),
       lnh_chunks: num('admin-lnh'),
     };

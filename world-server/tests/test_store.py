@@ -99,8 +99,10 @@ class StoreTests(unittest.TestCase):
             Config(password="user", mode="pruned", csg_preset="garden")
         with self.assertRaises(ValueError):
             Config(password="user", mode="primitives", csg_preset="lattice")
-        new = apply_patch(cfg, {"seed": 5, "preset": "islands", "view_radius": 1.5})
-        self.assertEqual((new.seed, new.preset, new.view_radius), (5, "islands", 1.5))
+        new = apply_patch(cfg, {"seed": 5, "preset": "islands",
+                                "view_radius": 1.5, "view_height": 0.5})
+        self.assertEqual((new.seed, new.preset, new.view_radius, new.view_height),
+                         (5, "islands", 1.5, 0.5))
         self.assertEqual((new.password, new.admin_password), ("user", "admin"))
         for bad in ({"field": "nope"}, {"preset": "nope"}, {"mode": "nope"},
                     {"mode": 1}, {"csg_preset": "nope"}, {"csg_preset": 1},
@@ -108,11 +110,13 @@ class StoreTests(unittest.TestCase):
                     {"seed": True}, {"solidity": 2}, {"attempts": 0},
                     {"view_radius": 13}, {"view_radius": -0.1},
                     {"view_radius": True}, {"view_radius": float("nan")},
+                    {"view_height": 13}, {"view_height": -0.1},
+                    {"view_height": True}, {"view_height": float("nan")},
                     {"memory_chunks": 0}, {"nope": 1}):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 apply_patch(cfg, bad)
-        big_view = apply_patch(cfg, {"view_radius": 12})
-        self.assertEqual(big_view.view_radius, 12.0)
+        big_view = apply_patch(cfg, {"view_radius": 12, "view_height": 12})
+        self.assertEqual((big_view.view_radius, big_view.view_height), (12.0, 12.0))
         new_mode = apply_patch(cfg, {"mode": "primitives"})
         self.assertEqual(new_mode.mode, "primitives")
         self.assertEqual(new_mode.world_identity()["mode"], "primitives")
@@ -179,7 +183,8 @@ class StoreTests(unittest.TestCase):
             new_settings = {"format": "chunks", "preset": "islands",
                             "field": "terrain", "mode": "wfc", "seed": 2,
                             "solidity": 0.4, "attempts": 2, "csg_preset": "garden",
-                            "view_radius": 0, "memory_chunks": 7, "lnh_chunks": 3}
+                            "view_radius": 0, "view_height": 0,
+                            "memory_chunks": 7, "lnh_chunks": 3}
             store.reset({"preset": "islands", "field": "terrain", "seed": 2,
                          "field_args": {"solidity": 0.4}, "attempts": 2},
                         settings=new_settings)
@@ -295,7 +300,7 @@ class StoreTests(unittest.TestCase):
     def test_resolve_world_settings_format(self):
         empty_cli = {k: None for k in
                      ("format", "preset", "field", "mode", "seed", "solidity",
-                      "attempts", "csg_preset", "view_radius",
+                      "attempts", "csg_preset", "view_radius", "view_height",
                       "memory_chunks", "lnh_chunks")}
         fresh = resolve_world_settings(empty_cli, None)
         self.assertEqual(fresh["format"], "chunks")
@@ -351,8 +356,8 @@ class StoreTests(unittest.TestCase):
             path = Path(td) / "w.sqlite3"
             cfg = Config(password="u", admin_password="a", preset="arches",
                          field="uniform", seed=7, solidity=0.45, attempts=2,
-                         view_radius=3, memory_chunks=11, lnh_chunks=5,
-                         db_path=path)
+                         view_radius=3, view_height=2, memory_chunks=11,
+                         lnh_chunks=5, db_path=path)
             store = ChunkStore(path, cfg.world_identity(),
                                settings=cfg.persisted_settings())
             store.put_tiles((0, 0, 0), bytes([3]) * 512)
@@ -360,15 +365,17 @@ class StoreTests(unittest.TestCase):
             meta = read_world_meta(path)
             empty_cli = {k: None for k in
                          ("preset", "field", "mode", "seed", "solidity",
-                          "attempts", "csg_preset", "view_radius",
+                          "attempts", "csg_preset", "view_radius", "view_height",
                           "memory_chunks", "lnh_chunks")}
             # A restart without world flags resumes the stored admin settings.
             resolved = resolve_world_settings(empty_cli, meta)
             self.assertEqual(resolved, cfg.persisted_settings())
             # Runtime limits can be overridden while resuming the same world.
             resolved = resolve_world_settings(
-                {**empty_cli, "view_radius": 0, "memory_chunks": 4}, meta)
+                {**empty_cli, "view_radius": 0, "view_height": 4,
+                 "memory_chunks": 4}, meta)
             self.assertEqual(resolved["view_radius"], 0)
+            self.assertEqual(resolved["view_height"], 4)
             self.assertEqual(resolved["memory_chunks"], 4)
             self.assertEqual(resolved["preset"], "arches")
             # Matching generation flags are accepted; mismatching ones are not.
@@ -413,40 +420,54 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.stats()["chunks"], 0)
         store.close()
 
-    def test_fractional_cylindrical_view_radius(self):
-        self.assertEqual(len(chunks_in_view((0, 0, 0), 0)), 1)
-        self.assertEqual(len(chunks_in_view((0, 0, 0), 1)), 15)
-        self.assertEqual(len(chunks_in_view((0, 0, 0), 1.5)), 27)
-        self.assertEqual(len(chunks_in_view((0, 0, 0), 1.75)), 27)
-        self.assertEqual(len(chunks_in_view((0, 0, 0), 2)), 65)
-        self.assertEqual(len(chunks_in_view((0, 0, 0), 5)), 891)
-        coords = chunks_in_view((3, -2, 5), 1.5)
+    def test_fractional_cylindrical_view_radius_and_height(self):
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 0, 0)), 1)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 1, 1)), 15)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 1.5, 1.5)), 27)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 1.75, 1.75)), 27)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 2, 2)), 65)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 5, 5)), 891)
+        # Radius controls only the XZ disk; height controls only dy.
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 1, 0)), 5)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 0, 2)), 5)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 2, 1)), 39)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 1, 2)), 25)
+        coords = chunks_in_view((3, -2, 5), 1.5, 1.5)
         self.assertEqual(coords[0], (3, -2, 5))
         self.assertEqual(set(coords), {
             (3 + dx, -2 + dy, 5 + dz)
             for dx in range(-1, 2) for dy in range(-1, 2) for dz in range(-1, 2)
             if dx * dx + dz * dz <= 1.5 * 1.5 and abs(dy) <= 1.5
         })
-        # Vertical neighbours are included even when the 3D distance exceeds
-        # the radius (these are the "ground chunks" the sphere excluded).
-        self.assertIn((1, -1, 0), set(chunks_in_view((0, 0, 0), 1)))
-        self.assertIn((0, -1, 1), set(chunks_in_view((0, 0, 0), 1)))
-        self.assertIn((0, 0, 0), set(chunks_in_view((0, 0, 0), 1)))
-        self.assertNotIn((1, 0, 1), set(chunks_in_view((0, 0, 0), 1)))
-        self.assertNotIn((0, -2, 0), set(chunks_in_view((0, 0, 0), 1)))
-        with self.assertRaises(ValueError):
-            chunks_in_view((0, 0, 0), -1)
+        # Radius 1, height 1 includes vertical neighbours outside the old
+        # sphere; height 0 limits the view to the horizontal layer.
+        self.assertIn((1, -1, 0), set(chunks_in_view((0, 0, 0), 1, 1)))
+        self.assertIn((0, -1, 1), set(chunks_in_view((0, 0, 0), 1, 1)))
+        self.assertNotIn((1, 0, 1), set(chunks_in_view((0, 0, 0), 1, 1)))
+        self.assertNotIn((0, -2, 0), set(chunks_in_view((0, 0, 0), 1, 1)))
+        self.assertNotIn((0, -1, 0), set(chunks_in_view((0, 0, 0), 1, 0)))
+        self.assertIn((1, 0, 0), set(chunks_in_view((0, 0, 0), 1, 0)))
+        self.assertIn((0, -2, 0), set(chunks_in_view((0, 0, 0), 0, 2)))
+        self.assertNotIn((1, 0, 0), set(chunks_in_view((0, 0, 0), 0, 2)))
+        for bad in (-1, float("nan")):
+            with self.assertRaises(ValueError):
+                chunks_in_view((0, 0, 0), bad, 1)
+            with self.assertRaises(ValueError):
+                chunks_in_view((0, 0, 0), 1, bad)
 
-    def test_view_env_expands_with_radius(self):
+    def test_view_env_expands_with_radius_and_height(self):
         from world_server.hub import WorldHub
         base = {"drawDistance": 9, "fogFar": 72.0, "voxelScale": 0.5}
-        same = WorldHub._env_for_view(base, 3)
+        same = WorldHub._env_for_view(base, 3, 3)
         self.assertEqual(same["drawDistance"], 9)
         self.assertEqual(same["fogFar"], 72.0)
-        far = WorldHub._env_for_view(base, 10)
-        need = 2.0 ** 0.5 * 10 + 2.0
+        far = WorldHub._env_for_view(base, 10, 4)
+        need = (2.0 * 10 ** 2 + 4 ** 2) ** 0.5 + 2.0
         self.assertAlmostEqual(far["drawDistance"], need)
         self.assertAlmostEqual(far["fogFar"], need * 16.0 * 0.5)
+        tall = WorldHub._env_for_view(base, 3, 10)
+        tall_need = (2.0 * 3 ** 2 + 10 ** 2) ** 0.5 + 2.0
+        self.assertAlmostEqual(tall["drawDistance"], tall_need)
         self.assertEqual(base["drawDistance"], 9)
         self.assertEqual(base["fogFar"], 72.0)
 

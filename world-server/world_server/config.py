@@ -16,6 +16,7 @@ WORLD_MODES = ("wfc", "hybrid", "primitives", "pruned")
 WORLD_FORMATS = ("chunks", "morton")
 MORTON_WORLD_VERSION = 1
 MAX_VIEW_RADIUS = 12.0
+MAX_VIEW_HEIGHT = 12.0
 WORLD_DEFAULTS = {
     "format": "chunks",
     "preset": "caves",
@@ -26,6 +27,7 @@ WORLD_DEFAULTS = {
     "attempts": 4,
     "csg_preset": "garden",
     "view_radius": 5.0,
+    "view_height": 5.0,
     "memory_chunks": 2000,
     "lnh_chunks": 2000,
 }
@@ -35,7 +37,7 @@ GENERATION_KEYS = ("format", "preset", "field", "mode", "seed", "solidity",
 # changes so old cached layer-mode chunks are not reused; WFC/hybrid identities
 # stay byte-compatible with existing databases.
 CSG_GEOMETRY_VERSION = 4
-RUNTIME_KEYS = ("view_radius", "memory_chunks", "lnh_chunks")
+RUNTIME_KEYS = ("view_radius", "view_height", "memory_chunks", "lnh_chunks")
 WORLD_KEYS = GENERATION_KEYS + RUNTIME_KEYS
 
 # Fallback copies of the tiny wfc3d.morton contract.  They are only used when
@@ -197,7 +199,7 @@ def resolve_world_settings(cli: dict, db_meta: dict | None) -> dict:
 
     * No DB yet: built-in defaults + CLI flags.
     * DB exists, no generation flags on the CLI: resume the DB world settings,
-      with optional runtime-limit overrides (view radius / RAM / LNH).
+      with optional runtime-limit overrides (view radius/height / RAM / LNH).
     * DB exists and generation flags are given: they must describe the same
       world as the DB (otherwise the DB must be wiped with --reset-db).
     """
@@ -270,6 +272,7 @@ class Config:
 
     # View and storage limits.
     view_radius: float = 5.0
+    view_height: float = 5.0
     memory_chunks: int = 2000
     lnh_chunks: int = 2000
     ephemeral: bool = False
@@ -290,6 +293,7 @@ class Config:
         self.solidity = float(self.solidity)
         self.attempts = int(self.attempts)
         self.view_radius = float(self.view_radius)
+        self.view_height = float(self.view_height)
         self.memory_chunks = int(self.memory_chunks)
         self.lnh_chunks = int(self.lnh_chunks)
         self.db_path = Path(self.db_path)
@@ -315,6 +319,10 @@ class Config:
                 or self.view_radius < 0 or self.view_radius > MAX_VIEW_RADIUS):
             raise ValueError(
                 f"view_radius must be a number between 0 and {MAX_VIEW_RADIUS:g}")
+        if (not math.isfinite(self.view_height)
+                or self.view_height < 0 or self.view_height > MAX_VIEW_HEIGHT):
+            raise ValueError(
+                f"view_height must be a number between 0 and {MAX_VIEW_HEIGHT:g}")
         if self.memory_chunks < 1:
             raise ValueError("memory_chunks must be at least 1")
         if self.lnh_chunks < 1:
@@ -346,6 +354,7 @@ class Config:
             "attempts": self.attempts,
             "csg_preset": self.csg_preset,
             "view_radius": self.view_radius,
+            "view_height": self.view_height,
             "memory_chunks": self.memory_chunks,
             "lnh_chunks": self.lnh_chunks,
             "ephemeral": self.ephemeral,

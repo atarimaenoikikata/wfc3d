@@ -139,9 +139,11 @@ def parse_args(argv=None):
                          "hills|caverns, morton csg uses garden|spires "
                          "(default: stored world, else the mode's first preset)")
     ap.add_argument("--view-radius", type=float, default=None,
-                    help="cylindrical chunk radius around each camera (0..12): "
-                         "horizontal radius and vertical half-height; fractional "
-                         "values allowed (default: stored, else 5 = 891 chunks)")
+                    help="horizontal (XZ) chunk radius around each camera (0..12); "
+                         "fractional values allowed (default: stored, else 5)")
+    ap.add_argument("--view-height", type=float, default=None,
+                    help="vertical (Y) chunk half-height around each camera (0..12); "
+                         "fractional values allowed (default: stored, else 5)")
     ap.add_argument("--memory-chunks", type=int, default=None,
                     help="hot chunk payloads kept in server RAM (default: stored, else 2000)")
     ap.add_argument("--lnh-chunks", type=int, default=None,
@@ -183,7 +185,7 @@ def main(argv=None) -> int:
             "preset": args.preset, "field": args.field, "mode": args.mode,
             "seed": args.seed, "solidity": args.solidity,
             "attempts": args.attempts, "csg_preset": args.csg_preset,
-            "view_radius": args.view_radius,
+            "view_radius": args.view_radius, "view_height": args.view_height,
             "memory_chunks": args.memory_chunks, "lnh_chunks": args.lnh_chunks,
         }, db_meta)
     except ValueError as exc:
@@ -191,11 +193,11 @@ def main(argv=None) -> int:
         return 1
     if db_meta is not None:
         log.info("resuming stored world settings: format=%s %s/%s mode=%s seed=%s "
-                 "solidity=%s attempts=%s radius=%s memory=%s lnh=%s",
+                 "solidity=%s attempts=%s radius=%s height=%s memory=%s lnh=%s",
                  world["format"], world["preset"],
                  world["field"], world["mode"], world["seed"], world["solidity"],
-                 world["attempts"], world["view_radius"], world["memory_chunks"],
-                 world["lnh_chunks"])
+                 world["attempts"], world["view_radius"], world["view_height"],
+                 world["memory_chunks"], world["lnh_chunks"])
     config = Config(
         host=args.host, port=args.port, password=_read_password(args),
         admin_password=admin_password,
@@ -204,7 +206,8 @@ def main(argv=None) -> int:
         preset=world["preset"], field=world["field"], mode=world["mode"],
         seed=world["seed"], solidity=world["solidity"], attempts=world["attempts"],
         csg_preset=world["csg_preset"],
-        view_radius=world["view_radius"], memory_chunks=world["memory_chunks"],
+        view_radius=world["view_radius"], view_height=world["view_height"],
+        memory_chunks=world["memory_chunks"],
         lnh_chunks=world["lnh_chunks"], ephemeral=args.ephemeral,
         db_path=db_path,
         kernel_dir=Path(args.kernel_dir), device=args.device,

@@ -8,13 +8,13 @@ from wfc3d import density as dn
 from wfc3d import samples
 
 from .config import (
-    MAX_VIEW_RADIUS, WORLD_FORMATS, Config, csg_presets_for_mode_format,
-    default_csg_preset_for, modes_for_format,
+    MAX_VIEW_HEIGHT, MAX_VIEW_RADIUS, WORLD_FORMATS, Config,
+    csg_presets_for_mode_format, default_csg_preset_for, modes_for_format,
 )
 
 EDITABLE = (
     "format", "preset", "field", "mode", "seed", "solidity", "attempts",
-    "csg_preset", "view_radius", "memory_chunks", "lnh_chunks",
+    "csg_preset", "view_radius", "view_height", "memory_chunks", "lnh_chunks",
 )
 
 
@@ -94,11 +94,11 @@ def apply_patch(config: Config, patch) -> Config:
             if not _is_int(value) or not (1 <= value <= 32):
                 raise ValueError("attempts must be an integer in [1, 32]")
             updates[key] = value
-        elif key == "view_radius":
-            if not _is_number(value) or not (
-                    0.0 <= float(value) <= MAX_VIEW_RADIUS):
+        elif key in ("view_radius", "view_height"):
+            maximum = MAX_VIEW_RADIUS if key == "view_radius" else MAX_VIEW_HEIGHT
+            if not _is_number(value) or not (0.0 <= float(value) <= maximum):
                 raise ValueError(
-                    f"view_radius must be a number in [0, {MAX_VIEW_RADIUS:g}]")
+                    f"{key} must be a number in [0, {maximum:g}]")
             updates[key] = float(value)
         elif key in ("memory_chunks", "lnh_chunks"):
             if not _is_int(value) or not (1 <= value <= 10_000_000):
