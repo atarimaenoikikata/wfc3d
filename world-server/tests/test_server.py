@@ -57,6 +57,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                         self.assertIn('src="static/main.js"', text)
                         self.assertIn('id="copy-location"', text)
                         self.assertIn('id="goto-location"', text)
+                        self.assertIn('id="horizontal-move"', text)
                         self.assertIn('id="goto-modal"', text)
                         # Location buttons live in the normal viewport panel,
                         # not inside the admin-only panel.

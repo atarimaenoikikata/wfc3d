@@ -38,12 +38,16 @@ html, body {
   text-align: center;
 }
 .warn { color: var(--warn); margin-top: 4px; font-size: 11px; }
-.location-actions { display: flex; gap: 6px; margin-top: 8px; }
+.location-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .location-actions button {
   padding: 5px 8px; border-radius: 5px; border: 1px solid #3b6a8c;
   background: #17324a; color: #dff2ff; font: inherit; font-size: 11px; cursor: pointer;
 }
 .location-actions button:hover:not(:disabled) { background: #1d4160; }
+.location-actions button[aria-pressed="true"] {
+  background: #1f4d3a; border-color: #4f9a6d; color: #e5ffe9;
+}
+.location-actions button[aria-pressed="true"]:hover:not(:disabled) { background: #276147; }
 .location-actions button:disabled { opacity: 0.5; cursor: default; }
 .badge {
   font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border);

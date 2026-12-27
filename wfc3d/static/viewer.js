@@ -194,6 +194,7 @@ const WFC = (() => {
     opts.drawDistance = num(opts.drawDistance, 8);
     opts.height = num(opts.height, 520);
     const pointerLockEnabled = opts.pointerLock === true;
+    let horizontalMove = opts.horizontalMove === true;
 
     const canvas = document.createElement('canvas');
     canvas.tabIndex = 0;
@@ -568,7 +569,11 @@ const WFC = (() => {
 
     function stepCamera(dt) {
       let speed = cam.speed * (keys.has('shift') ? 3 : 1) * dt;
-      const forward = forwardVec();
+      // Horizontal lock: W/S follow the camera's yaw in the XZ plane and A/D
+      // strafe across it, keeping eye.y unchanged (Q/E still move vertically).
+      const forward = horizontalMove
+        ? [Math.cos(yaw), 0, Math.sin(yaw)]
+        : forwardVec();
       const right = norm(cross(forward, [0, 1, 0]));
       let moved = false;
       const move = (v, k) => { if (!k) return; eye[0] += v[0] * k; eye[1] += v[1] * k; eye[2] += v[2] * k; moved = true; };
@@ -760,6 +765,11 @@ const WFC = (() => {
         return true;
       },
       eye: () => eye.slice(),
+      setHorizontalMove(enabled) {
+        horizontalMove = enabled === true;
+        dirtyView = true;
+        return horizontalMove;
+      },
       setEnvironment(env) {
         if (!env) return;
         if (Array.isArray(env.sky) && env.sky.length === 3) opts.sky = env.sky;

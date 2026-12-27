@@ -318,7 +318,10 @@ start fresh from the CLI flags/defaults, or use another `--db`.
   position and view rotation on the clipboard as JSON
   (`{"eye":[x,y,z],"forward":[fx,fy,fz]}`); Go opens an input to paste such a
   location and teleports the camera there, immediately updating the server-side
-  view and look direction.
+  view and look direction.  Next to them, the **WASD: camera-relative /
+  WASD: horizontal** toggle (available to every user) locks WASD movement to
+  the horizontal XZ plane at a constant Y when enabled; Q/E still move
+  vertically.
 - **Per-user views.**  A camera message describes a chunk; the server keeps
   a vertical cylinder around it: chunks within horizontal (X/Z) Euclidean
   distance `view-radius` and vertical (Y) offset `view-radius` (so the

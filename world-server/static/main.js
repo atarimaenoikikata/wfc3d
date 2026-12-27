@@ -28,6 +28,7 @@
   const toastEl = $('toast');
   const copyLocationBtn = $('copy-location');
   const gotoLocationBtn = $('goto-location');
+  const horizontalMoveBtn = $('horizontal-move');
   const gotoModal = $('goto-modal');
   const gotoForm = $('goto-form');
   const gotoInput = $('goto-input');
@@ -70,6 +71,17 @@
   let toastTimer = 0;
   let currentWorld = null;
   let pendingAdminSource = null;
+  let horizontalMove = false;
+
+  function renderHorizontalMove() {
+    if (!horizontalMoveBtn) return;
+    horizontalMoveBtn.setAttribute('aria-pressed', horizontalMove ? 'true' : 'false');
+    horizontalMoveBtn.textContent = horizontalMove ? 'WASD: horizontal' : 'WASD: camera-relative';
+    horizontalMoveBtn.title = horizontalMove
+      ? 'WASD moves horizontally with constant Y (Q/E still move up/down). Click to return to camera-relative movement.'
+      : 'WASD moves relative to the camera. Click to lock WASD to the horizontal XZ plane (constant Y).';
+  }
+  renderHorizontalMove();
 
   function fitView() {
     const h = window.innerHeight + 'px';
@@ -125,6 +137,9 @@
       const online = state === 'online';
       copyLocationBtn.disabled = !online;
       gotoLocationBtn.disabled = !online;
+      if (horizontalMoveBtn) horizontalMoveBtn.disabled = !online;
+      if (online && viewer && typeof viewer.setHorizontalMove === 'function')
+        viewer.setHorizontalMove(horizontalMove);
       if (!online) closeGotoModal();
       if (state === 'online') disconnectBtn.classList.remove('hidden');
       else if (state === 'offline') disconnectBtn.classList.add('hidden');
@@ -258,7 +273,8 @@
     ui,
     viewerFactory(palette, env) {
       viewer = WFC.createViewer(viewEl,
-        Object.assign({ palette, height: window.innerHeight, pointerLock: true }, env || {}));
+        Object.assign({ palette, height: window.innerHeight, pointerLock: true,
+          horizontalMove }, env || {}));
       return viewer;
     },
     initialEye: loadEye,
@@ -467,6 +483,14 @@
     }
   });
   gotoLocationBtn.addEventListener('click', openGotoModal);
+  if (horizontalMoveBtn) {
+    horizontalMoveBtn.addEventListener('click', () => {
+      horizontalMove = !horizontalMove;
+      renderHorizontalMove();
+      if (viewer && typeof viewer.setHorizontalMove === 'function')
+        viewer.setHorizontalMove(horizontalMove);
+    });
+  }
   gotoCancelBtn.addEventListener('click', closeGotoModal);
   gotoModal.addEventListener('click', (ev) => {
     if (ev.target === gotoModal) closeGotoModal();

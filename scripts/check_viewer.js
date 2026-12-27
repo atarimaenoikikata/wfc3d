@@ -114,11 +114,27 @@ global.document = {
 // ------------------------------------------------------------------- driver
 const WFC = require(path.join(__dirname, '..', 'wfc3d', 'static', 'viewer.js'));
 
+let simNow = performance.now();
 function pump(n = 1, dt = 16) {
   for (let i = 0; i < n; i++) {
+    simNow += dt;
     const q = rafQueue; rafQueue = [];
-    for (const cb of q) cb(performance.now() + i * dt);
+    for (const cb of q) cb(simNow);
   }
+}
+
+function keyEvent(type, key) {
+  const ev = {
+    key, ctrlKey: false, metaKey: false, altKey: false,
+    preventDefault() {}, stopImmediatePropagation() {},
+  };
+  for (const fn of global.window.__listeners[type + ':capture'] || []) fn(ev);
+}
+function holdKey(v, key, frames = 6) {
+  v.canvas.focus();
+  keyEvent('keydown', key);
+  pump(frames, 50);
+  keyEvent('keyup', key);
 }
 
 function solidChunk(fill = 1) {
@@ -182,6 +198,26 @@ check('setForward restores view rotation and rejects invalid vectors', () => {
   assert.strictEqual(v.setForward([1, 2]), false);
   assert.strictEqual(v.setForward(null), false);
   assert(Math.abs(v.forward()[2] - 1) < 1e-9, 'invalid vector changed rotation');
+  v.dispose();
+});
+
+// 3c. horizontal WASD lock keeps Y constant while looking straight down
+check('horizontal WASD lock moves in XZ without changing Y', () => {
+  const v = WFC.createViewer(makeContainer(), { height: 400 });
+  v.setForward([0, -1, 0]);
+  v.setEye([0, 40, 0]);
+  holdKey(v, 'w');
+  const free = v.eye();
+  assert(free[1] < 40, 'camera-relative W should move down while looking down');
+  v.setEye([0, 40, 0]);
+  assert.strictEqual(v.setHorizontalMove(true), true);
+  holdKey(v, 'w');
+  const flat = v.eye();
+  assert.strictEqual(flat[1], 40, 'horizontal W changed Y: ' + flat.join(','));
+  assert(Math.hypot(flat[0], flat[2]) > 1, 'horizontal W did not move in XZ: ' + flat.join(','));
+  v.setEye([0, 40, 0]);
+  holdKey(v, 'e');
+  assert(v.eye()[1] > 40, 'E must still move up while WASD is horizontal');
   v.dispose();
 });
 
