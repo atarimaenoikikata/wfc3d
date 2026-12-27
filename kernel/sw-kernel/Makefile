@@ -12,7 +12,7 @@ include $(SW_KERNEL_LIB_DIR)/default.mk
 
 ifeq ($(PROFILE),full)
 PROFILE_DEFS = -DMOD_WFC -DMOD_CANOPY -DMOD_LAYERS -DMOD_EMIT_WFC \
-               -DMOD_EMIT_CANOPY -DMOD_PRIMITIVES -DMOD_PRUNE
+               -DMOD_EMIT_CANOPY -DMOD_PRIMITIVES -DMOD_PRUNE -DMOD_MORTON
 else ifeq ($(PROFILE),wfc)
 PROFILE_DEFS = -DMOD_WFC
 else ifeq ($(PROFILE),wfc_canopy)
@@ -28,6 +28,8 @@ else ifeq ($(PROFILE),pruned)
 PROFILE_DEFS = -DMOD_LAYERS -DMOD_PRIMITIVES -DMOD_PRUNE
 else ifeq ($(PROFILE),layers)
 PROFILE_DEFS = -DMOD_LAYERS
+else ifeq ($(PROFILE),morton)
+PROFILE_DEFS = -DMOD_LAYERS -DMOD_MORTON
 else
 $(error unknown PROFILE '$(PROFILE)')
 endif

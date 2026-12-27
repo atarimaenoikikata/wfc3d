@@ -47,6 +47,23 @@
       coral: 'coral — branching chalk coral + cut heads',
       ruins: 'ruins — eroded wall panels, columns + beams',
     },
+    fields: {
+      hills: 'hills — rolling Morton hills',
+      caverns: 'caverns — Morton cave network',
+    },
+    csg: {
+      garden: 'garden — Morton CSG garden',
+      spires: 'spires — Morton CSG spires',
+    },
+  };
+
+  const MODE_LABELS = {
+    wfc: 'wfc — standard WFC + canopy',
+    hybrid: 'hybrid — WFC + canopy via LNH CSG',
+    primitives: 'primitives — LNH only (no WFC)',
+    pruned: 'pruned — carved candidate scaffold + LNH BFS pruning',
+    fields: 'fields — Morton fields world',
+    csg: 'csg — Morton CSG world',
   };
 
   let viewer = null;
@@ -65,8 +82,11 @@
   if (location.protocol !== 'https:') tlsWarning.classList.remove('hidden');
 
   function eyeKey(world) {
-    return 'wfc-eye:' + [world.preset, world.field, world.mode || 'wfc',
-      world.seed, world.solidity, world.attempts].join('|');
+    const format = world.format || 'chunks';
+    const mode = world.mode || (format === 'morton' ? 'fields' : 'wfc');
+    return 'wfc-eye:' + [format, world.preset, world.field, mode,
+      world.csg_preset || '', world.seed, world.solidity,
+      world.attempts].join('|');
   }
   function loadEye(world) {
     try {
@@ -111,13 +131,15 @@
     },
     setWorld(world) {
       currentWorld = world;
-      const mode = world.mode || 'wfc';
-      const usesWfc = WFCApp.modeUsesWfc(mode);
-      worldTitle.textContent = world.preset + ' / ' + world.field + ' · ' + mode;
+      const format = world.format || 'chunks';
+      const mode = world.mode || (format === 'morton' ? 'fields' : 'wfc');
+      const usesWfc = WFCApp.modeUsesWfc(mode, format);
+      worldTitle.textContent = format + ' · ' + world.preset + ' / ' +
+        world.field + ' · ' + mode;
       const radius = Number(world.view_radius);
       worldSub.textContent = (usesWfc
         ? 'seed ' + world.seed
-        : 'csg ' + (world.csg_preset || WFCApp.defaultCsgPreset(mode)) +
+        : 'csg ' + (world.csg_preset || WFCApp.defaultCsgPreset(mode, format)) +
           ' · seed ' + world.seed) +
         ' · view radius ' +
         (Number.isFinite(radius) ? radius : world.view_radius) +
@@ -256,10 +278,27 @@
   function setVal(id, v) {
     if (v !== undefined && v !== null) $(id).value = String(v);
   }
-  function fillCsgPresets(mode, selected) {
+  function fillModeOptions(format, selected) {
+    const sel = $('admin-mode');
+    if (!sel) return;
+    const names = WFCApp.modesForFormat(format);
+    sel.innerHTML = '';
+    for (const name of names) {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = MODE_LABELS[name] || name;
+      sel.appendChild(opt);
+    }
+    if (names.length) {
+      const want = names.includes(selected) ? selected : names[0];
+      sel.value = want;
+    }
+  }
+  function fillCsgPresets(mode, selected, format) {
     const sel = $('admin-csg-preset');
     if (!sel) return;
-    const names = WFCApp.csgPresetsForMode(mode);
+    const fmt = format || $('admin-format').value || 'chunks';
+    const names = WFCApp.csgPresetsForMode(mode, fmt);
     const labels = CSG_PRESET_LABELS[mode] || {};
     sel.innerHTML = '';
     for (const name of names) {
@@ -270,30 +309,37 @@
     }
     if (names.length) {
       const want = names.includes(selected) ? selected
-        : WFCApp.defaultCsgPreset(mode);
+        : WFCApp.defaultCsgPreset(mode, fmt);
       sel.value = want;
     }
   }
   function populateGenForm(world) {
     if (!world) return;
+    const format = world.format || 'chunks';
+    setVal('admin-format', format);
     setVal('admin-preset', world.preset);
     setVal('admin-field', world.field);
-    const mode = world.mode || 'wfc';
-    setVal('admin-mode', mode);
-    fillCsgPresets(mode, world.csg_preset);
+    const mode = world.mode || (format === 'morton' ? 'fields' : 'wfc');
+    fillModeOptions(format, mode);
+    fillCsgPresets($('admin-mode').value, world.csg_preset, format);
     setVal('admin-seed', world.seed);
     setVal('admin-solidity', world.solidity);
     setVal('admin-attempts', world.attempts);
     syncGenModeFields();
   }
   function syncGenModeFields() {
+    const format = $('admin-format').value || 'chunks';
     const mode = $('admin-mode').value;
-    const showWfc = WFCApp.modeUsesWfc(mode);
-    const showCsg = WFCApp.modeUsesCsgPreset(mode);
-    if (showCsg) fillCsgPresets(mode, $('admin-csg-preset').value);
+    const showWfc = WFCApp.modeUsesWfc(mode, format);
+    const showCsg = WFCApp.modeUsesCsgPreset(mode, format);
+    const showSolidity = showWfc || format === 'morton';
+    if (showCsg) fillCsgPresets(mode, $('admin-csg-preset').value, format);
     for (const el of genForm.querySelectorAll('[data-wfc-only]')) {
-      el.classList.toggle('hidden', !showWfc);
-      if ('disabled' in el) el.disabled = !showWfc;
+      const isSolidity = el.id === 'admin-solidity' ||
+        el.getAttribute('for') === 'admin-solidity';
+      const show = isSolidity ? showSolidity : showWfc;
+      el.classList.toggle('hidden', !show);
+      if ('disabled' in el) el.disabled = !show;
     }
     for (const el of genForm.querySelectorAll('[data-csg-only]')) {
       el.classList.toggle('hidden', !showCsg);
@@ -301,12 +347,22 @@
     }
     const note = $('gen-mode-note');
     if (note) {
-      note.textContent = showWfc
-        ? 'CSG preset applies only to primitives/pruned. WFC modes generate geometry from WFC + canopy.'
-        : (mode === 'pruned'
-          ? 'pruned uses its own CSG presets (lattice/roots/coral/ruins), seed, erosion and LNH BFS pruning; field, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.'
-          : 'primitives uses its own CSG presets (garden/spires/caverns/crystals) and the seed; field, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.');
+      if (format === 'morton') {
+        note.textContent = 'morton builds a global Morton-key LNH world from the seed and solidity. fields uses hills/caverns and csg uses garden/spires (own CSG preset list); field and attempts are hidden and not sent. Preset still selects the palette and atmosphere.';
+      } else if (showWfc) {
+        note.textContent = 'chunks WFC modes generate geometry from WFC + canopy; field, solidity and attempts apply. CSG preset applies only to primitives/pruned. Preset still selects the palette and atmosphere.';
+      } else if (mode === 'pruned') {
+        note.textContent = 'pruned uses its own CSG presets (lattice/roots/coral/ruins), seed, erosion and LNH BFS pruning; field, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
+      } else {
+        note.textContent = 'primitives uses its own CSG presets (garden/spires/caverns/crystals) and the seed; field, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
+      }
     }
+  }
+  function onFormatChange() {
+    const format = $('admin-format').value || 'chunks';
+    fillModeOptions(format, $('admin-mode').value);
+    fillCsgPresets($('admin-mode').value, null, format);
+    syncGenModeFields();
   }
   function gotoModalOpen() {
     return !gotoModal.classList.contains('hidden');
@@ -364,18 +420,16 @@
   }
   function readGenSettings() {
     const num = (id) => Number($(id).value);
+    const format = $('admin-format').value || 'chunks';
     const mode = $('admin-mode').value;
-    const settings = { preset: $('admin-preset').value, mode,
-                       seed: num('admin-seed') };
-    if (WFCApp.modeUsesWfc(mode)) {
-      settings.field = $('admin-field').value;
-      settings.solidity = num('admin-solidity');
-      settings.attempts = num('admin-attempts');
-    }
-    if (WFCApp.modeUsesCsgPreset(mode)) {
-      settings.csg_preset = $('admin-csg-preset').value;
-    }
-    return settings;
+    return WFCApp.genSettingsFor(format, mode, {
+      preset: $('admin-preset').value,
+      field: $('admin-field').value,
+      csg_preset: $('admin-csg-preset').value,
+      seed: num('admin-seed'),
+      solidity: num('admin-solidity'),
+      attempts: num('admin-attempts'),
+    });
   }
   function readLiveSettings() {
     const num = (id) => Number($(id).value);
@@ -430,6 +484,7 @@
   });
   genOpenBtn.addEventListener('click', openGenModal);
   genCancelBtn.addEventListener('click', cancelGenModal);
+  $('admin-format').addEventListener('change', onFormatChange);
   $('admin-mode').addEventListener('change', syncGenModeFields);
   genForm.addEventListener('submit', (ev) => {
     ev.preventDefault();

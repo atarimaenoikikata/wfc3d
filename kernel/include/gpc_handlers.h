@@ -49,4 +49,9 @@ DECLARE_EVENT_HANDLER(kernel_info);
 // Synthetic pruned-mode candidate geometry (lattice/roots/coral/ruins).
 DECLARE_EVENT_HANDLER(layer_emit_pruned);
 
+// Morton-format world generation (structures 2..7, 60-bit Morton keys).
+DECLARE_EVENT_HANDLER(morton_emit_chunk);
+DECLARE_EVENT_HANDLER(morton_extract_chunk);
+DECLARE_EVENT_HANDLER(morton_generate_chunk);
+
 #endif

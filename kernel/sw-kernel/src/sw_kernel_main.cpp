@@ -14,6 +14,9 @@
 #ifdef MOD_LAYERS
 #include "layers.hxx"
 #endif
+#ifdef MOD_MORTON
+#include "morton.hxx"
+#endif
 #ifdef MOD_EMIT_WFC
 #include "emit_wfc.hxx"
 #endif
@@ -54,6 +57,9 @@ static const uint64_t MODULE_MASK =
 #endif
 #ifdef MOD_PRUNE
     WFC3D_MOD_PRUNE |
+#endif
+#ifdef MOD_MORTON
+    WFC3D_MOD_MORTON |
 #endif
     0ull;
 
@@ -498,6 +504,147 @@ void layer_stats() {
 }
 
 #endif
+#ifdef MOD_MORTON
+// Morton-format world generation: emit one chunk into structs 2..5.
+// Request: MAGIC, cx, cy, cz, seed, mode, preset, solidity_q (8 words).
+// Reply: status, base, top, carve, detail (counts 0 on error).
+void morton_emit_chunk() {
+    wire::read(8);
+    if (wire::words[0] != MAGIC) {
+        mq_send(3u);
+        for (int i = 0; i < 4; ++i) mq_send(0u);
+        return;
+    }
+    const int64_t cx = wire::i32(1), cy = wire::i32(2), cz = wire::i32(3);
+    const uint64_t seed = wire::words[4];
+    const uint64_t mode = wire::words[5];
+    const uint64_t preset = wire::words[6];
+    int64_t sq = (int64_t)wire::words[7];
+    if (sq < 0) sq = 0;
+    if (sq > 1000) sq = 1000;
+    const bool mode_ok = (mode == 0 && preset <= 1) ||
+                         (mode == 1 && preset <= 1);
+    if (!morton::valid_chunk(cx, cy, cz) || !mode_ok) {
+        mq_send(3u);
+        for (int i = 0; i < 4; ++i) mq_send(0u);
+        return;
+    }
+    uint32_t counts[4];
+    morton::emit_chunk(cx, cy, cz, seed, (uint32_t)mode, (uint32_t)preset,
+                       sq, counts);
+    mq_send(0u);
+    mq_send(counts[0]);
+    mq_send(counts[1]);
+    mq_send(counts[2]);
+    mq_send(counts[3]);
+}
+
+#endif
+#ifdef MOD_MORTON
+// Stream one Morton-keyed chunk from a layer (512 words = 4096 materials).
+void morton_extract_chunk() {
+    wire::read(5);
+    if (wire::words[0] != MAGIC) {
+        mq_send(3u);
+        mq_send(0u);
+        for (uint32_t w = 0; w < layers::WORDS; ++w) mq_send(0ull);
+        return;
+    }
+    const uint64_t str = wire::words[1];
+    const int64_t cx = wire::i32(2), cy = wire::i32(3), cz = wire::i32(4);
+    if (str < 2 || str > 7 || !morton::valid_chunk(cx, cy, cz)) {
+        mq_send(3u);
+        mq_send(0u);
+        for (uint32_t w = 0; w < layers::WORDS; ++w) mq_send(0ull);
+        return;
+    }
+    uint8_t out[layers::NV];
+    const uint32_t found = morton::extract_chunk(str, cx, cy, cz, out);
+    mq_send(0u);
+    mq_send(found);
+    for (uint32_t w = 0; w < layers::WORDS; ++w) {
+        uint64_t word = 0;
+        for (int b = 0; b < 8; ++b)
+            word |= (uint64_t)out[w * 8 + b] << (8 * b);
+        mq_send(word);
+    }
+}
+
+#endif
+#ifdef MOD_MORTON
+// Full Morton-format chunk: clear layers 2..7, emit, compose via CSG, extract.
+// Request: MAGIC, cx, cy, cz, seed, mode, preset, solidity_q (8 words).
+// Reply: status, emit_total, final_count, csg_cycles + 512 packed words.
+void morton_generate_chunk() {
+    wire::read(8);
+    bool bad = false;
+    int64_t cx = 0, cy = 0, cz = 0;
+    uint64_t seed = 0;
+    uint64_t mode = 0, preset = 0;
+    int64_t sq = 300;
+    if (wire::words[0] != MAGIC) {
+        bad = true;
+    } else {
+        cx = wire::i32(1);
+        cy = wire::i32(2);
+        cz = wire::i32(3);
+        seed = wire::words[4];
+        mode = wire::words[5];
+        preset = wire::words[6];
+        sq = (int64_t)wire::words[7];
+        if (sq < 0) sq = 0;
+        if (sq > 1000) sq = 1000;
+        const bool mode_ok = (mode == 0 && preset <= 1) ||
+                             (mode == 1 && preset <= 1);
+        if (!morton::valid_chunk(cx, cy, cz) || !mode_ok) bad = true;
+    }
+    if (bad) {
+        mq_send(3u);
+        mq_send(0u);
+        mq_send(0u);
+        mq_send(0u);
+        for (uint32_t w = 0; w < layers::WORDS; ++w) mq_send(0ull);
+        return;
+    }
+
+    for (uint64_t s = 2; s <= 7; ++s) lnh_del_str_sync(s);
+    uint32_t counts[4];
+    const uint32_t emit_total =
+        morton::emit_chunk(cx, cy, cz, seed, (uint32_t)mode,
+                           (uint32_t)preset, sq, counts);
+
+    const uint64_t t0 = TSC;
+    const bool ok1 = layers::apply_csg(1, layers::S_TOP, layers::S_BASE,
+                                       layers::S_FINAL);
+    const bool ok2 = layers::apply_csg(2, layers::S_FINAL, layers::S_CARVE,
+                                       layers::S_SCRATCH);
+    const bool ok3 = layers::apply_csg(1, layers::S_DETAIL, layers::S_SCRATCH,
+                                       layers::S_FINAL);
+    const uint64_t t1 = TSC;
+    if (!(ok1 && ok2 && ok3)) {
+        mq_send(4u);
+        mq_send(0u);
+        mq_send(0u);
+        mq_send(t1 - t0);
+        for (uint32_t w = 0; w < layers::WORDS; ++w) mq_send(0ull);
+        return;
+    }
+    const uint32_t final_count = layers::count_records(layers::S_FINAL);
+    uint8_t out[layers::NV];
+    morton::extract_chunk(layers::S_FINAL, cx, cy, cz, out);
+    mq_send(0u);
+    mq_send(emit_total);
+    mq_send(final_count);
+    mq_send(t1 - t0);
+    for (uint32_t w = 0; w < layers::WORDS; ++w) {
+        uint64_t word = 0;
+        for (int b = 0; b < 8; ++b)
+            word |= (uint64_t)out[w * 8 + b] << (8 * b);
+        mq_send(word);
+    }
+}
+
+#endif
 // Kernel ABI version and compiled module bitmask.
 void kernel_info() {
     wire::read(1);
@@ -546,6 +693,11 @@ int main() {
         if (event_source == __event__(layer_extract)) layer_extract();
         if (event_source == __event__(layer_clear)) layer_clear();
         if (event_source == __event__(layer_stats)) layer_stats();
+#endif
+#ifdef MOD_MORTON
+        if (event_source == __event__(morton_emit_chunk)) morton_emit_chunk();
+        if (event_source == __event__(morton_extract_chunk)) morton_extract_chunk();
+        if (event_source == __event__(morton_generate_chunk)) morton_generate_chunk();
 #endif
         if (event_source == __event__(kernel_info)) kernel_info();
         set_gpc_state(READY);

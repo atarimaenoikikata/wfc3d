@@ -24,8 +24,10 @@ for p in (str(ROOT), str(HERE)):
 from aiohttp import web  # noqa: E402
 
 from world_server.app import create_app  # noqa: E402
-from world_server.config import WORLD_MODES, Config, resolve_world_settings  # noqa: E402
-from wfc3d.layers import ALL_CSG_PRESETS  # noqa: E402
+from world_server.config import (  # noqa: E402
+    WORLD_FORMATS, Config, all_csg_presets, all_world_modes,
+    resolve_world_settings,
+)
 from world_server.store import read_world_meta  # noqa: E402
 
 
@@ -108,29 +110,34 @@ def parse_args(argv=None):
     ap.add_argument("--ephemeral", action="store_true",
                     help="keep chunks in RAM only: no SQLite DB or other world files "
                          "are read or written; settings come from CLI/defaults")
+    ap.add_argument("--format", default=None, choices=WORLD_FORMATS,
+                    help="chunk-source format: chunks (per-chunk WFC/LNH layers) "
+                         "or morton (global Morton-key LNH world) (default: "
+                         "stored, else chunks)")
     ap.add_argument("--preset", default=None,
                     help="tileset preset: caves|islands|terrain|spires|arches|grove "
                          "(default: stored world, else caves)")
     ap.add_argument("--field", default=None,
                     help="density field: uniform|terrain|caverns|islands|spires|canopy "
                          "(default: stored world, else caverns)")
-    ap.add_argument("--mode", default=None, choices=WORLD_MODES,
-                    help="generation mode: wfc (standard WFC+canopy), hybrid "
-                         "(WFC+canopy composed via LNH CSG), primitives "
+    ap.add_argument("--mode", default=None, choices=all_world_modes(),
+                    help="generation mode: chunks uses wfc (standard WFC+canopy), "
+                         "hybrid (WFC+canopy composed via LNH CSG), primitives "
                          "(LNH-only CSG presets), pruned (seeded candidate "
-                         "scaffolds + erosion + LNH BFS pruning) (default: "
-                         "stored, else wfc)")
+                         "scaffolds + erosion + LNH BFS pruning); morton uses "
+                         "fields or csg (default: stored, else wfc/fields)")
     ap.add_argument("--seed", type=int, default=None,
                     help="world seed (default: stored world, else 20260214)")
     ap.add_argument("--solidity", type=float, default=None,
                     help="density field solidity (default: stored world, else 0.30)")
     ap.add_argument("--attempts", type=int, default=None,
                     help="attempts per seam-tolerance step (default: stored world, else 4)")
-    ap.add_argument("--csg-preset", default=None, choices=ALL_CSG_PRESETS,
-                    help="CSG geometry preset: primitives uses "
-                         "garden|spires|caverns|crystals; pruned uses "
-                         "lattice|roots|coral|ruins (default: stored world, "
-                         "else the mode's first preset)")
+    ap.add_argument("--csg-preset", default=None, choices=all_csg_presets(),
+                    help="CSG geometry preset: chunks primitives uses "
+                         "garden|spires|caverns|crystals, pruned uses "
+                         "lattice|roots|coral|ruins; morton fields uses "
+                         "hills|caverns, morton csg uses garden|spires "
+                         "(default: stored world, else the mode's first preset)")
     ap.add_argument("--view-radius", type=float, default=None,
                     help="spherical chunk radius around each camera (0..12); "
                          "fractional values allowed (default: stored, else "
@@ -172,6 +179,7 @@ def main(argv=None) -> int:
         db_meta = None if args.reset_db else read_world_meta(db_path)
     try:
         world = resolve_world_settings({
+            "format": args.format,
             "preset": args.preset, "field": args.field, "mode": args.mode,
             "seed": args.seed, "solidity": args.solidity,
             "attempts": args.attempts, "csg_preset": args.csg_preset,
@@ -182,8 +190,9 @@ def main(argv=None) -> int:
         log.error("startup failed: %s", exc)
         return 1
     if db_meta is not None:
-        log.info("resuming stored world settings: %s/%s mode=%s seed=%s solidity=%s "
-                 "attempts=%s radius=%s memory=%s lnh=%s", world["preset"],
+        log.info("resuming stored world settings: format=%s %s/%s mode=%s seed=%s "
+                 "solidity=%s attempts=%s radius=%s memory=%s lnh=%s",
+                 world["format"], world["preset"],
                  world["field"], world["mode"], world["seed"], world["solidity"],
                  world["attempts"], world["view_radius"], world["memory_chunks"],
                  world["lnh_chunks"])
@@ -191,6 +200,7 @@ def main(argv=None) -> int:
         host=args.host, port=args.port, password=_read_password(args),
         admin_password=admin_password,
         allow_insecure=args.allow_insecure, trusted_proxy=args.trusted_proxy,
+        format=world["format"],
         preset=world["preset"], field=world["field"], mode=world["mode"],
         seed=world["seed"], solidity=world["solidity"], attempts=world["attempts"],
         csg_preset=world["csg_preset"],
@@ -200,8 +210,8 @@ def main(argv=None) -> int:
         kernel_dir=Path(args.kernel_dir), device=args.device,
         build_kernel=not args.no_build, stats_interval=args.stats_interval,
     )
-    log.info("loading world %s/%s mode=%s seed=%s, db=%s", config.preset,
-             config.field, config.mode, config.seed,
+    log.info("loading world format=%s %s/%s mode=%s seed=%s, db=%s", config.format,
+             config.preset, config.field, config.mode, config.seed,
              "memory" if config.ephemeral else config.db_path)
     try:
         app = create_app(config)

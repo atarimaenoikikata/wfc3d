@@ -30,7 +30,11 @@ PAYLOAD_SIZES = (TILE_COUNT, VOXEL_COUNT)
 
 
 def _payload_size_for(world_identity: dict | None) -> int:
-    mode = (world_identity or {}).get("mode", "wfc")
+    ident = world_identity or {}
+    fmt = ident.get("format", "chunks")
+    mode = ident.get("mode", "wfc")
+    if fmt == "morton":
+        return VOXEL_COUNT
     return TILE_COUNT if mode == "wfc" else VOXEL_COUNT
 
 
@@ -69,6 +73,7 @@ def read_world_meta(path: str | os.PathLike) -> dict | None:
     if not isinstance(identity, dict):
         return None
     derived = {
+        "format": identity.get("format", WORLD_DEFAULTS["format"]),
         "preset": identity.get("preset", WORLD_DEFAULTS["preset"]),
         "field": identity.get("field", WORLD_DEFAULTS["field"]),
         "mode": identity.get("mode", WORLD_DEFAULTS["mode"]),

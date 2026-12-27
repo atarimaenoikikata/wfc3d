@@ -21,32 +21,80 @@
     return Array.isArray(c) && c.length === 3 && c.every(Number.isInteger);
   }
 
-  // WFC-only world settings apply to wfc/hybrid; primitives/pruned emit
-  // integer geometry and do not use field/solidity/attempts.  The seed is
-  // always sent (the default garden CSG preset is seeded).
-  function modeUsesWfc(mode) {
+  const FORMATS = ['chunks', 'morton'];
+  const MODES_BY_FORMAT = {
+    chunks: ['wfc', 'hybrid', 'primitives', 'pruned'],
+    morton: ['fields', 'csg'],
+  };
+
+  function modesForFormat(format) {
+    const list = MODES_BY_FORMAT[format || 'chunks'];
+    return list ? list.slice() : [];
+  }
+
+  // WFC-only world settings apply to chunks wfc/hybrid; primitives/pruned emit
+  // integer geometry and morton uses its global Morton-key LNH world, so none
+  // of them use field/solidity/attempts (morton still uses solidity).  The
+  // seed is always sent.
+  function modeUsesWfc(mode, format) {
+    if ((format || 'chunks') === 'morton') return false;
     return mode === 'wfc' || mode === 'hybrid';
   }
 
-  // CSG geometry presets apply to primitives/pruned only; hybrid uses the
-  // WFC/canopy layers for its geometry.  Each mode has its own preset set.
+  // CSG geometry presets apply to chunks primitives/pruned and to all morton
+  // modes; hybrid uses the WFC/canopy layers for its geometry.  Each mode has
+  // its own preset set.
   const CSG_PRESETS_BY_MODE = {
     primitives: ['garden', 'spires', 'caverns', 'crystals'],
     pruned: ['lattice', 'roots', 'coral', 'ruins'],
   };
+  const MORTON_PRESETS_BY_MODE = {
+    fields: ['hills', 'caverns'],
+    csg: ['garden', 'spires'],
+  };
 
-  function modeUsesCsgPreset(mode) {
+  function modeUsesCsgPreset(mode, format) {
+    if ((format || 'chunks') === 'morton') {
+      return Object.prototype.hasOwnProperty.call(MORTON_PRESETS_BY_MODE, mode);
+    }
     return mode === 'primitives' || mode === 'pruned';
   }
 
-  function csgPresetsForMode(mode) {
-    const list = CSG_PRESETS_BY_MODE[mode];
+  function csgPresetsForMode(mode, format) {
+    const table = (format || 'chunks') === 'morton'
+      ? MORTON_PRESETS_BY_MODE : CSG_PRESETS_BY_MODE;
+    const list = table[mode];
     return list ? list.slice() : [];
   }
 
-  function defaultCsgPreset(mode) {
-    const list = CSG_PRESETS_BY_MODE[mode];
-    return list ? list[0] : 'garden';
+  function defaultCsgPreset(mode, format) {
+    const list = csgPresetsForMode(mode, format);
+    return list.length ? list[0] : 'garden';
+  }
+
+  // Build the admin "World gen settings" patch for a format/mode.  Kept in
+  // app.js so it can be tested headlessly without a DOM.
+  function genSettingsFor(format, mode, values) {
+    const fmt = format || 'chunks';
+    const v = values || {};
+    const settings = {
+      format: fmt,
+      preset: v.preset,
+      mode,
+      seed: v.seed,
+    };
+    const usesWfc = modeUsesWfc(mode, fmt);
+    if (fmt === 'morton' || usesWfc) {
+      settings.solidity = v.solidity;
+    }
+    if (usesWfc) {
+      settings.field = v.field;
+      settings.attempts = v.attempts;
+    }
+    if (modeUsesCsgPreset(mode, fmt)) {
+      settings.csg_preset = v.csg_preset;
+    }
+    return settings;
   }
 
   function validVector(v) {
@@ -616,6 +664,7 @@
   }
 
   return { createController, decodeChunk, formatBytes, formatDuration, keyOf,
-           modeUsesWfc, modeUsesCsgPreset, csgPresetsForMode,
-           defaultCsgPreset, formatLocation, parseLocation };
+           FORMATS, modesForFormat, modeUsesWfc, modeUsesCsgPreset,
+           csgPresetsForMode, defaultCsgPreset, genSettingsFor,
+           formatLocation, parseLocation };
 });

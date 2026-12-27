@@ -180,6 +180,81 @@ check('CSG preset options depend on mode', () => {
   assert.strictEqual(App.csgPresetsForMode('pruned').length, 4);
 });
 
+check('format-aware helpers expose chunks and morton formats', () => {
+  assert.deepStrictEqual(App.FORMATS, ['chunks', 'morton']);
+  assert.deepStrictEqual(App.modesForFormat('chunks'),
+    ['wfc', 'hybrid', 'primitives', 'pruned']);
+  assert.deepStrictEqual(App.modesForFormat('morton'), ['fields', 'csg']);
+  assert.deepStrictEqual(App.modesForFormat('nope'), []);
+  assert.deepStrictEqual(App.modesForFormat(), ['wfc', 'hybrid', 'primitives', 'pruned']);
+  // chunks defaults stay exactly as before.
+  assert.strictEqual(App.modeUsesWfc('wfc'), true);
+  assert.strictEqual(App.modeUsesWfc('hybrid'), true);
+  assert.strictEqual(App.modeUsesWfc('primitives'), false);
+  assert.strictEqual(App.modeUsesWfc('pruned'), false);
+  assert.strictEqual(App.modeUsesCsgPreset('primitives'), true);
+  assert.strictEqual(App.modeUsesCsgPreset('pruned'), true);
+  assert.strictEqual(App.modeUsesCsgPreset('wfc'), false);
+  assert.deepStrictEqual(App.csgPresetsForMode('primitives', 'chunks'),
+    ['garden', 'spires', 'caverns', 'crystals']);
+  // morton modes never use WFC and always have a CSG preset list.
+  for (const mode of ['fields', 'csg']) {
+    assert.strictEqual(App.modeUsesWfc(mode, 'morton'), false);
+    assert.strictEqual(App.modeUsesCsgPreset(mode, 'morton'), true);
+  }
+  assert.strictEqual(App.modeUsesWfc('fields'), false);
+  assert.deepStrictEqual(App.csgPresetsForMode('fields', 'morton'),
+    ['hills', 'caverns']);
+  assert.deepStrictEqual(App.csgPresetsForMode('csg', 'morton'),
+    ['garden', 'spires']);
+  assert.deepStrictEqual(App.csgPresetsForMode('wfc', 'morton'), []);
+  assert.strictEqual(App.defaultCsgPreset('fields', 'morton'), 'hills');
+  assert.strictEqual(App.defaultCsgPreset('csg', 'morton'), 'garden');
+  const list = App.csgPresetsForMode('fields', 'morton');
+  list.push('extra');
+  assert.deepStrictEqual(App.csgPresetsForMode('fields', 'morton'),
+    ['hills', 'caverns']);
+});
+
+check('genSettingsFor builds format-aware admin setting payloads', () => {
+  const values = {
+    preset: 'caves', field: 'caverns', csg_preset: 'garden',
+    seed: 7, solidity: 0.3, attempts: 4,
+  };
+  assert.deepStrictEqual(App.genSettingsFor('chunks', 'wfc', values), {
+    format: 'chunks', preset: 'caves', mode: 'wfc', seed: 7,
+    solidity: 0.3, field: 'caverns', attempts: 4,
+  });
+  assert.deepStrictEqual(App.genSettingsFor('chunks', 'hybrid', values), {
+    format: 'chunks', preset: 'caves', mode: 'hybrid', seed: 7,
+    solidity: 0.3, field: 'caverns', attempts: 4,
+  });
+  assert.deepStrictEqual(App.genSettingsFor('chunks', 'primitives', values), {
+    format: 'chunks', preset: 'caves', mode: 'primitives', seed: 7,
+    csg_preset: 'garden',
+  });
+  assert.deepStrictEqual(App.genSettingsFor('chunks', 'pruned', values), {
+    format: 'chunks', preset: 'caves', mode: 'pruned', seed: 7,
+    csg_preset: 'garden',
+  });
+  assert.deepStrictEqual(
+    App.genSettingsFor('morton', 'fields', Object.assign({}, values, {
+      csg_preset: 'hills', solidity: 0.45,
+    })),
+    {
+      format: 'morton', preset: 'caves', mode: 'fields', seed: 7,
+      solidity: 0.45, csg_preset: 'hills',
+    });
+  assert.deepStrictEqual(
+    App.genSettingsFor('morton', 'csg', Object.assign({}, values, {
+      csg_preset: 'spires', solidity: 0.2,
+    })),
+    {
+      format: 'morton', preset: 'caves', mode: 'csg', seed: 7,
+      solidity: 0.2, csg_preset: 'spires',
+    });
+});
+
 check('location format includes position and rotation and parses back', () => {
   const text = App.formatLocation({
     eye: [8.123, 26, 8], forward: [0, 0, 2],

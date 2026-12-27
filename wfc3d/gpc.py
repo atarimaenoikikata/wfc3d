@@ -430,6 +430,58 @@ class Kernel:
             CHUNK_CELLS * 2, CHUNK_CELLS * 2, CHUNK_CELLS * 2).copy()
         return status, found, vox
 
+    # -- Morton-format world generation (structures 2..7) -------------------
+    def morton_emit_chunk(self, cx: int, cy: int, cz: int, seed: int,
+                          mode: int, preset: int,
+                          solidity_q: int = 300
+                          ) -> tuple[int, int, int, int, int]:
+        """Emit one Morton-keyed chunk into layers 2..5 (no clear/compose).
+
+        Returns (status, base, top, carve, detail) record counts.
+        """
+        self._require_modules("morton", "layers")
+        self._start("morton_emit_chunk")
+        self._send_words([MAGIC, cx, cy, cz,
+                          int(seed) & 0xFFFFFFFFFFFFFFFF,
+                          int(mode), int(preset), int(solidity_q)])
+        self._finish()
+        status, b, t, c, d = (int(v) for v in self._recv_words(5))
+        return status, b, t, c, d
+
+    def morton_extract_chunk(self, struct: int, cx: int, cy: int, cz: int
+                             ) -> tuple[int, int, np.ndarray]:
+        """Extract one 16^3 chunk from a Morton-keyed layer."""
+        self._require_modules("morton", "layers")
+        self._start("morton_extract_chunk")
+        self._send_words([MAGIC, int(struct), cx, cy, cz])
+        self._finish()
+        status, found = (int(v) for v in self._recv_words(2))
+        packed = self._recv_words(CANOPY_MASK_WORDS * 4)
+        vox = np.frombuffer(packed.tobytes(), dtype=np.uint8).reshape(
+            16, 16, 16).copy()
+        return status, found, vox
+
+    def morton_generate_chunk(self, cx: int, cy: int, cz: int, seed: int,
+                              mode: int, preset: int,
+                              solidity_q: int = 300
+                              ) -> tuple[int, int, int, int, np.ndarray]:
+        """Generate, compose and extract one Morton-format chunk.
+
+        Returns (status, emit_total, final_count, csg_cycles, vox).
+        """
+        self._require_modules("morton", "layers")
+        self._start("morton_generate_chunk")
+        self._send_words([MAGIC, cx, cy, cz,
+                          int(seed) & 0xFFFFFFFFFFFFFFFF,
+                          int(mode), int(preset), int(solidity_q)])
+        self._finish()
+        status, emit_total, final_count, csg_cycles = (
+            int(v) for v in self._recv_words(4))
+        packed = self._recv_words(CANOPY_MASK_WORDS * 4)
+        vox = np.frombuffer(packed.tobytes(), dtype=np.uint8).reshape(
+            16, 16, 16).copy()
+        return status, emit_total, final_count, csg_cycles, vox
+
 
 CHUNK_CELLS = 8          # cells per chunk side
 N_CELLS = CHUNK_CELLS ** 3

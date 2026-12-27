@@ -48,6 +48,12 @@ def check_guards() -> int:
                                                          np.zeros(512))),
             ("canopy_mask", lambda: k.canopy_mask(0, 0, 0, 1)),
             ("layer_prune", lambda: k.layer_prune(6)),
+            ("morton_emit_chunk",
+             lambda: k.morton_emit_chunk(0, 0, 0, 1, 0, 0)),
+            ("morton_extract_chunk",
+             lambda: k.morton_extract_chunk(2, 0, 0, 0)),
+            ("morton_generate_chunk",
+             lambda: k.morton_generate_chunk(0, 0, 0, 1, 0, 0)),
         ):
             try:
                 fn()
@@ -205,9 +211,26 @@ def check_generator_reload() -> int:
     return fails
 
 
+def check_morton_profiles() -> int:
+    fails = 0
+    ok = profile_for("fields", "hills", format="morton") == "morton"
+    print(f"profile_for morton format: ok={ok}", flush=True)
+    if not ok:
+        fails += 1
+    try:
+        profile_for("fields", "hills", format="bogus")
+    except ValueError:
+        print("profile_for bad format guard: ok", flush=True)
+    else:
+        print("profile_for bad format guard: FAILED (no error)", flush=True)
+        fails += 1
+    return fails
+
+
 def main() -> int:
     fails = 0
     fails += check_masks()
+    fails += check_morton_profiles()
     fails += check_guards()
     fails += check_wfc()
     fails += check_layers()

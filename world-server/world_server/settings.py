@@ -7,12 +7,14 @@ from dataclasses import replace
 from wfc3d import density as dn
 from wfc3d import samples
 
-from wfc3d.layers import ALL_CSG_PRESETS, csg_presets_for_mode, default_csg_preset
-from .config import MAX_VIEW_RADIUS, WORLD_MODES, Config
+from .config import (
+    MAX_VIEW_RADIUS, WORLD_FORMATS, Config, csg_presets_for_mode_format,
+    default_csg_preset_for, modes_for_format,
+)
 
 EDITABLE = (
-    "preset", "field", "mode", "seed", "solidity", "attempts", "csg_preset",
-    "view_radius", "memory_chunks", "lnh_chunks",
+    "format", "preset", "field", "mode", "seed", "solidity", "attempts",
+    "csg_preset", "view_radius", "memory_chunks", "lnh_chunks",
 )
 
 
@@ -32,13 +34,44 @@ def apply_patch(config: Config, patch) -> Config:
     if unknown:
         raise ValueError("unknown setting(s): " + ", ".join(unknown))
 
-    new_mode = patch.get("mode", config.mode)
-    if "mode" in patch:
-        if not isinstance(new_mode, str) or new_mode not in WORLD_MODES:
-            raise ValueError("mode must be one of: " + ", ".join(WORLD_MODES))
+    new_format = patch.get("format", config.format)
+    if "format" in patch:
+        if not isinstance(new_format, str) or new_format not in WORLD_FORMATS:
+            raise ValueError("format must be one of: " +
+                             ", ".join(WORLD_FORMATS))
+    format_changed = new_format != config.format
 
-    updates = {}
+    allowed_modes = modes_for_format(new_format)
+    if "mode" in patch:
+        new_mode = patch["mode"]
+        if not isinstance(new_mode, str) or new_mode not in allowed_modes:
+            raise ValueError("mode must be one of: " +
+                             ", ".join(allowed_modes))
+    elif config.mode in allowed_modes:
+        new_mode = config.mode
+    else:
+        new_mode = "fields" if new_format == "morton" else "wfc"
+
+    allowed_presets = csg_presets_for_mode_format(new_mode, new_format)
+    if "csg_preset" in patch:
+        new_csg = patch["csg_preset"]
+        if not isinstance(new_csg, str) or new_csg not in allowed_presets:
+            raise ValueError(
+                f"csg_preset for mode {new_mode} must be one of: " +
+                ", ".join(allowed_presets))
+    elif format_changed or config.csg_preset not in allowed_presets:
+        new_csg = default_csg_preset_for(new_mode, new_format)
+    else:
+        new_csg = config.csg_preset
+
+    updates = {
+        "format": new_format,
+        "mode": new_mode,
+        "csg_preset": new_csg,
+    }
     for key, value in patch.items():
+        if key in ("format", "mode", "csg_preset"):
+            continue
         if key == "preset":
             if not isinstance(value, str) or value not in samples.SAMPLE_BUILDERS:
                 raise ValueError("preset must be one of: " +
@@ -49,8 +82,6 @@ def apply_patch(config: Config, patch) -> Config:
                 raise ValueError("field must be one of: " +
                                  ", ".join(sorted(dn.FIELDS)))
             updates[key] = value
-        elif key == "mode":
-            updates[key] = new_mode
         elif key == "seed":
             if not _is_int(value) or not (0 <= value < 2 ** 64):
                 raise ValueError("seed must be an integer in [0, 2^64)")
@@ -63,16 +94,6 @@ def apply_patch(config: Config, patch) -> Config:
             if not _is_int(value) or not (1 <= value <= 32):
                 raise ValueError("attempts must be an integer in [1, 32]")
             updates[key] = value
-        elif key == "csg_preset":
-            if not isinstance(value, str) or value not in ALL_CSG_PRESETS:
-                raise ValueError("csg_preset must be one of: " +
-                                 ", ".join(ALL_CSG_PRESETS))
-            allowed = csg_presets_for_mode(new_mode)
-            if value not in allowed:
-                raise ValueError(
-                    f"csg_preset for mode {new_mode} must be one of: " +
-                    ", ".join(allowed))
-            updates[key] = value
         elif key == "view_radius":
             if not _is_number(value) or not (
                     0.0 <= float(value) <= MAX_VIEW_RADIUS):
@@ -84,9 +105,6 @@ def apply_patch(config: Config, patch) -> Config:
                 raise ValueError(f"{key} must be an integer in [1, 10000000]")
             updates[key] = value
 
-    if ("mode" in updates and "csg_preset" not in updates and
-            config.csg_preset not in csg_presets_for_mode(new_mode)):
-        updates["csg_preset"] = default_csg_preset(new_mode)
     try:
         return replace(config, **updates)
     except ValueError as exc:

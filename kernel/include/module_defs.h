@@ -12,5 +12,6 @@
 #define WFC3D_MOD_EMIT_CANOPY (1u << 4)
 #define WFC3D_MOD_PRIMITIVES  (1u << 5)
 #define WFC3D_MOD_PRUNE       (1u << 6)
+#define WFC3D_MOD_MORTON      (1u << 7)
 
 #endif

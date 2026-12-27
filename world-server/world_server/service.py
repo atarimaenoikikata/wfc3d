@@ -73,8 +73,8 @@ class ChunkService:
 
     def payload_from_tiles(self, tiles: bytes, coords=None) -> bytes:
         if len(tiles) == CHUNK_VOXELS:
-            # LNH layer modes already return final 16^3 material bytes (the
-            # canopy/detail layer was composed by hardware CSG on the GPC).
+            # LNH layer modes and the Morton format already return final 16^3
+            # material bytes (composed by hardware CSG / Morton LNH on the GPC).
             return bytes(tiles)
         raw = tiles_to_voxels(tiles, self._materials)
         field, seed = self._canopy_settings()
@@ -201,7 +201,7 @@ class ChunkService:
             tileset, seed=config.seed, field=config.field,
             field_args=config.field_args, attempts=config.attempts,
             lnh_chunks=config.lnh_chunks, mode=config.mode,
-            csg_preset=config.csg_preset,
+            csg_preset=config.csg_preset, format=config.format,
         )
         self.store.reset(config.world_identity(), settings=config.persisted_settings())
         self.tileset = tileset

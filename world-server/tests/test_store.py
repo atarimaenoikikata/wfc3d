@@ -176,8 +176,8 @@ class StoreTests(unittest.TestCase):
             path = Path(td) / "w.sqlite3"
             store = ChunkStore(path, {"seed": 1}, settings={"seed": 1, "preset": "caves"})
             store.put_tiles((0, 0, 0), bytes([1]) * 512)
-            new_settings = {"preset": "islands", "field": "terrain",
-                            "mode": "wfc", "seed": 2,
+            new_settings = {"format": "chunks", "preset": "islands",
+                            "field": "terrain", "mode": "wfc", "seed": 2,
                             "solidity": 0.4, "attempts": 2, "csg_preset": "garden",
                             "view_radius": 0, "memory_chunks": 7, "lnh_chunks": 3}
             store.reset({"preset": "islands", "field": "terrain", "seed": 2,
@@ -196,6 +196,155 @@ class StoreTests(unittest.TestCase):
             store.close()
             with self.assertRaises(StoreError):
                 ChunkStore(path, {"seed": 1})
+
+    def test_morton_format_settings_identity_and_store(self):
+        from world_server.config import WORLD_FORMATS, world_identity_for
+        self.assertEqual(WORLD_FORMATS, ("chunks", "morton"))
+        cfg = Config(password="u", admin_password="a")
+        # Legacy chunks identity stays byte-compatible (no format key).
+        self.assertNotIn("format", cfg.world_identity())
+        self.assertEqual(cfg.world_identity(), {
+            "preset": "caves", "field": "caverns", "seed": 20260214,
+            "field_args": {"solidity": 0.30}, "attempts": 4,
+        })
+        # Morton defaults: mode fields, preset hills; identity carries format,
+        # mode, csg_preset and morton_version and ignores field/attempts.
+        mcfg = Config(password="u", admin_password="a", format="morton",
+                      mode="fields")
+        self.assertEqual(mcfg.csg_preset, "hills")
+        self.assertEqual(mcfg.public_world()["format"], "morton")
+        mid = mcfg.world_identity()
+        self.assertEqual(mid["format"], "morton")
+        self.assertEqual(mid["mode"], "fields")
+        self.assertEqual(mid["csg_preset"], "hills")
+        self.assertEqual(mid["morton_version"], 1)
+        self.assertNotIn("field", mid)
+        self.assertNotIn("attempts", mid)
+        csg = Config(password="u", admin_password="a", format="morton",
+                     mode="csg")
+        self.assertEqual(csg.csg_preset, "garden")
+        self.assertEqual(csg.world_identity()["csg_preset"], "garden")
+        # Invalid format/mode/csg_preset combinations are rejected.
+        for kw in (
+            {"format": "morton", "mode": "wfc"},
+            {"format": "morton", "mode": "fields", "csg_preset": "garden"},
+            {"format": "morton", "mode": "csg", "csg_preset": "hills"},
+            {"format": "chunks", "mode": "fields"},
+            {"format": "chunks", "mode": "csg"},
+            {"format": "bogus"},
+        ):
+            with self.assertRaises(ValueError, msg=repr(kw)):
+                Config(password="u", admin_password="a", **kw)
+        # apply_patch format switching auto-defaults mode and csg_preset.
+        morton = apply_patch(cfg, {"format": "morton"})
+        self.assertEqual((morton.format, morton.mode, morton.csg_preset),
+                         ("morton", "fields", "hills"))
+        back = apply_patch(morton, {"format": "chunks"})
+        self.assertEqual((back.format, back.mode, back.csg_preset),
+                         ("chunks", "wfc", "garden"))
+        morton_csg = apply_patch(cfg, {"format": "morton", "mode": "csg"})
+        self.assertEqual((morton_csg.mode, morton_csg.csg_preset),
+                         ("csg", "garden"))
+        explicit = apply_patch(cfg, {"format": "morton", "mode": "fields",
+                                     "csg_preset": "caverns"})
+        self.assertEqual(explicit.csg_preset, "caverns")
+        with self.assertRaises(ValueError):
+            apply_patch(cfg, {"format": "morton", "mode": "wfc"})
+        with self.assertRaises(ValueError):
+            apply_patch(cfg, {"format": "morton", "mode": "csg",
+                              "csg_preset": "hills"})
+        with self.assertRaises(ValueError):
+            apply_patch(cfg, {"format": "nope"})
+        with self.assertRaises(ValueError):
+            apply_patch(morton, {"mode": "primitives"})
+        # Changing mode within morton defaults an incompatible csg_preset.
+        switched = apply_patch(explicit, {"mode": "csg"})
+        self.assertEqual((switched.mode, switched.csg_preset),
+                         ("csg", "garden"))
+        # field/attempts are stored but do not affect morton identity; preset,
+        # seed, solidity and mode do.
+        ignored = apply_patch(explicit, {"field": "terrain", "attempts": 9})
+        self.assertEqual(ignored.world_identity(), explicit.world_identity())
+        self.assertNotEqual(apply_patch(explicit, {"preset": "grove"}).world_identity(),
+                            explicit.world_identity())
+        self.assertNotEqual(apply_patch(explicit, {"seed": 2}).world_identity(),
+                            explicit.world_identity())
+        self.assertNotEqual(apply_patch(explicit, {"solidity": 0.7}).world_identity(),
+                            explicit.world_identity())
+        # Store payload size is 4096 for morton and meta includes format.
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "morton.sqlite3"
+            store = ChunkStore(path, explicit.world_identity(),
+                               settings=explicit.persisted_settings())
+            payload = bytes([4]) * 4096
+            self.assertEqual(store.put_payload((0, 0, 0), payload), payload)
+            self.assertEqual(store.stats()["payload_bytes"], 4096)
+            store.close()
+            meta = read_world_meta(path)
+            self.assertEqual(meta["identity"]["format"], "morton")
+            self.assertEqual(meta["settings"]["format"], "morton")
+            self.assertEqual(meta["settings"]["csg_preset"], "caverns")
+            with self.assertRaises(StoreError):
+                ChunkStore(path, cfg.world_identity())
+            # world_identity_for normalises omitted morton defaults too.
+            norm = world_identity_for({"format": "morton", "preset": "caves",
+                                       "seed": 1, "solidity": 0.3})
+            self.assertEqual(norm["mode"], "fields")
+            self.assertEqual(norm["csg_preset"], "hills")
+
+    def test_resolve_world_settings_format(self):
+        empty_cli = {k: None for k in
+                     ("format", "preset", "field", "mode", "seed", "solidity",
+                      "attempts", "csg_preset", "view_radius",
+                      "memory_chunks", "lnh_chunks")}
+        fresh = resolve_world_settings(empty_cli, None)
+        self.assertEqual(fresh["format"], "chunks")
+        self.assertEqual(fresh["mode"], "wfc")
+        self.assertEqual(fresh["csg_preset"], "garden")
+        mfresh = resolve_world_settings({**empty_cli, "format": "morton"}, None)
+        self.assertEqual((mfresh["format"], mfresh["mode"], mfresh["csg_preset"]),
+                         ("morton", "fields", "hills"))
+        mcsg = resolve_world_settings(
+            {**empty_cli, "format": "morton", "mode": "csg"}, None)
+        self.assertEqual((mcsg["mode"], mcsg["csg_preset"]), ("csg", "garden"))
+        mexplicit = resolve_world_settings(
+            {**empty_cli, "format": "morton", "mode": "fields",
+             "csg_preset": "caverns"}, None)
+        self.assertEqual(mexplicit["csg_preset"], "caverns")
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "morton.sqlite3"
+            cfg = Config(password="u", admin_password="a", format="morton",
+                         mode="csg", csg_preset="spires", seed=5,
+                         solidity=0.4, field="caverns", attempts=3)
+            store = ChunkStore(path, cfg.world_identity(),
+                               settings=cfg.persisted_settings())
+            store.close()
+            meta = read_world_meta(path)
+            self.assertEqual(meta["settings"]["format"], "morton")
+            resolved = resolve_world_settings(empty_cli, meta)
+            self.assertEqual(resolved, cfg.persisted_settings())
+            # Matching CLI flags resume the same morton world.
+            resolved = resolve_world_settings(
+                {**empty_cli, "format": "morton", "mode": "csg",
+                 "csg_preset": "spires", "seed": 5, "solidity": 0.4}, meta)
+            self.assertEqual(resolved["format"], "morton")
+            # Switching the stored world's format via CLI is refused.
+            with self.assertRaises(ValueError):
+                resolve_world_settings({**empty_cli, "format": "chunks"}, meta)
+            with self.assertRaises(ValueError):
+                resolve_world_settings({**empty_cli, "format": "morton",
+                                        "mode": "fields"}, meta)
+            # A legacy chunks DB (no format key) resumes as chunks.
+            legacy_path = Path(td) / "legacy.sqlite3"
+            legacy = ChunkStore(legacy_path, {
+                "preset": "spires", "field": "spires", "seed": 3,
+                "field_args": {"solidity": 0.35}, "attempts": 1})
+            legacy.close()
+            legacy_meta = read_world_meta(legacy_path)
+            self.assertEqual(legacy_meta["settings"]["format"], "chunks")
+            legacy_resolved = resolve_world_settings(empty_cli, legacy_meta)
+            self.assertEqual(legacy_resolved["format"], "chunks")
+            self.assertEqual(legacy_resolved["mode"], "wfc")
 
     def test_restart_settings_resolution(self):
         with tempfile.TemporaryDirectory() as td:

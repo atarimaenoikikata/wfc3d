@@ -3,7 +3,12 @@
 ``GpcGenerator`` is the only object that touches the GPC.  It is created on the
 main thread, then used exclusively by the hub's single worker thread.
 
-Modes:
+Formats:
+  ``chunks``      per-chunk WFC / LNH-layer chunk sources (the existing modes
+                  below).
+  ``morton``      a global Morton-key LNH world generated directly on the GPC.
+
+Chunk-source modes for the ``chunks`` format:
   ``wfc``         existing WFC + optional Python canopy overlay (tiles stored).
   ``hybrid``      WFC + canopy materialised into sparse LNH layers and composed
                   by hardware CSG (4096-byte voxel payloads stored).
@@ -11,23 +16,35 @@ Modes:
                   emitted on the GPC and composed by hardware CSG.
   ``pruned``      ``primitives`` plus the LNH BFS reachability pass: floating
                   debris disconnected from the ground is deleted from FINAL.
+
+Modes for the ``morton`` format are ``fields`` and ``csg``; each has its own
+CSG preset list (see ``wfc3d.morton``).  Both produce final 4096-byte voxel
+payloads directly.
 """
 from __future__ import annotations
 
 from pathlib import Path
+
+import numpy as np
 
 from wfc3d.gpc import Kernel
 from wfc3d.layers import LayeredWorld, default_csg_preset
 from wfc3d.profiles import PROFILE_MODULES, profile_for
 from wfc3d.world import World
 
+from .config import WORLD_FORMATS
+
 
 class GpcGenerator:
     def __init__(self, tileset, *, kernel_dir: str | Path, device: str | None,
                  build: bool, seed: int, field: str, field_args: dict,
                  attempts: int, lnh_chunks: int, mode: str = "wfc",
-                 csg_preset: str | None = None):
-        self.profile = profile_for(mode, field)
+                 csg_preset: str | None = None, format: str = "chunks"):
+        if format not in WORLD_FORMATS:
+            raise ValueError("format must be one of: " +
+                             ", ".join(WORLD_FORMATS))
+        self.format = format
+        self.profile = profile_for(mode, field, format=format)
         self.kernel = Kernel(kernel_dir, device=device, profile=self.profile)
         if build:
             self.kernel.build()
@@ -36,25 +53,54 @@ class GpcGenerator:
         self._setup(
             tileset, seed=seed, field=field, field_args=field_args,
             attempts=attempts, lnh_chunks=lnh_chunks, mode=mode,
-            csg_preset=csg_preset,
+            csg_preset=csg_preset, format=format,
         )
 
     def _setup(self, tileset, *, seed: int, field: str, field_args: dict,
                attempts: int, lnh_chunks: int, mode: str,
-               csg_preset: str | None = None) -> None:
-        if mode not in ("wfc", "hybrid", "primitives", "pruned"):
-            raise ValueError(f"unknown mode {mode!r}")
+               csg_preset: str | None = None,
+               format: str = "chunks") -> None:
+        if format not in WORLD_FORMATS:
+            raise ValueError("format must be one of: " +
+                             ", ".join(WORLD_FORMATS))
+        self.format = format
         self.tileset = tileset
-        self.mode = mode
         self.seed = int(seed)
         self.field = field
         self.field_args = dict(field_args)
+        self.solidity = float(self.field_args.get("solidity", 0.30))
         self.attempts = int(attempts)
+        self.lnh_limit = int(lnh_chunks)
+        self._last_layer_meta: dict = {}
+        if format == "morton":
+            from wfc3d import morton
+            mode = str(mode)
+            if mode not in morton.MORTON_MODES:
+                raise ValueError("mode must be one of: " +
+                                 ", ".join(morton.MORTON_MODES))
+            if csg_preset is None:
+                csg_preset = morton.default_morton_preset(mode)
+            csg_preset = str(csg_preset)
+            allowed = tuple(morton.morton_presets_for_mode(mode))
+            if csg_preset not in allowed:
+                raise ValueError(
+                    f"csg_preset for mode {mode} must be one of: " +
+                    ", ".join(allowed))
+            self.mode = mode
+            self.csg_preset = csg_preset
+            self._morton_mode_idx = int(morton.mode_index(mode))
+            self._morton_preset_idx = int(morton.preset_index(mode, csg_preset))
+            self.world = None
+            self.layers = None
+            return
+        if mode not in ("wfc", "hybrid", "primitives", "pruned"):
+            raise ValueError(f"unknown mode {mode!r}")
+        self.mode = mode
+        self._morton_mode_idx = 0
+        self._morton_preset_idx = 0
         if csg_preset is None:
             csg_preset = default_csg_preset(mode)
         self.csg_preset = str(csg_preset)
-        self.lnh_limit = int(lnh_chunks)
-        self._last_layer_meta: dict = {}
         if mode in ("wfc", "hybrid"):
             # World's cache is exactly the set of chunks currently kept in LNH
             # and its max_chunks is the LNH retention limit (the notebook uses
@@ -80,6 +126,27 @@ class GpcGenerator:
 
     def generate(self, coords) -> tuple[bytes, dict]:
         coords = tuple(int(c) for c in coords)
+        if self.format == "morton":
+            status, emit_total, final_count, csg_cycles, vox = (
+                self.kernel.morton_generate_chunk(
+                    coords[0], coords[1], coords[2], self.seed,
+                    self._morton_mode_idx, self._morton_preset_idx,
+                    round(self.solidity * 1000),
+                )
+            )
+            if status:
+                raise RuntimeError(f"morton_generate_chunk failed: {status}")
+            payload = np.ascontiguousarray(vox).reshape(-1).tobytes()
+            meta = {
+                "mode": self.mode,
+                "format": "morton",
+                "csg_preset": self.csg_preset,
+                "emit_total": int(emit_total),
+                "final_count": int(final_count),
+                "csg_cycles": int(csg_cycles),
+            }
+            self._last_layer_meta = dict(meta)
+            return payload, meta
         if self.mode == "wfc":
             chunk = self.world.generate(coords)
             tiles = bytes(chunk.tiles.astype("uint8", copy=False).tobytes())
@@ -90,37 +157,42 @@ class GpcGenerator:
         self._last_layer_meta = dict(meta)
         return payload, meta
 
-    def _reset_kernel_state(self, tileset) -> None:
-        modules = PROFILE_MODULES[self.profile]
+    def _reset_kernel_state(self, tileset, format: str | None = None) -> None:
+        fmt = format or getattr(self, "format", "chunks")
+        modules = PROFILE_MODULES.get(self.profile, frozenset())
         if "wfc" in modules:
             self.kernel.init_tileset(tileset, clear=True)
-        if "layers" in modules:
+        if "layers" in modules or fmt == "morton":
             self.kernel.layer_clear(0)
 
     def reconfigure(self, tileset, *, seed: int, field: str, field_args: dict,
                     attempts: int, lnh_chunks: int, mode: str = "wfc",
-                    csg_preset: str | None = None) -> None:
+                    csg_preset: str | None = None,
+                    format: str = "chunks") -> None:
         """Apply new world settings: reload the tileset and clear LNH.
 
-        If the new mode/field requires a different set of kernel modules, the
-        matching kernel image is loaded first.  Settings that keep the same
-        module set (seed, solidity, attempts, CSG preset, ...) reuse the
-        currently loaded image.
+        If the new format/mode/field requires a different set of kernel
+        modules, the matching kernel image is loaded first.  Settings that keep
+        the same module set (seed, solidity, attempts, CSG preset, ...) reuse
+        the currently loaded image.
         """
-        new_profile = profile_for(mode, field)
+        new_profile = profile_for(mode, field, format=format)
         if new_profile != self.profile:
             self.kernel.reload(new_profile)
             self.profile = new_profile
-        self._reset_kernel_state(tileset)
+        self._reset_kernel_state(tileset, format=format)
         self._setup(
             tileset, seed=seed, field=field, field_args=field_args,
             attempts=attempts, lnh_chunks=lnh_chunks, mode=mode,
-            csg_preset=csg_preset,
+            csg_preset=csg_preset, format=format,
         )
 
     def set_lnh_limit(self, lnh_chunks: int) -> None:
         """Change LNH retention in place, evicting oldest chunks if needed."""
         limit = max(1, int(lnh_chunks))
+        if self.format == "morton":
+            self.lnh_limit = limit
+            return
         if self.world is not None:
             self.world.max_chunks = limit
             while len(self.world) > limit:
@@ -135,6 +207,20 @@ class GpcGenerator:
         self.lnh_limit = limit
 
     def lnh_stats(self) -> dict:
+        if self.format == "morton":
+            meta = self._last_layer_meta
+            return {
+                "chunks": 0,
+                "limit": self.lnh_limit,
+                "cells": 0,
+                "mode": "morton",
+                "format": "morton",
+                "csg_preset": self.csg_preset,
+                "layer_records": int(meta.get("final_count", 0)),
+                "emit_records": int(meta.get("emit_total", 0)),
+                "csg_cycles": int(meta.get("csg_cycles", 0)),
+                "csg_steps": 3,
+            }
         if self.mode == "wfc":
             n = len(self.world)
             return {"chunks": n, "limit": self.lnh_limit,

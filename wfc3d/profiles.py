@@ -16,6 +16,7 @@ MODULE_BITS = {
     "emit_canopy": 1 << 4,
     "primitives": 1 << 5,
     "prune": 1 << 6,
+    "morton": 1 << 7,
 }
 
 PROFILE_MODULES = {
@@ -28,6 +29,7 @@ PROFILE_MODULES = {
     "primitives": frozenset({"layers", "primitives"}),
     "pruned": frozenset({"layers", "primitives", "prune"}),
     "layers": frozenset({"layers"}),
+    "morton": frozenset({"layers", "morton"}),
 }
 
 PROFILE_NAMES = tuple(PROFILE_MODULES)
@@ -42,8 +44,12 @@ def modules_from_mask(mask: int) -> frozenset[str]:
     return frozenset(name for name, bit in MODULE_BITS.items() if mask & bit)
 
 
-def profile_for(mode: str, field: str) -> str:
+def profile_for(mode: str, field: str, format: str = "chunks") -> str:
     """Return the minimal kernel profile for a world mode and density field."""
+    if format not in ("chunks", "morton"):
+        raise ValueError(f"unknown world format {format!r}")
+    if format == "morton":
+        return "morton"
     if mode == "wfc":
         return "wfc_canopy" if field == "canopy" else "wfc"
     if mode == "hybrid":

@@ -771,6 +771,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as td:
             cfg = make_config(td, view_radius=0, stats_interval=0.05)
             new_settings = {
+                "format": "chunks",
                 "preset": "islands", "field": "terrain", "mode": "wfc",
                 "seed": 99, "solidity": 0.4, "attempts": 2,
                 "csg_preset": "garden",
@@ -961,6 +962,136 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(seen[-1][1]["world"]["csg_preset"], "lattice")
                 self.assertEqual(gen.reconfigures[-1]["seed"], 123)
                 self.assertEqual(service.store.stats()["chunks"], 0)
+                await admin.close()
+
+    async def test_format_admin_html_and_morton_switch(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, view_radius=0, stats_interval=0.05)
+            gen = FakeGenerator()
+            async with run_server(cfg, gen) as (http, ws_url, app):
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(http + "/") as r:
+                        html = await r.text()
+                    self.assertIn('id="admin-format"', html)
+                    self.assertIn('value="chunks"', html)
+                    self.assertIn('value="morton"', html)
+                    self.assertLess(html.index('id="admin-format"'),
+                                    html.index('id="admin-preset"'))
+                    self.assertIn("chunks — per-chunk WFC/LNH layers", html)
+                    self.assertIn("morton — global Morton-key LNH world", html)
+                    async with s.get(http + "/static/main.js") as r:
+                        js = await r.text()
+                    for token in ("admin-format", "hills", "caverns",
+                                  "csgPresetsForMode"):
+                        self.assertIn(token, js)
+                    async with s.get(http + "/static/app.js") as r:
+                        app_js = await r.text()
+                    for token in ("FORMATS", "modesForFormat", "genSettingsFor"):
+                        self.assertIn(token, app_js)
+                admin = await connect(ws_url, "admin")
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertEqual(seen[-1][1]["world"]["format"], "chunks")
+                service = app[SERVICE_KEY]
+
+                async def get_chunk():
+                    await admin.send({"type": "camera", "chunk": [0, 0, 0]})
+                    chunks, _ = await admin.collect_until(
+                        lambda chunks, statuses, last: len(chunks) == 1
+                        and statuses and statuses[-1]["pending"] == 0)
+                    return chunks[0][1]
+
+                payload = await get_chunk()
+                self.assertEqual(len(payload), 4096)
+                self.assertEqual(service.store.stats()["payload_bytes"], 512)
+                self.assertEqual(len(service.store.get_payload((0, 0, 0))), 512)
+
+                # Switch chunks -> morton: identity changes -> world reset.
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": {"format": "morton"}})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertTrue(seen[-1][1]["ok"])
+                self.assertIn("world reset", seen[-1][1]["message"])
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                world = seen[-1][1]["world"]
+                self.assertEqual(world["format"], "morton")
+                self.assertEqual(world["mode"], "fields")
+                self.assertEqual(world["csg_preset"], "hills")
+                rec = gen.reconfigures[-1]
+                self.assertEqual((rec["format"], rec["mode"], rec["csg_preset"]),
+                                 ("morton", "fields", "hills"))
+                self.assertEqual(service.store.stats()["chunks"], 0)
+                st = service.lnh_stats()
+                self.assertEqual(st["mode"], "morton")
+                self.assertEqual(st["format"], "morton")
+                self.assertEqual(st["csg_preset"], "hills")
+                self.assertEqual(st["csg_steps"], 3)
+
+                morton_payload = await get_chunk()
+                self.assertEqual(len(morton_payload), 4096)
+                self.assertEqual(service.store.stats()["payload_bytes"], 4096)
+                self.assertEqual(service.store.get_payload((0, 0, 0)),
+                                 morton_payload)
+                self.assertEqual(service.get_payload((0, 0, 0)), morton_payload)
+                st = service.lnh_stats()
+                self.assertEqual(st["layer_records"], 42)
+                self.assertEqual(st["emit_records"], 64)
+                self.assertEqual(st["csg_cycles"], 1234)
+
+                # morton csg mode with its own preset list.
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": {"format": "morton",
+                                               "mode": "csg",
+                                               "csg_preset": "spires"}})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertTrue(seen[-1][1]["ok"])
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertEqual(seen[-1][1]["world"]["mode"], "csg")
+                self.assertEqual(seen[-1][1]["world"]["csg_preset"], "spires")
+                self.assertEqual(gen.reconfigures[-1]["mode"], "csg")
+                self.assertEqual(gen.reconfigures[-1]["csg_preset"], "spires")
+                csg_payload = await get_chunk()
+                self.assertEqual(len(csg_payload), 4096)
+                self.assertNotEqual(csg_payload, morton_payload)
+
+                # A chunks preset is rejected in morton without touching the world.
+                before = len(gen.reconfigures)
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": {"format": "morton",
+                                               "csg_preset": "crystals"}})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertFalse(seen[-1][1]["ok"])
+                self.assertIn("csg_preset", seen[-1][1]["error"])
+                self.assertEqual(len(gen.reconfigures), before)
+                self.assertEqual(service.store.stats()["chunks"], 1)
+
+                # Switch morton -> chunks: auto-defaults mode wfc / garden and
+                # resets; chunks still stream 4096-byte voxel payloads but the
+                # canonical store is back to 512 tile ids.
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": {"format": "chunks"}})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertTrue(seen[-1][1]["ok"])
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                world = seen[-1][1]["world"]
+                self.assertEqual(world["format"], "chunks")
+                self.assertEqual(world["mode"], "wfc")
+                self.assertEqual(world["csg_preset"], "garden")
+                self.assertEqual(gen.reconfigures[-1]["format"], "chunks")
+                self.assertEqual(service.store.stats()["chunks"], 0)
+                chunks_payload = await get_chunk()
+                self.assertEqual(len(chunks_payload), 4096)
+                self.assertEqual(service.store.stats()["payload_bytes"], 512)
+                st = service.lnh_stats()
+                self.assertEqual(st["mode"], "wfc")
+                self.assertNotEqual(st.get("format"), "morton")
                 await admin.close()
 
     async def test_ephemeral_mode_never_touches_disk(self):

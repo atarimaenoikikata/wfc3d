@@ -22,29 +22,38 @@ class FakeTileset:
 
 
 class FakeGenerator:
-    def __init__(self, lnh_chunks=2000, delay=0.0, fail=(), mode="wfc"):
+    def __init__(self, lnh_chunks=2000, delay=0.0, fail=(), mode="wfc",
+                 format="chunks", csg_preset=None):
         self.calls: list[tuple[int, int, int]] = []
         self.lnh: "OrderedDict[tuple[int,int,int], None]" = OrderedDict()
         self.lnh_limit = int(lnh_chunks)
         self.delay = float(delay)
         self.fail = {tuple(c) for c in fail}
         self.seed = 1
+        self.format = format
         self.mode = mode
-        self.csg_preset = "garden"
+        self.csg_preset = csg_preset if csg_preset is not None else (
+            "hills" if format == "morton" and mode == "fields" else "garden")
         self.reconfigures: list[dict] = []
+        self._last_morton_meta: dict = {}
 
     def reconfigure(self, tileset, *, seed, field, field_args, attempts, lnh_chunks,
-                    mode="wfc", csg_preset="garden"):
+                    mode="wfc", csg_preset=None, format="chunks"):
         self.lnh.clear()
         self.seed = int(seed)
         self.lnh_limit = int(lnh_chunks)
+        self.format = format
         self.mode = mode
+        if csg_preset is None:
+            csg_preset = ("hills" if format == "morton" and mode == "fields"
+                          else "garden")
         self.csg_preset = csg_preset
+        self._last_morton_meta = {}
         self.reconfigures.append({
             "tileset": tileset, "seed": seed, "field": field,
             "field_args": dict(field_args), "attempts": attempts,
             "lnh_chunks": lnh_chunks, "mode": mode,
-            "csg_preset": csg_preset,
+            "csg_preset": csg_preset, "format": format,
         })
 
     def generate(self, coords):
@@ -54,6 +63,17 @@ class FakeGenerator:
             time.sleep(self.delay)
         if coords in self.fail:
             raise RuntimeError("fake WFC failure")
+        if self.format == "morton":
+            h = hashlib.blake2b(
+                repr((coords, self.seed, "morton", self.mode,
+                      self.csg_preset)).encode(), digest_size=8).digest()
+            rng = np.random.default_rng(int.from_bytes(h, "little"))
+            payload = rng.integers(0, 3, size=4096, dtype=np.uint8).tobytes()
+            meta = {"tolerance": 0, "attempts": 1, "mode": self.mode,
+                    "format": "morton", "csg_preset": self.csg_preset,
+                    "emit_total": 64, "final_count": 42, "csg_cycles": 1234}
+            self._last_morton_meta = dict(meta)
+            return payload, meta
         h = hashlib.blake2b(repr((coords, self.seed)).encode(), digest_size=8).digest()
         rng = np.random.default_rng(int.from_bytes(h, "little"))
         if self.mode == "wfc":
@@ -68,10 +88,21 @@ class FakeGenerator:
 
     def set_lnh_limit(self, lnh_chunks):
         self.lnh_limit = max(1, int(lnh_chunks))
+        if self.format == "morton":
+            return
         while len(self.lnh) > self.lnh_limit:
             self.lnh.popitem(last=False)
 
     def lnh_stats(self):
+        if self.format == "morton":
+            meta = self._last_morton_meta
+            return {"chunks": 0, "limit": self.lnh_limit, "cells": 0,
+                    "mode": "morton", "format": "morton",
+                    "csg_preset": self.csg_preset,
+                    "layer_records": int(meta.get("final_count", 0)),
+                    "emit_records": int(meta.get("emit_total", 0)),
+                    "csg_cycles": int(meta.get("csg_cycles", 0)),
+                    "csg_steps": 3}
         out = {"chunks": len(self.lnh), "limit": self.lnh_limit,
                "cells": len(self.lnh) * 512, "mode": self.mode}
         if self.mode != "wfc":

@@ -13,8 +13,11 @@ from wfc3d.layers import (
 # persisted in the SQLite store so a restart without world flags resumes the
 # world the admin configured.
 WORLD_MODES = ("wfc", "hybrid", "primitives", "pruned")
+WORLD_FORMATS = ("chunks", "morton")
+MORTON_WORLD_VERSION = 1
 MAX_VIEW_RADIUS = 12.0
 WORLD_DEFAULTS = {
+    "format": "chunks",
     "preset": "caves",
     "field": "caverns",
     "mode": "wfc",
@@ -26,8 +29,8 @@ WORLD_DEFAULTS = {
     "memory_chunks": 2000,
     "lnh_chunks": 2000,
 }
-GENERATION_KEYS = ("preset", "field", "mode", "seed", "solidity", "attempts",
-                   "csg_preset")
+GENERATION_KEYS = ("format", "preset", "field", "mode", "seed", "solidity",
+                   "attempts", "csg_preset")
 # Version of the LNH/CSG primitive geometry.  Bump when a CSG preset's output
 # changes so old cached layer-mode chunks are not reused; WFC/hybrid identities
 # stay byte-compatible with existing databases.
@@ -35,10 +38,109 @@ CSG_GEOMETRY_VERSION = 4
 RUNTIME_KEYS = ("view_radius", "memory_chunks", "lnh_chunks")
 WORLD_KEYS = GENERATION_KEYS + RUNTIME_KEYS
 
+# Fallback copies of the tiny wfc3d.morton contract.  They are only used when
+# wfc3d.morton is not importable yet (e.g. lightweight unit tests that use fake
+# generators); the real module is imported lazily whenever available.
+_MORTON_FALLBACK_MODES = ("fields", "csg")
+_MORTON_FALLBACK_PRESETS = {
+    "fields": ("hills", "caverns"),
+    "csg": ("garden", "spires"),
+}
+
+
+def morton_modes() -> tuple[str, ...]:
+    try:
+        from wfc3d import morton
+    except ImportError:
+        return _MORTON_FALLBACK_MODES
+    return tuple(morton.MORTON_MODES)
+
+
+def morton_presets_for_mode(mode: str) -> tuple[str, ...]:
+    try:
+        from wfc3d import morton
+    except ImportError:
+        return tuple(_MORTON_FALLBACK_PRESETS.get(mode, ()))
+    return tuple(morton.morton_presets_for_mode(mode))
+
+
+def default_morton_mode() -> str:
+    modes = morton_modes()
+    return modes[0] if modes else "fields"
+
+
+def modes_for_format(format_: str = "chunks") -> tuple[str, ...]:
+    if format_ == "morton":
+        return morton_modes()
+    return WORLD_MODES
+
+
+def all_world_modes() -> tuple[str, ...]:
+    out = list(WORLD_MODES)
+    for mode in morton_modes():
+        if mode not in out:
+            out.append(mode)
+    return tuple(out)
+
+
+def csg_presets_for_mode_format(mode: str,
+                                format_: str = "chunks") -> tuple[str, ...]:
+    if format_ == "morton":
+        return morton_presets_for_mode(mode)
+    return tuple(csg_presets_for_mode(mode))
+
+
+def default_csg_preset_for(mode: str, format_: str = "chunks") -> str:
+    if format_ == "morton":
+        try:
+            from wfc3d import morton
+        except ImportError:
+            presets = morton_presets_for_mode(mode)
+            return presets[0] if presets else "hills"
+        return str(morton.default_morton_preset(mode))
+    return default_csg_preset(mode)
+
+
+def all_csg_presets_for_format(format_: str = "chunks") -> tuple[str, ...]:
+    if format_ == "morton":
+        out: list[str] = []
+        for mode in morton_modes():
+            for preset in morton_presets_for_mode(mode):
+                if preset not in out:
+                    out.append(preset)
+        return tuple(out)
+    return tuple(ALL_CSG_PRESETS)
+
+
+def all_csg_presets() -> tuple[str, ...]:
+    out = list(ALL_CSG_PRESETS)
+    for preset in all_csg_presets_for_format("morton"):
+        if preset not in out:
+            out.append(preset)
+    return tuple(out)
+
 
 def world_identity_for(settings: dict) -> dict:
     """The part of the settings that determines canonical chunk contents."""
     s = {**WORLD_DEFAULTS, **settings}
+    fmt = s.get("format") or "chunks"
+    if fmt == "morton":
+        mode = s.get("mode")
+        if mode not in morton_modes():
+            mode = default_morton_mode()
+        allowed = morton_presets_for_mode(mode)
+        csg_preset = s.get("csg_preset")
+        if csg_preset not in allowed:
+            csg_preset = default_csg_preset_for(mode, "morton")
+        return {
+            "format": "morton",
+            "preset": s["preset"],
+            "seed": int(s["seed"]),
+            "field_args": {"solidity": float(s["solidity"])},
+            "mode": mode,
+            "csg_preset": csg_preset,
+            "morton_version": MORTON_WORLD_VERSION,
+        }
     identity = {
         "preset": s["preset"],
         "field": s["field"],
@@ -61,6 +163,35 @@ def world_identity_for(settings: dict) -> dict:
     return identity
 
 
+def _normalize_choices(settings: dict, *, format_changed: bool,
+                       mode_explicit: bool, csg_explicit: bool) -> dict:
+    """Fill a compatible mode/csg_preset for ``settings['format']``.
+
+    Used by CLI/DB merging; admin patches validate explicit values instead of
+    silently replacing them.
+    """
+    s = dict(settings)
+    fmt = s.get("format") or "chunks"
+    if fmt not in WORLD_FORMATS:
+        raise ValueError("format must be one of: " + ", ".join(WORLD_FORMATS))
+    s["format"] = fmt
+    modes = modes_for_format(fmt)
+    if mode_explicit:
+        if s.get("mode") not in modes:
+            raise ValueError("mode must be one of: " + ", ".join(modes))
+    elif s.get("mode") not in modes:
+        s["mode"] = default_morton_mode() if fmt == "morton" else "wfc"
+    allowed = csg_presets_for_mode_format(s["mode"], fmt)
+    if csg_explicit:
+        if s.get("csg_preset") not in allowed:
+            raise ValueError(
+                f"csg_preset for mode {s['mode']} must be one of: " +
+                ", ".join(allowed))
+    elif format_changed or s.get("csg_preset") not in allowed:
+        s["csg_preset"] = default_csg_preset_for(s["mode"], fmt)
+    return s
+
+
 def resolve_world_settings(cli: dict, db_meta: dict | None) -> dict:
     """Merge explicit CLI world flags with the settings stored in the DB.
 
@@ -71,11 +202,15 @@ def resolve_world_settings(cli: dict, db_meta: dict | None) -> dict:
       world as the DB (otherwise the DB must be wiped with --reset-db).
     """
     cli = {k: cli.get(k) for k in WORLD_KEYS}
+    if cli["format"] is not None and cli["format"] not in WORLD_FORMATS:
+        raise ValueError("format must be one of: " + ", ".join(WORLD_FORMATS))
     if db_meta is None:
         out = {k: (cli[k] if cli[k] is not None else WORLD_DEFAULTS[k])
                for k in WORLD_KEYS}
+        if cli["format"] == "morton" and cli["mode"] is None:
+            out["mode"] = default_morton_mode()
         if cli["csg_preset"] is None:
-            out["csg_preset"] = default_csg_preset(out["mode"])
+            out["csg_preset"] = default_csg_preset_for(out["mode"], out["format"])
         return out
     db_settings = {**WORLD_DEFAULTS,
                    **{k: v for k, v in db_meta.get("settings", {}).items()
@@ -84,10 +219,13 @@ def resolve_world_settings(cli: dict, db_meta: dict | None) -> dict:
     gen_cli = {k: cli[k] for k in GENERATION_KEYS if cli[k] is not None}
     if gen_cli:
         candidate = {**db_settings, **gen_cli}
-        if ("mode" in gen_cli and "csg_preset" not in gen_cli and
-                candidate["csg_preset"] not in csg_presets_for_mode(
-                    candidate["mode"])):
-            candidate["csg_preset"] = default_csg_preset(candidate["mode"])
+        format_changed = ("format" in gen_cli and
+                          gen_cli["format"] != db_settings["format"])
+        candidate = _normalize_choices(
+            candidate, format_changed=format_changed,
+            mode_explicit="mode" in gen_cli,
+            csg_explicit="csg_preset" in gen_cli,
+        )
         if world_identity_for(candidate) != db_identity:
             raise ValueError(
                 "the database belongs to a different world configuration "
@@ -96,10 +234,9 @@ def resolve_world_settings(cli: dict, db_meta: dict | None) -> dict:
             )
         base = candidate
     else:
-        base = db_settings
-        if (base["mode"] in ("primitives", "pruned") and
-                base["csg_preset"] not in csg_presets_for_mode(base["mode"])):
-            base["csg_preset"] = default_csg_preset(base["mode"])
+        base = _normalize_choices(
+            db_settings, format_changed=False, mode_explicit=False,
+            csg_explicit=False)
     for k in RUNTIME_KEYS:
         if cli[k] is not None:
             base[k] = cli[k]
@@ -122,6 +259,7 @@ class Config:
     auth_lockout: float = 60.0
 
     # One shared world, fixed at startup.
+    format: str = "chunks"
     preset: str = "caves"
     field: str = "caverns"
     mode: str = "wfc"
@@ -156,18 +294,19 @@ class Config:
         self.lnh_chunks = int(self.lnh_chunks)
         self.db_path = Path(self.db_path)
         self.kernel_dir = Path(self.kernel_dir)
-        if self.mode not in WORLD_MODES:
-            raise ValueError("mode must be one of: " + ", ".join(WORLD_MODES))
+        if self.format not in WORLD_FORMATS:
+            raise ValueError("format must be one of: " +
+                             ", ".join(WORLD_FORMATS))
+        modes = modes_for_format(self.format)
+        if self.mode not in modes:
+            raise ValueError("mode must be one of: " + ", ".join(modes))
         if self.csg_preset is None:
-            self.csg_preset = default_csg_preset(self.mode)
-        allowed = csg_presets_for_mode(self.mode)
+            self.csg_preset = default_csg_preset_for(self.mode, self.format)
+        allowed = csg_presets_for_mode_format(self.mode, self.format)
         if self.csg_preset not in allowed:
             raise ValueError(
                 f"csg_preset for mode {self.mode} must be one of: " +
                 ", ".join(allowed))
-        if self.csg_preset not in ALL_CSG_PRESETS:
-            raise ValueError("csg_preset must be one of: " +
-                             ", ".join(ALL_CSG_PRESETS))
         if not self.password:
             raise ValueError("a server password is required")
         if self.admin_password and self.admin_password == self.password:
@@ -198,6 +337,7 @@ class Config:
 
     def public_world(self) -> dict:
         return {
+            "format": self.format,
             "preset": self.preset,
             "field": self.field,
             "mode": self.mode,
