@@ -126,50 +126,57 @@ def _default_shutdown() -> None:
     os.kill(os.getpid(), signal.SIGTERM)
 
 
+def build_generator(config: Config, tileset):
+    """Construct the generator class that serves ``config.format``."""
+    if config.format == "wfc-tileset":
+        from .tileset_gallery import TilesetGalleryGenerator
+
+        return TilesetGalleryGenerator(
+            tileset,
+            seed=config.seed,
+            field=config.field,
+            field_args=config.field_args,
+            attempts=config.attempts,
+            lnh_chunks=config.lnh_chunks,
+            mode=config.mode,
+            csg_preset=config.csg_preset,
+            format=config.format,
+            preset=config.preset,
+        )
+    from .generator import GpcGenerator
+
+    return GpcGenerator(
+        tileset,
+        kernel_dir=config.kernel_dir,
+        device=config.device,
+        build=config.build_kernel,
+        seed=config.seed,
+        field=config.field,
+        field_args=config.field_args,
+        canopy=config.canopy,
+        biomes=config.biomes,
+        attempts=config.attempts,
+        lnh_chunks=config.lnh_chunks,
+        mode=config.mode,
+        csg_preset=config.csg_preset,
+        format=config.format,
+        preset=config.preset,
+    )
+
+
 def create_app(config: Config, *, generator=None, tileset=None,
-               tileset_factory=None, shutdown=None) -> web.Application:
+               tileset_factory=None, generator_factory=None,
+               shutdown=None) -> web.Application:
     """Build the application.  Tests pass a fake generator and tileset."""
     if tileset_factory is None:
         from wfc3d.tileset import get as get_tileset
         tileset_factory = get_tileset
+    if generator is None and generator_factory is None:
+        generator_factory = build_generator
     if generator is None:
         if tileset is None:
             tileset = tileset_factory(config.preset)
-        if config.format == "wfc-tileset":
-            from .tileset_gallery import TilesetGalleryGenerator
-
-            generator = TilesetGalleryGenerator(
-                tileset,
-                seed=config.seed,
-                field=config.field,
-                field_args=config.field_args,
-                attempts=config.attempts,
-                lnh_chunks=config.lnh_chunks,
-                mode=config.mode,
-                csg_preset=config.csg_preset,
-                format=config.format,
-                preset=config.preset,
-            )
-        else:
-            from .generator import GpcGenerator
-
-            generator = GpcGenerator(
-                tileset,
-                kernel_dir=config.kernel_dir,
-                device=config.device,
-                build=config.build_kernel,
-                seed=config.seed,
-                field=config.field,
-                field_args=config.field_args,
-                canopy=config.canopy,
-                biomes=config.biomes,
-                attempts=config.attempts,
-                lnh_chunks=config.lnh_chunks,
-                mode=config.mode,
-                csg_preset=config.csg_preset,
-                format=config.format,
-                preset=config.preset,
-            )
+        generator = generator_factory(config, tileset)
     if tileset is None:
         raise ValueError("tileset is required when a generator is supplied")
 
@@ -183,6 +190,7 @@ def create_app(config: Config, *, generator=None, tileset=None,
             store, generator, tileset,
             memory_chunks=config.memory_chunks,
             failure_cooldown=config.failure_cooldown,
+            generator_factory=generator_factory,
         )
     except Exception:
         store.close()

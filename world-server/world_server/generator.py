@@ -43,6 +43,10 @@ from .config import WORLD_FORMATS, field_forces_biomes, mode_uses_biomes
 
 
 class GpcGenerator:
+    # Formats served by this generator class; the chunk service swaps to a
+    # different generator when the requested format is outside this set.
+    FORMATS = ("chunks", "morton")
+
     def __init__(self, tileset, *, kernel_dir: str | Path, device: str | None,
                  build: bool, seed: int, field: str, field_args: dict,
                  attempts: int, lnh_chunks: int, mode: str = "wfc",

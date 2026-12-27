@@ -106,6 +106,8 @@ def macro_gallery_chunks(tileset) -> dict[tuple[int, int, int], bytes]:
 class TilesetGalleryGenerator:
     """Generator interface for the ``wfc-tileset`` format (no GPC/kernel)."""
 
+    FORMATS = ("wfc-tileset",)
+
     def __init__(self, tileset, *, seed: int = 0, field: str = "uniform",
                  field_args: dict | None = None, attempts: int = 1,
                  lnh_chunks: int = 2000, mode: str = "fine",

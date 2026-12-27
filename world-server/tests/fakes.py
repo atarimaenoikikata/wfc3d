@@ -165,11 +165,13 @@ class FakeGenerator:
 
 
 @asynccontextmanager
-async def run_server(config, generator, *, tileset_factory=None, shutdown=None):
+async def run_server(config, generator, *, tileset_factory=None, shutdown=None,
+                     generator_factory=None):
     if hasattr(generator, "seed"):
         generator.seed = int(config.seed)
     app = create_app(config, generator=generator, tileset=FakeTileset(),
                      tileset_factory=tileset_factory or (lambda name: FakeTileset()),
+                     generator_factory=generator_factory,
                      shutdown=shutdown)
     runner = web.AppRunner(app, access_log=None, shutdown_timeout=2.0)
     await runner.setup()

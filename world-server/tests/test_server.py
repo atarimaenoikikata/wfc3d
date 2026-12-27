@@ -1371,6 +1371,101 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(service.store.stats()["payload_bytes"], 4096)
                 await admin.close()
 
+    async def test_admin_switch_swaps_generator_across_gallery_boundary(self):
+        from tests.fakes import FakeTileset
+        from world_server.tileset_gallery import TilesetGalleryGenerator
+
+        class GpcLike(FakeGenerator):
+            FORMATS = ("chunks", "morton")
+
+            def __init__(self):
+                super().__init__()
+                self.closed = False
+
+            def reconfigure(self, tileset, *, seed, field, field_args,
+                            attempts, lnh_chunks, mode="wfc", csg_preset=None,
+                            format="chunks", preset=None, canopy=False,
+                            biomes=False):
+                if format == "wfc-tileset":
+                    raise ValueError(
+                        "wfc-tileset is served by TilesetGalleryGenerator, "
+                        "not GpcGenerator")
+                super().reconfigure(
+                    tileset, seed=seed, field=field, field_args=field_args,
+                    attempts=attempts, lnh_chunks=lnh_chunks, mode=mode,
+                    csg_preset=csg_preset, format=format, preset=preset,
+                    canopy=canopy, biomes=biomes)
+
+            def close(self):
+                self.closed = True
+
+        created = []
+
+        def factory(config, tileset):
+            if config.format == "wfc-tileset":
+                return TilesetGalleryGenerator(
+                    tileset, seed=config.seed, field=config.field,
+                    field_args=config.field_args, attempts=config.attempts,
+                    lnh_chunks=config.lnh_chunks, mode=config.mode,
+                    csg_preset=config.csg_preset, format=config.format,
+                    preset=config.preset)
+            gen = GpcLike()
+            gen.reconfigure(
+                tileset, seed=config.seed, field=config.field,
+                field_args=config.field_args, attempts=config.attempts,
+                lnh_chunks=config.lnh_chunks, mode=config.mode,
+                csg_preset=config.csg_preset, format=config.format,
+                preset=config.preset, canopy=config.canopy,
+                biomes=config.biomes)
+            created.append(gen)
+            return gen
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, ephemeral=True, view_radius=0)
+            gen = GpcLike()
+            async with run_server(
+                    cfg, gen, tileset_factory=lambda name: FakeTileset(),
+                    generator_factory=factory) as (_http, ws_url, app):
+                service = app[SERVICE_KEY]
+                admin = await connect(ws_url, "admin")
+                await admin.wait_for(
+                    lambda it: it[0] == "json"
+                    and it[1].get("type") == "welcome")
+
+                async def set_settings(settings):
+                    await admin.send({"type": "admin",
+                                      "action": "set_settings",
+                                      "settings": settings})
+                    res = await admin.wait_for(
+                        lambda it: it[0] == "json"
+                        and it[1].get("type") == "admin_result")
+                    self.assertTrue(res[-1][1]["ok"], res[-1][1])
+                    welcome = await admin.wait_for(
+                        lambda it: it[0] == "json"
+                        and it[1].get("type") == "welcome")
+                    return welcome[-1][1]["world"]
+
+                world = await set_settings({"format": "wfc-tileset"})
+                self.assertEqual((world["format"], world["mode"]),
+                                 ("wfc-tileset", "fine"))
+                self.assertIsInstance(service.generator,
+                                      TilesetGalleryGenerator)
+                self.assertTrue(gen.closed)
+                payload, meta = service.generator.generate((0, 0, 0))
+                self.assertEqual(len(payload), 4096)
+                self.assertEqual(meta["format"], "wfc-tileset")
+
+                world = await set_settings({"format": "chunks"})
+                self.assertEqual((world["format"], world["mode"]),
+                                 ("chunks", "primitives"))
+                self.assertIsInstance(service.generator, GpcLike)
+                self.assertIsNot(service.generator, gen)
+                self.assertEqual(len(created), 1)
+                self.assertEqual(service.lnh_stats()["mode"], "primitives")
+                self.assertEqual(
+                    len(service.generate_blocking((0, 0, 0))), 4096)
+                await admin.close()
+
     async def test_create_app_wfc_tileset_uses_gallery_without_gpc(self):
         from tests.fakes import FakeTileset
         from world_server.app import create_app

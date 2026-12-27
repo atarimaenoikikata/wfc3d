@@ -21,9 +21,11 @@ class ChunkService:
     """
 
     def __init__(self, store: ChunkStore, generator, tileset, *,
-                 memory_chunks: int = 2000, failure_cooldown: float = 30.0):
+                 memory_chunks: int = 2000, failure_cooldown: float = 30.0,
+                 generator_factory=None):
         self.store = store
         self.generator = generator
+        self.generator_factory = generator_factory
         self.tileset = tileset
         self._materials = np.asarray(tileset.tile_materials(), dtype=np.uint8)
         self.memory_limit = int(memory_chunks)
@@ -201,15 +203,30 @@ class ChunkService:
         cleared.  Returns the new tileset.
         """
         tileset = tileset_factory(config.preset)
-        self.generator.reconfigure(
-            tileset, seed=config.seed, field=config.field,
-            field_args=config.field_args, canopy=config.canopy,
-            biomes=config.biomes,
-            attempts=config.attempts,
-            lnh_chunks=config.lnh_chunks, mode=config.mode,
-            csg_preset=config.csg_preset, format=config.format,
-            preset=config.preset,
-        )
+        formats = getattr(self.generator, "FORMATS", None)
+        if (formats is not None and config.format not in formats
+                and self.generator_factory is not None):
+            # Crossing the GPC/gallery boundary needs a different generator
+            # class (e.g. GpcGenerator cannot serve wfc-tileset and the
+            # gallery generator cannot serve chunks/morton).  Build the new
+            # generator first so a failure leaves the old one intact.
+            new_generator = self.generator_factory(config, tileset)
+            old_generator = self.generator
+            self.generator = new_generator
+            try:
+                old_generator.close()
+            except Exception:
+                pass
+        else:
+            self.generator.reconfigure(
+                tileset, seed=config.seed, field=config.field,
+                field_args=config.field_args, canopy=config.canopy,
+                biomes=config.biomes,
+                attempts=config.attempts,
+                lnh_chunks=config.lnh_chunks, mode=config.mode,
+                csg_preset=config.csg_preset, format=config.format,
+                preset=config.preset,
+            )
         self.store.reset(config.world_identity(), settings=config.persisted_settings())
         self.tileset = tileset
         self._materials = np.asarray(tileset.tile_materials(), dtype=np.uint8)
