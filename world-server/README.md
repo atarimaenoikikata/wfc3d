@@ -118,12 +118,16 @@ WFC-backed generators only: `chunks` `wfc`/`hybrid` and `morton`
 blends regional parameter variants of the selected density field (e.g.
 `caverns` upper/lower/wide/narrow bands, `islands` high/low/dense/wispy,
 `terrain` plains/hills/highlands, `spires` tall/short/broad, `plateaus`
-flat/terraced/rugged/high, `uniform` dense/sparse).  It is host-side only:
-the kernel is unchanged and only the density input to WFC changes, so the
-world stays infinite and order-independent.  No palette/colour recolouring is
-done yet (shape/density biomes only); definitions and weights live in
-`wfc3d/biomes.py`.  For `chunks` `primitives`/`pruned`, `morton`
-`fields`/`csg` and `wfc-tileset` the flag is ignored and normalised to false.
+flat/terraced/rugged/high, `uniform` dense/sparse).  The `mixed` field always
+forces `biomes` on and switches between the terrain families (`caverns`,
+`islands`, `terrain`, `spires`, `plateaus`) from region to region; its
+`biomes` setting is normalised to true for WFC modes and reflected in the
+identity.  It is host-side only: the kernel is unchanged and only the density
+input to WFC changes, so the world stays infinite and order-independent.  No
+palette/colour recolouring is done yet (shape/density biomes only);
+definitions and weights live in `wfc3d/biomes.py`.  For `chunks`
+`primitives`/`pruned`, `morton` `fields`/`csg` and `wfc-tileset` the flag is
+ignored and normalised to false.
 
 All modes stream arbitrary chunks on demand; layer modes clear the scratch
 structures 2–7 per chunk, so LNH memory stays bounded by one chunk (plus WFC
@@ -300,7 +304,9 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   grove terrain is now the `plateaus` field).
   `biomes` is an independent checkbox (**Biomes**) shown and sent only for
   `chunks` `wfc`/`hybrid` and `morton` `hierarchical`; it is hidden/omitted
-  (and normalised to false) for all other formats/modes.
+  (and normalised to false) for all other formats/modes.  Selecting field
+  `mixed` checks and disables the Biomes checkbox (and the server forces
+  `biomes: true`).
   Switching **Format**
   auto-selects a compatible mode and CSG preset (`chunks`: `primitives`/`spires`;
   `morton`: `fields`/`hills`; `wfc-tileset`: `fine`/hidden `garden`) and
@@ -347,7 +353,7 @@ shared world):
 |---|---|---|
 | `--format` | `chunks` | chunk-source format (`chunks` per-chunk WFC/LNH layers, `morton` global Morton-key LNH world, `wfc-tileset` CPU-only floating WFC tileset gallery) |
 | `--preset` | `grove` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`, `grove`); selects the tileset shown by `wfc-tileset` |
-| `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `plateaus`); ignored by `morton` `fields`/`csg` and `wfc-tileset`, used by `morton` `hierarchical` |
+| `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `plateaus`, `mixed`); `mixed` switches terrain families across biome regions and forces `biomes` on; ignored by `morton` `fields`/`csg` and `wfc-tileset`, used by `morton` `hierarchical` |
 | `--canopy` / `--no-canopy` | off | enable/disable the sweeping canopy overlay for all `chunks` modes (`wfc`, `hybrid`, `primitives`, `pruned`); independent of the density field (ignored by `morton` and `wfc-tileset`) |
 | `--biomes` / `--no-biomes` | off (or stored world) | enable/disable regional biome variation of the density field for WFC-backed generators (`chunks` `wfc`/`hybrid`, `morton` `hierarchical`); ignored and normalised to false by `chunks` `primitives`/`pruned`, `morton` `fields`/`csg` and `wfc-tileset` |
 | `--mode` | `primitives` (`chunks`) / `fields` (`morton`) / `fine` (`wfc-tileset`) | `chunks`: `wfc`, `hybrid`, `primitives`, `pruned`; `morton`: `fields`, `csg`, `hierarchical`; `wfc-tileset`: `fine`, `macro` |

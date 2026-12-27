@@ -5,6 +5,7 @@ import math
 from dataclasses import dataclass, field as dc_field
 from pathlib import Path
 
+from wfc3d.density import FORCED_BIOME_FIELDS
 from wfc3d.layers import (
     ALL_CSG_PRESETS, csg_presets_for_mode, default_csg_preset,
 )
@@ -107,6 +108,11 @@ def mode_uses_biomes(format_: str = "chunks", mode: str = "wfc") -> bool:
     return mode in ("wfc", "hybrid")
 
 
+def field_forces_biomes(field: str | None) -> bool:
+    """Fields such as ``mixed`` always blend biomes."""
+    return field in FORCED_BIOME_FIELDS
+
+
 def all_world_modes() -> tuple[str, ...]:
     out = list(WORLD_MODES)
     for mode in (*morton_modes(), *TILESET_GALLERY_MODES):
@@ -201,7 +207,7 @@ def world_identity_for(settings: dict) -> dict:
                 "mode": mode,
                 "hier_version": HIER_VERSION,
             }
-            if s.get("biomes"):
+            if s.get("biomes") or field_forces_biomes(s.get("field")):
                 identity["biomes"] = True
             return identity
         allowed = morton_presets_for_mode(mode)
@@ -229,7 +235,8 @@ def world_identity_for(settings: dict) -> dict:
     # legacy field="canopy" implies the overlay, so it keeps its old identity.
     if s.get("canopy") and s["field"] != "canopy":
         identity["canopy"] = True
-    if s.get("biomes") and s["mode"] in ("wfc", "hybrid"):
+    if (s.get("biomes") or field_forces_biomes(s.get("field"))) \
+            and s["mode"] in ("wfc", "hybrid"):
         identity["biomes"] = True
     if s["mode"] != "wfc":
         identity["mode"] = s["mode"]
@@ -275,6 +282,8 @@ def _normalize_choices(settings: dict, *, format_changed: bool,
         s["csg_preset"] = default_csg_preset_for(s["mode"], fmt)
     if not mode_uses_biomes(fmt, s["mode"]):
         s["biomes"] = False
+    elif field_forces_biomes(s.get("field")):
+        s["biomes"] = True
     return s
 
 
@@ -301,6 +310,10 @@ def resolve_world_settings(cli: dict, db_meta: dict | None) -> dict:
                 ", ".join(modes_for_format(out["format"])))
         if cli["csg_preset"] is None:
             out["csg_preset"] = default_csg_preset_for(out["mode"], out["format"])
+        if not mode_uses_biomes(out["format"], out["mode"]):
+            out["biomes"] = False
+        elif field_forces_biomes(out["field"]):
+            out["biomes"] = True
         return out
     db_settings = {**WORLD_DEFAULTS,
                    **{k: v for k, v in db_meta.get("settings", {}).items()
@@ -402,6 +415,8 @@ class Config:
             raise ValueError("mode must be one of: " + ", ".join(modes))
         if not mode_uses_biomes(self.format, self.mode):
             self.biomes = False
+        elif field_forces_biomes(self.field):
+            self.biomes = True
         allowed = csg_presets_for_mode_format(self.mode, self.format)
         if not allowed:
             # Modes without CSG presets (Morton hierarchical) do not require

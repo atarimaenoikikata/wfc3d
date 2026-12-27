@@ -72,9 +72,9 @@ from wfc3d.world import World, chunks_around, chunk_seed
 
 # --- параметры генерации -----------------------------------------------------
 PRESET = "grove"      # образец: caves | islands | terrain | spires | arches | grove
-FIELD = "plateaus"    # поле плотности: uniform | terrain | caverns | islands | spires | plateaus
+FIELD = "plateaus"    # поле плотности: uniform | terrain | caverns | islands | spires | plateaus | mixed
 CANOPY = True         # накладка крон/стволов поверх пустых вокселей
-BIOMES = True         # региональные биомы плотности (только WFC-режимы)
+BIOMES = True         # региональные биомы плотности (только WFC-режимы; mixed включает их сам)
 SEED = 20260214       # seed мира: тот же seed -> тот же мир
 RADIUS = 1            # радиус области в чанках (1 -> 3x3x3 = 27 чанков)
 SOLIDITY = 0.30       # целевая доля заполнения (смысл зависит от поля)

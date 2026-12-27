@@ -409,6 +409,7 @@
     const showCsg = WFCApp.modeUsesCsgPreset(mode, format);
     const showCanopy = WFCApp.modeUsesCanopy(mode, format);
     const showBiomes = WFCApp.modeUsesBiomes(mode, format);
+    const forcedBiomes = showBiomes && $('admin-field').value === 'mixed';
     const showSolidity = showWfc || format === 'morton';
     const isTileset = format === 'wfc-tileset';
     if (showCsg) fillCsgPresets(mode, $('admin-csg-preset').value, format);
@@ -423,9 +424,11 @@
       el.classList.toggle('hidden', !showCanopy);
       if ('disabled' in el) el.disabled = !showCanopy;
     }
+    const biomesEl = $('admin-biomes');
+    if (biomesEl && forcedBiomes) biomesEl.checked = true;
     for (const el of genForm.querySelectorAll('[data-biomes-only]')) {
       el.classList.toggle('hidden', !showBiomes);
-      if ('disabled' in el) el.disabled = !showBiomes;
+      if ('disabled' in el) el.disabled = !showBiomes || forcedBiomes;
     }
     for (const el of genForm.querySelectorAll('[data-csg-only]')) {
       el.classList.toggle('hidden', !showCsg);
@@ -441,12 +444,12 @@
         note.textContent = 'wfc-tileset shows the selected preset\'s WFC tileset directly as a floating 8×8 board in an empty world, with no GPC/kernel. fine shows the 2³ tiles; macro shows the 4³ hierarchical macro tiles. Only preset and mode apply; seed, field, canopy, biomes, solidity, attempts and CSG preset are hidden and not sent.';
       } else if (format === 'morton') {
         if (mode === 'hierarchical') {
-          note.textContent = 'morton hierarchical runs two-level WFC on the GPC: 4³ macro tiles first, then macro-constrained 2³ fine tiles, with fine and macro domains in Morton-keyed LNH structure 1. field, biomes, solidity and attempts apply; canopy and CSG presets do not apply. Preset selects the fine tileset, palette and macro tileset.';
+          note.textContent = 'morton hierarchical runs two-level WFC on the GPC: 4³ macro tiles first, then macro-constrained 2³ fine tiles, with fine and macro domains in Morton-keyed LNH structure 1. field, biomes, solidity and attempts apply; field mixed forces biomes on; canopy and CSG presets do not apply. Preset selects the fine tileset, palette and macro tileset.';
         } else {
           note.textContent = 'morton builds a global Morton-key LNH world from the seed and solidity. fields uses hills/caverns and csg uses garden/spires (own CSG preset list); field, canopy, biomes and attempts are hidden and not sent. Preset still selects the palette and atmosphere.';
         }
       } else if (showWfc) {
-        note.textContent = 'chunks WFC modes generate geometry from WFC, with optional sweeping canopy overlay and biomes; field, canopy, biomes, solidity and attempts apply. CSG preset applies only to primitives/pruned. Preset still selects the palette and atmosphere.';
+        note.textContent = 'chunks WFC modes generate geometry from WFC, with optional sweeping canopy overlay and biomes; field, canopy, biomes, solidity and attempts apply; field mixed switches terrain families across biomes and forces biomes on. CSG preset applies only to primitives/pruned. Preset still selects the palette and atmosphere.';
       } else if (mode === 'pruned') {
         note.textContent = 'pruned uses its own CSG presets (lattice/roots/coral/ruins), seed, erosion and LNH BFS pruning, plus the optional canopy overlay; field, biomes, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
       } else {
@@ -593,6 +596,7 @@
   genCancelBtn.addEventListener('click', cancelGenModal);
   $('admin-format').addEventListener('change', onFormatChange);
   $('admin-mode').addEventListener('change', syncGenModeFields);
+  $('admin-field').addEventListener('change', syncGenModeFields);
   genForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
     pendingAdminSource = 'gen';

@@ -34,9 +34,13 @@ def main() -> int:
     kinds = sorted(dn.FIELDS)
     check("biomes exist for every density field",
           all(len(bm.biomes_for(k, {"solidity": 0.3})) >= 2 for k in kinds))
-    check("biome variants preserve field kind",
-          all(b.kind == k for k in kinds
+    check("biome variants preserve field kind (except mixed)",
+          all(b.kind == k for k in kinds if k != "mixed"
               for b in bm.biomes_for(k, {"solidity": 0.3})))
+    mixed_specs = bm.biomes_for("mixed", {"solidity": 0.3})
+    check("mixed field contains multiple terrain families",
+          len({b.kind for b in mixed_specs}) == len(bm.MIXED_KINDS)
+          and set(bm.MIXED_KINDS) == {b.kind for b in mixed_specs})
 
     weights_ok = True
     for k in kinds:
@@ -68,6 +72,8 @@ def main() -> int:
 
     off_ok = True
     for k in kinds:
+        if k in dn.FORCED_BIOME_FIELDS:
+            continue
         got = dn.field(k, 1, 0, -1, seed=7, biomes=False, solidity=0.3)
         fn = dn.FIELDS[k]
         want = np.asarray(fn(1, 0, -1, 1, 1, 1, solidity=0.3), np.float64)
@@ -75,6 +81,20 @@ def main() -> int:
         if not np.array_equal(got, want):
             off_ok = False
     check("biomes=False path is bit-identical to the original field", off_ok)
+
+    forced_ok = all(
+        np.array_equal(
+            dn.field(k, 2, -1, 4, seed=9, biomes=False, solidity=0.3),
+            dn.field(k, 2, -1, 4, seed=9, biomes=True, solidity=0.3))
+        for k in dn.FORCED_BIOME_FIELDS)
+    check("forced-biome fields ignore biomes=False", forced_ok)
+
+    specs, ws = bm.biome_weights("mixed", -3, -1, -3, 6, 2, 6,
+                                 seed=42, field_args={"solidity": 0.3})
+    dom = np.argmax(np.stack(ws), axis=0)
+    present = {specs[i].kind for i in np.unique(dom)}
+    check("mixed field switches between several families across the world",
+          len(present) >= 3, f"families={sorted(present)}")
 
     # Adjacent chunks must agree on their shared boundary (the map is evaluated
     # in world coordinates, not per chunk).
@@ -136,6 +156,16 @@ def main() -> int:
                                density=density, max_attempts=4)
     ok = (tiles != rf.UNSET).all() and not rf.check_chunk(ts, tiles)
     check("reference WFC with biome density has no violations", bool(ok))
+
+    # The mixed field also works with biomes=False (it force-enables biomes).
+    w_mixed = World(None, ts, seed=7, field="mixed",
+                    field_args={"solidity": 0.3}, biomes=False)
+    tiles_m, _tol_m, _att_m = rf.run(ts, 1, -1, 2, 54321,
+                                     density=w_mixed.density((1, -1, 2)),
+                                     max_attempts=4)
+    ok_m = (tiles_m != rf.UNSET).all() and not rf.check_chunk(ts, tiles_m)
+    check("reference WFC with mixed field (biomes=False) has no violations",
+          bool(ok_m))
 
     print(f"OK ({time.perf_counter() - t0:.1f}s)" if not fails
           else f"FAILED ({fails})")

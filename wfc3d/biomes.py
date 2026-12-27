@@ -13,6 +13,10 @@ The host blends the target fill fractions of the biome fields; the GPC still
 receives only the usual 512 density buckets.  ``biomes=False`` keeps the
 original single-field path bit-identical.
 
+The special ``mixed`` field uses the same biome map to switch between terrain
+*families* (caverns, islands, terrain, spires, plateaus), and always enables
+biomes.
+
 The :class:`Biome` record deliberately carries only density parameters today.
 Future per-biome palette/material data can be attached to it without changing
 how the WFC solver works.
@@ -27,6 +31,7 @@ CELLS = 16               # voxels per chunk side (kept in sync with density.py)
 BIOME_SCALE = 96.0       # noise wavelength in voxels (~6 chunks)
 BIOME_WARP = 22.0        # domain-warp amplitude in voxels
 BIOME_TEMPERATURE = 0.06 # softmax sharpness of the biome weights
+BIOME_MIXED_TEMPERATURE = 0.04  # sharper field-family borders for "mixed"
 
 M64 = (1 << 64) - 1
 
@@ -179,11 +184,22 @@ def _variants(kind: str, a: dict) -> list[Biome]:
     return [Biome("base", kind, dict(a))]
 
 
+MIXED_KINDS = ("caverns", "islands", "terrain", "spires", "plateaus")
+
+
+def _mixed_variants(field_args: dict | None) -> list[Biome]:
+    """The ``mixed`` field: one biome per terrain family."""
+    return [Biome(kind, kind, _base_args(kind, field_args))
+            for kind in MIXED_KINDS]
+
+
 def biomes_for(kind: str, field_args: dict | None = None) -> tuple[Biome, ...]:
     """Regional variants for density field ``kind`` (empty if unknown)."""
     from .density import FIELDS
     if kind not in FIELDS:
         return ()
+    if kind == "mixed":
+        return tuple(_mixed_variants(field_args))
     return tuple(_variants(kind, _base_args(kind, field_args)))
 
 
@@ -236,7 +252,9 @@ def biome_weights(kind: str, cx: int, cy: int, cz: int,
         for i, b in enumerate(specs)
     ])
     raw -= raw.max(axis=0, keepdims=True)
-    w = np.exp(raw / BIOME_TEMPERATURE)
+    temperature = (BIOME_MIXED_TEMPERATURE if kind == "mixed"
+                   else BIOME_TEMPERATURE)
+    w = np.exp(raw / temperature)
     w /= w.sum(axis=0, keepdims=True)
     return specs, [w[i] for i in range(len(specs))]
 

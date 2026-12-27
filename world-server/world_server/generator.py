@@ -39,7 +39,7 @@ from wfc3d.layers import LayeredWorld, default_csg_preset
 from wfc3d.profiles import PROFILE_MODULES, profile_for
 from wfc3d.world import World, chunk_seed
 
-from .config import WORLD_FORMATS, mode_uses_biomes
+from .config import WORLD_FORMATS, field_forces_biomes, mode_uses_biomes
 
 
 class GpcGenerator:
@@ -97,7 +97,8 @@ class GpcGenerator:
         self.field = field
         self.field_args = dict(field_args)
         self.canopy = bool(canopy) or field == "canopy"
-        self.biomes = bool(biomes) and mode_uses_biomes(format, str(mode))
+        uses_biomes = mode_uses_biomes(format, str(mode))
+        self.biomes = uses_biomes and (bool(biomes) or field_forces_biomes(field))
         self.solidity = float(self.field_args.get("solidity", 0.30))
         self.attempts = int(attempts)
         self.lnh_limit = int(lnh_chunks)

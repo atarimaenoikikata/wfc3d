@@ -281,6 +281,19 @@ check('genSettingsFor builds format-aware admin setting payloads', () => {
     App.genSettingsFor('chunks', 'wfc', Object.assign({}, values, {
       biomes: undefined,
     })).biomes, false);
+  // field=mixed force-enables biomes for WFC modes, never for other modes.
+  assert.strictEqual(
+    App.genSettingsFor('chunks', 'wfc', Object.assign({}, values, {
+      field: 'mixed', biomes: false,
+    })).biomes, true);
+  assert.strictEqual(
+    App.genSettingsFor('morton', 'hierarchical', Object.assign({}, values, {
+      field: 'mixed', biomes: false,
+    })).biomes, true);
+  assert.strictEqual(
+    App.genSettingsFor('chunks', 'primitives', Object.assign({}, values, {
+      field: 'mixed', biomes: false,
+    })).biomes, undefined);
   assert.deepStrictEqual(App.genSettingsFor('chunks', 'primitives', values), {
     format: 'chunks', preset: 'caves', mode: 'primitives', seed: 7,
     csg_preset: 'garden', canopy: true,

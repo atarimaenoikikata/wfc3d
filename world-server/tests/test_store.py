@@ -375,6 +375,51 @@ class StoreTests(unittest.TestCase):
                 resolve_world_settings({**empty_cli, "biomes": True},
                                        legacy_meta)
 
+    def test_mixed_field_forces_biomes(self):
+        from world_server.config import field_forces_biomes, world_identity_for
+        self.assertTrue(field_forces_biomes("mixed"))
+        self.assertFalse(field_forces_biomes("caverns"))
+        for mode in ("wfc", "hybrid"):
+            cfg = Config(password="u", mode=mode, field="mixed")
+            self.assertTrue(cfg.biomes)
+            self.assertEqual(cfg.world_identity()["biomes"], True)
+            patched = apply_patch(
+                Config(password="u", mode=mode, field="caverns",
+                       biomes=False), {"field": "mixed"})
+            self.assertTrue(patched.biomes)
+            self.assertEqual(patched.world_identity()["biomes"], True)
+            unforced = apply_patch(patched, {"biomes": False})
+            self.assertTrue(unforced.biomes)
+            self.assertTrue(apply_patch(patched, {"field": "caverns"}).biomes)
+            # Non-WFC modes still ignore biomes even with field=mixed.
+            for other in ("primitives", "pruned"):
+                c = Config(password="u", mode=other, field="mixed")
+                self.assertFalse(c.biomes)
+                self.assertNotIn("biomes", c.world_identity())
+        hier = Config(password="u", format="morton", mode="hierarchical",
+                      field="mixed")
+        self.assertTrue(hier.biomes)
+        self.assertEqual(hier.world_identity()["biomes"], True)
+        self.assertEqual(
+            world_identity_for({"format": "morton", "preset": "caves",
+                                "field": "mixed", "mode": "hierarchical",
+                                "seed": 1, "solidity": 0.3,
+                                "attempts": 4})["biomes"],
+            True)
+        # CLI/default resolution and apply_patch validation accept mixed.
+        empty_cli = {k: None for k in
+                     ("format", "preset", "field", "canopy", "biomes", "mode",
+                      "seed", "solidity", "attempts", "csg_preset",
+                      "view_radius", "view_height", "memory_chunks",
+                      "lnh_chunks")}
+        resolved = resolve_world_settings(
+            {**empty_cli, "mode": "wfc", "field": "mixed", "biomes": False},
+            None)
+        self.assertTrue(resolved["biomes"])
+        self.assertTrue(apply_patch(
+            Config(password="u", mode="wfc", field="mixed"),
+            {"field": "mixed", "biomes": False}).biomes)
+
     def test_morton_hierarchical_identity_and_store(self):
         from world_server.config import (
             HIER_VERSION, WORLD_MODES, csg_presets_for_mode_format,

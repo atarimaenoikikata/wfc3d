@@ -10,7 +10,7 @@ from wfc3d import samples
 from .config import (
     MAX_VIEW_HEIGHT, MAX_VIEW_RADIUS, WORLD_FORMATS, Config,
     csg_presets_for_mode_format, default_csg_preset_for, default_mode_for,
-    mode_uses_biomes, modes_for_format,
+    field_forces_biomes, mode_uses_biomes, modes_for_format,
 )
 
 EDITABLE = (
@@ -123,6 +123,11 @@ def apply_patch(config: Config, patch) -> Config:
             if not _is_int(value) or not (1 <= value <= 10_000_000):
                 raise ValueError(f"{key} must be an integer in [1, 10000000]")
             updates[key] = value
+
+    if not mode_uses_biomes(new_format, new_mode):
+        updates["biomes"] = False
+    elif field_forces_biomes(updates.get("field", config.field)):
+        updates["biomes"] = True
 
     try:
         return replace(config, **updates)

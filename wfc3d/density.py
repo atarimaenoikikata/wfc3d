@@ -89,6 +89,20 @@ def plateaus(cx, cy, cz, nx, ny, nz, *, solidity=0.85, floor=0.0, relief=5.0,
     return np.clip(0.025 + float(solidity) * 0.94 * body, 0.0, 1.0)
 
 
+# Fields whose definition is itself a biome blend; selecting one always
+# enables biomes (the server and UI reflect this too).
+FORCED_BIOME_FIELDS = frozenset({"mixed"})
+
+
+def mixed(cx, cy, cz, nx, ny, nz, *, seed=0, **kw):
+    """Field that switches between terrain families across biome regions.
+
+    It is always biome-blended regardless of the ``biomes`` flag.
+    """
+    return field("mixed", cx, cy, cz, nx, ny, nz,
+                 seed=seed, biomes=True, **kw)
+
+
 FIELDS = {
     "uniform": uniform,
     "terrain": terrain,
@@ -96,6 +110,7 @@ FIELDS = {
     "islands": islands,
     "spires": spires,
     "plateaus": plateaus,
+    "mixed": mixed,
 }
 
 
@@ -116,6 +131,8 @@ def field(kind: str, cx=0, cy=0, cz=0, nx=1, ny=1, nz=1, *,
     if kind not in FIELDS:
         raise KeyError(f"unknown density field {kind!r}; "
                        f"available: {', '.join(sorted(FIELDS))}") from None
+    if kind in FORCED_BIOME_FIELDS:
+        biomes = True
     if not biomes:
         return _eval(kind, cx, cy, cz, nx, ny, nz, kw)
     from . import biomes as bm

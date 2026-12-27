@@ -1039,6 +1039,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn('value="morton"', html)
                     self.assertIn('id="admin-biomes"', html)
                     self.assertIn('data-biomes-only', html)
+                    self.assertIn('value="mixed"', html)
                     self.assertLess(html.index('id="admin-format"'),
                                     html.index('id="admin-preset"'))
                     self.assertIn("chunks — per-chunk WFC/LNH layers", html)

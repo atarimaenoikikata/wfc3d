@@ -120,7 +120,8 @@
       settings.canopy = Boolean(v.canopy);
     }
     if (modeUsesBiomes(mode, fmt)) {
-      settings.biomes = Boolean(v.biomes);
+      // The mixed field switches terrain families, so it always needs biomes.
+      settings.biomes = Boolean(v.biomes) || v.field === 'mixed';
     }
     if (modeUsesCsgPreset(mode, fmt)) {
       settings.csg_preset = v.csg_preset;
