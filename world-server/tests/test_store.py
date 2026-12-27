@@ -413,19 +413,27 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.stats()["chunks"], 0)
         store.close()
 
-    def test_fractional_spherical_view_radius(self):
+    def test_fractional_cylindrical_view_radius(self):
         self.assertEqual(len(chunks_in_view((0, 0, 0), 0)), 1)
-        self.assertEqual(len(chunks_in_view((0, 0, 0), 1)), 7)
-        self.assertEqual(len(chunks_in_view((0, 0, 0), 1.5)), 19)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 1)), 15)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 1.5)), 27)
         self.assertEqual(len(chunks_in_view((0, 0, 0), 1.75)), 27)
-        self.assertEqual(len(chunks_in_view((0, 0, 0), 2)), 33)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 2)), 65)
+        self.assertEqual(len(chunks_in_view((0, 0, 0), 5)), 891)
         coords = chunks_in_view((3, -2, 5), 1.5)
         self.assertEqual(coords[0], (3, -2, 5))
         self.assertEqual(set(coords), {
             (3 + dx, -2 + dy, 5 + dz)
             for dx in range(-1, 2) for dy in range(-1, 2) for dz in range(-1, 2)
-            if dx * dx + dy * dy + dz * dz <= 1.5 * 1.5
+            if dx * dx + dz * dz <= 1.5 * 1.5 and abs(dy) <= 1.5
         })
+        # Vertical neighbours are included even when the 3D distance exceeds
+        # the radius (these are the "ground chunks" the sphere excluded).
+        self.assertIn((1, -1, 0), set(chunks_in_view((0, 0, 0), 1)))
+        self.assertIn((0, -1, 1), set(chunks_in_view((0, 0, 0), 1)))
+        self.assertIn((0, 0, 0), set(chunks_in_view((0, 0, 0), 1)))
+        self.assertNotIn((1, 0, 1), set(chunks_in_view((0, 0, 0), 1)))
+        self.assertNotIn((0, -2, 0), set(chunks_in_view((0, 0, 0), 1)))
         with self.assertRaises(ValueError):
             chunks_in_view((0, 0, 0), -1)
 
@@ -436,8 +444,9 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(same["drawDistance"], 9)
         self.assertEqual(same["fogFar"], 72.0)
         far = WorldHub._env_for_view(base, 10)
-        self.assertEqual(far["drawDistance"], 12.0)
-        self.assertEqual(far["fogFar"], 12.0 * 16.0 * 0.5)
+        need = 2.0 ** 0.5 * 10 + 2.0
+        self.assertAlmostEqual(far["drawDistance"], need)
+        self.assertAlmostEqual(far["fogFar"], need * 16.0 * 0.5)
         self.assertEqual(base["drawDistance"], 9)
         self.assertEqual(base["fogFar"], 72.0)
 

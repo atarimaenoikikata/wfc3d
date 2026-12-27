@@ -1,10 +1,12 @@
 """Per-user view selection.
 
 The view radius is measured in chunks and may be fractional.  A chunk belongs
-to a view when the Euclidean distance between its coordinates and the camera
-chunk is at most ``radius`` (a sphere, not a cube).  Chunks are returned in
-scheduling order: near the camera first, and when a look direction is known,
-chunks in front of the camera before chunks behind it.
+to a view when it lies inside a vertical cylinder around the camera chunk:
+its horizontal (X/Z) distance is at most ``radius``, and its vertical (Y)
+offset is also within ``radius`` (so the cylinder has the same height as the
+former sphere).  Chunks are returned in scheduling order: near the camera
+first, and when a look direction is known, chunks in front of the camera
+before chunks behind it.
 """
 from __future__ import annotations
 
@@ -28,11 +30,13 @@ def normalize_forward(forward) -> tuple[float, float, float] | None:
 
 
 def chunks_in_view(center, radius: float, forward=None) -> list[tuple[int, int, int]]:
-    """All chunk coordinates within Euclidean distance ``radius``, in priority order.
+    """All chunk coordinates inside the view cylinder, in priority order.
 
-    With a ``forward`` look vector, chunks in front of the camera are ranked
-    ahead of equally distant chunks behind it while keeping very near chunks
-    first; without one, ordering is nearest-first (then coordinates).
+    Membership is horizontal distance ``sqrt(dx² + dz²) <= radius`` and
+    vertical offset ``|dy| <= radius``.  With a ``forward`` look vector,
+    chunks in front of the camera are ranked ahead of equally distant chunks
+    behind it while keeping very near chunks first; without one, ordering is
+    nearest-first (then coordinates).
     """
     cx, cy, cz = (int(v) for v in center)
     r = float(radius)
@@ -44,21 +48,22 @@ def chunks_in_view(center, radius: float, forward=None) -> list[tuple[int, int, 
     out: list[tuple[float, int, int, int, int]] = []
     for dx in range(-limit, limit + 1):
         dx2 = dx * dx
-        for dy in range(-limit, limit + 1):
-            dxy2 = dx2 + dy * dy
-            if dxy2 > r2:
+        for dz in range(-limit, limit + 1):
+            h2 = dx2 + dz * dz
+            if h2 > r2:
                 continue
-            for dz in range(-limit, limit + 1):
-                d2 = dxy2 + dz * dz
-                if d2 <= r2:
-                    priority = float(d2)
-                    if fwd is not None and d2 > 0:
-                        d = math.sqrt(d2)
-                        front = (dx * fwd[0] + dy * fwd[1] + dz * fwd[2]) / d
-                        front = max(-1.0, min(1.0, front))
-                        # Front (factor 0.5) ranks ahead of side (1.0) and
-                        # behind (1.5) at similar distances.
-                        priority = d * (1.0 - 0.5 * front)
-                    out.append((priority, d2, cx + dx, cy + dy, cz + dz))
+            for dy in range(-limit, limit + 1):
+                if abs(dy) > r + 1e-9:
+                    continue
+                d2 = h2 + dy * dy
+                priority = float(d2)
+                if fwd is not None and d2 > 0:
+                    d = math.sqrt(d2)
+                    front = (dx * fwd[0] + dy * fwd[1] + dz * fwd[2]) / d
+                    front = max(-1.0, min(1.0, front))
+                    # Front (factor 0.5) ranks ahead of side (1.0) and
+                    # behind (1.5) at similar distances.
+                    priority = d * (1.0 - 0.5 * front)
+                out.append((priority, d2, cx + dx, cy + dy, cz + dz))
     out.sort(key=lambda item: (item[0], item[1], item[2], item[3], item[4]))
     return [(x, y, z) for _priority, _d2, x, y, z in out]

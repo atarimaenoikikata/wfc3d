@@ -342,8 +342,10 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 await a.send({"type": "camera", "chunk": [0, 0, 0],
                               "eye": [8, 26, 8], "forward": [1, 0, 0]})
                 await a.collect_until(
-                    lambda chunks, statuses, last: len(chunks) == 7 and statuses
-                    and statuses[-1]["pending"] == 0 and statuses[-1]["busy"] is False)
+                    lambda chunks, statuses, last: (
+                        len(chunks) == len(chunks_in_view((0, 0, 0), 1))
+                        and statuses and statuses[-1]["pending"] == 0
+                        and statuses[-1]["busy"] is False))
                 self.assertEqual(set(gen.calls), set(chunks_in_view((0, 0, 0), 1)))
                 # Centre first, then the chunk we look at; the one directly
                 # behind the camera is generated last.

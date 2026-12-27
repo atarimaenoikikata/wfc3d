@@ -139,9 +139,9 @@ def parse_args(argv=None):
                          "hills|caverns, morton csg uses garden|spires "
                          "(default: stored world, else the mode's first preset)")
     ap.add_argument("--view-radius", type=float, default=None,
-                    help="spherical chunk radius around each camera (0..12); "
-                         "fractional values allowed (default: stored, else "
-                         "5 = 515 chunks)")
+                    help="cylindrical chunk radius around each camera (0..12): "
+                         "horizontal radius and vertical half-height; fractional "
+                         "values allowed (default: stored, else 5 = 891 chunks)")
     ap.add_argument("--memory-chunks", type=int, default=None,
                     help="hot chunk payloads kept in server RAM (default: stored, else 2000)")
     ap.add_argument("--lnh-chunks", type=int, default=None,

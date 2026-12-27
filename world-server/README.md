@@ -266,7 +266,7 @@ shared world):
 | `--solidity` | `0.30` | density field solidity (also morton solidity) |
 | `--attempts` | `4` | attempts per seam-tolerance step; ignored by `morton` |
 | `--csg-preset` | mode default | `chunks` `primitives`: `garden` (default), `spires`, `caverns`, `crystals`; `chunks` `pruned`: `lattice` (default), `roots`, `coral`, `ruins`; `morton` `fields`: `hills` (default), `caverns`; `morton` `csg`: `garden` (default), `spires` |
-| `--view-radius` | `5` | spherical chunk radius around each camera, `0..12`; fractional values allowed (0 = 1 chunk, 1 = 7, 1.5 = 19, 1.75 = 27, 5 = 515) |
+| `--view-radius` | `5` | cylindrical chunk radius around each camera, `0..12`; horizontal radius and vertical half-height, fractional values allowed (0 = 1 chunk, 1 = 15, 1.5 = 27, 1.75 = 27, 2 = 65, 5 = 891) |
 | `--memory-chunks` | `2000` | hot voxel payloads kept in server RAM |
 | `--lnh-chunks` | `2000` | chunks kept in GPC LNH as seam constraints (notebook value) |
 | `--db` | `world-server/data/world.sqlite3` | SQLite canonical store |
@@ -320,14 +320,16 @@ start fresh from the CLI flags/defaults, or use another `--db`.
   location and teleports the camera there, immediately updating the server-side
   view and look direction.
 - **Per-user views.**  A camera message describes a chunk; the server keeps
-  the sphere of radius `view-radius` around it (Euclidean chunk distance, so
-  fractional radii select intermediate shells), sends missing chunks and sends
-  `remove` for chunks that left the sphere.  Chunks already in RAM/disk are
-  sent immediately.  Only missing chunks are scheduled.  Changing
-  `view-radius` live updates every connected user's view in place.  The
-  browser viewer's `drawDistance` and `fogFar` are expanded automatically when
-  the view radius exceeds the preset's default, so chunks out to the selected
-  radius are actually drawn.
+  a vertical cylinder around it: chunks within horizontal (X/Z) Euclidean
+  distance `view-radius` and vertical (Y) offset `view-radius` (so the
+  cylinder has the same height as a sphere of that radius, and fractional
+  radii work).  It sends missing chunks and sends `remove` for chunks that
+  left the cylinder.  Chunks already in RAM/disk are sent immediately.  Only
+  missing chunks are scheduled.  Changing `view-radius` live updates every
+  connected user's view in place.  The browser viewer's `drawDistance` and
+  `fogFar` are expanded automatically to cover the farthest cylinder corner
+  (`sqrt(2) * view-radius`), so chunks out to the selected radius are actually
+  drawn.
 - **Round-robin scheduler with view priority.**  The single GPC worker handles
   one chunk at a time.  At each step the next session (cyclically after the
   last served one) contributes its highest-priority missing chunk: chunks in

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import secrets
 import time
 from collections import OrderedDict, deque
@@ -159,16 +160,18 @@ class WorldHub:
 
     @staticmethod
     def _env_for_view(base_env: dict, view_radius: float) -> dict:
-        """Ensure the browser draws/fogs at least out to ``view_radius``.
+        """Ensure the browser draws/fogs at least out to the view cylinder.
 
         The server view radius is in chunks while the viewer's cull distance
         is a chunk count from the camera and fog distances are in world
-        units.  Keep the preset's atmosphere for small radii, but expand
-        drawDistance/fogFar when the admin raises the view radius.
+        units.  The farthest cylinder corner is ``sqrt(2) * view_radius``
+        away in 3D, so account for that diagonal.  Keep the preset's
+        atmosphere for small radii, but expand drawDistance/fogFar when the
+        admin raises the view radius.
         """
         env = {k: (list(v) if isinstance(v, (list, tuple)) else v)
                for k, v in base_env.items()}
-        need = float(view_radius) + 2.0
+        need = math.sqrt(2.0) * float(view_radius) + 2.0
         dd = env.get("drawDistance")
         if isinstance(dd, (int, float)) and not isinstance(dd, bool):
             env["drawDistance"] = max(float(dd), need)
