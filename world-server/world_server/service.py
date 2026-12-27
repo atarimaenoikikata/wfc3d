@@ -65,11 +65,15 @@ class ChunkService:
         return dict(self._lnh_snapshot)
 
     # -- payload cache (event-loop thread) ---------------------------------
-    def _canopy_settings(self) -> tuple[str | None, int]:
+    def _canopy_settings(self) -> tuple[bool, int]:
         world = getattr(self.generator, "world", None)
+        seed = int(getattr(self.generator, "seed", 0))
         if world is not None:
-            return getattr(world, "field", None), int(getattr(world, "seed", 0))
-        return None, 0
+            seed = int(getattr(world, "seed", seed))
+            use = getattr(world, "use_canopy",
+                          getattr(self.generator, "canopy", False))
+            return bool(use), seed
+        return bool(getattr(self.generator, "canopy", False)), seed
 
     def payload_from_tiles(self, tiles: bytes, coords=None) -> bytes:
         if len(tiles) == CHUNK_VOXELS:
@@ -77,8 +81,8 @@ class ChunkService:
             # material bytes (composed by hardware CSG / Morton LNH on the GPC).
             return bytes(tiles)
         raw = tiles_to_voxels(tiles, self._materials)
-        field, seed = self._canopy_settings()
-        if coords is not None and field == "canopy":
+        use_canopy, seed = self._canopy_settings()
+        if coords is not None and use_canopy:
             cx, cy, cz = (int(v) for v in coords)
             world = getattr(self.generator, "world", None)
             chunk = world.get((cx, cy, cz)) if world is not None else None
@@ -199,7 +203,8 @@ class ChunkService:
         tileset = tileset_factory(config.preset)
         self.generator.reconfigure(
             tileset, seed=config.seed, field=config.field,
-            field_args=config.field_args, attempts=config.attempts,
+            field_args=config.field_args, canopy=config.canopy,
+            attempts=config.attempts,
             lnh_chunks=config.lnh_chunks, mode=config.mode,
             csg_preset=config.csg_preset, format=config.format,
             preset=config.preset,

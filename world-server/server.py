@@ -118,13 +118,18 @@ def parse_args(argv=None):
                     help="tileset preset: caves|islands|terrain|spires|arches|grove "
                          "(default: stored world, else caves)")
     ap.add_argument("--field", default=None,
-                    help="density field: uniform|terrain|caverns|islands|spires|canopy "
+                    help="density field: uniform|terrain|caverns|islands|spires|plateaus "
                          "(default: stored world, else caverns)")
+    ap.add_argument("--canopy", action=argparse.BooleanOptionalAction,
+                    default=None,
+                    help="enable the sweeping canopy overlay (chunks wfc/hybrid; "
+                         "default: stored world, else off)")
     ap.add_argument("--mode", default=None, choices=all_world_modes(),
-                    help="generation mode: chunks uses wfc (standard WFC+canopy), "
-                         "hybrid (WFC+canopy composed via LNH CSG), primitives "
-                         "(LNH-only CSG presets), pruned (seeded candidate "
-                         "scaffolds + erosion + LNH BFS pruning); morton uses "
+                    help="generation mode: chunks uses wfc (standard WFC, "
+                         "optional --canopy overlay), hybrid (WFC + canopy "
+                         "composed via LNH CSG), primitives (LNH-only CSG "
+                         "presets), pruned (seeded candidate scaffolds + "
+                         "erosion + LNH BFS pruning); morton uses "
                          "fields, csg or hierarchical (4³ macro + 2³ fine WFC "
                          "in Morton-keyed LNH) (default: stored, else wfc/fields)")
     ap.add_argument("--seed", type=int, default=None,
@@ -184,7 +189,8 @@ def main(argv=None) -> int:
     try:
         world = resolve_world_settings({
             "format": args.format,
-            "preset": args.preset, "field": args.field, "mode": args.mode,
+            "preset": args.preset, "field": args.field,
+            "canopy": args.canopy, "mode": args.mode,
             "seed": args.seed, "solidity": args.solidity,
             "attempts": args.attempts, "csg_preset": args.csg_preset,
             "view_radius": args.view_radius, "view_height": args.view_height,
@@ -194,18 +200,19 @@ def main(argv=None) -> int:
         log.error("startup failed: %s", exc)
         return 1
     if db_meta is not None:
-        log.info("resuming stored world settings: format=%s %s/%s mode=%s seed=%s "
-                 "solidity=%s attempts=%s radius=%s height=%s memory=%s lnh=%s",
+        log.info("resuming stored world settings: format=%s %s/%s canopy=%s mode=%s "
+                 "seed=%s solidity=%s attempts=%s radius=%s height=%s memory=%s lnh=%s",
                  world["format"], world["preset"],
-                 world["field"], world["mode"], world["seed"], world["solidity"],
-                 world["attempts"], world["view_radius"], world["view_height"],
-                 world["memory_chunks"], world["lnh_chunks"])
+                 world["field"], world["canopy"], world["mode"], world["seed"],
+                 world["solidity"], world["attempts"], world["view_radius"],
+                 world["view_height"], world["memory_chunks"], world["lnh_chunks"])
     config = Config(
         host=args.host, port=args.port, password=_read_password(args),
         admin_password=admin_password,
         allow_insecure=args.allow_insecure, trusted_proxy=args.trusted_proxy,
         format=world["format"],
-        preset=world["preset"], field=world["field"], mode=world["mode"],
+        preset=world["preset"], field=world["field"],
+        canopy=world["canopy"], mode=world["mode"],
         seed=world["seed"], solidity=world["solidity"], attempts=world["attempts"],
         csg_preset=world["csg_preset"],
         view_radius=world["view_radius"], view_height=world["view_height"],
@@ -215,8 +222,9 @@ def main(argv=None) -> int:
         kernel_dir=Path(args.kernel_dir), device=args.device,
         build_kernel=not args.no_build, stats_interval=args.stats_interval,
     )
-    log.info("loading world format=%s %s/%s mode=%s seed=%s, db=%s", config.format,
-             config.preset, config.field, config.mode, config.seed,
+    log.info("loading world format=%s %s/%s canopy=%s mode=%s seed=%s, db=%s",
+             config.format, config.preset, config.field, config.canopy,
+             config.mode, config.seed,
              "memory" if config.ephemeral else config.db_path)
     try:
         app = create_app(config)

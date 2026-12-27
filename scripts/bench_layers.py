@@ -34,7 +34,7 @@ def main() -> int:
         k.init_tileset(ts)
         for radius in range(0, max_radius + 1):
             coords = chunks_around((0, 0, 0), radius)
-            lw = LayeredWorld(k, ts, seed=20260214, field="canopy", mode=mode,
+            lw = LayeredWorld(k, ts, seed=20260214, field="plateaus", mode=mode,
                               use_wfc=(mode == "hybrid"),
                               use_canopy=(mode == "hybrid"))
             t0 = time.perf_counter()

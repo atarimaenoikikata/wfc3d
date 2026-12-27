@@ -68,12 +68,12 @@ def _wrap(d, period):
     return (d + period * 0.5) % period - period * 0.5
 
 
-def canopy(cx, cy, cz, nx, ny, nz, *, solidity=0.85, floor=0.0, relief=5.0,
-           terrace=2.0, **_):
+def plateaus(cx, cy, cz, nx, ny, nz, *, solidity=0.85, floor=0.0, relief=5.0,
+             terrace=2.0, **_):
     """Terraced grassy plateaus over misty chasms, with open sky above.
 
-    WFC fills the plateaus with organic stone/dirt/grass patterns; the GPC's
-    ``canopy_mask`` handler overlays the sweeping overhead arches and trunks.
+    WFC fills the plateaus with organic stone/dirt/grass patterns; the optional
+    canopy generation flag overlays the sweeping overhead arches and trunks.
     """
     x = (_spread(nx * CELLS) + cx * CELLS)[:, None, None]
     y = (_spread(ny * CELLS) + cy * CELLS).reshape(1, -1, 1)
@@ -95,7 +95,7 @@ FIELDS = {
     "caverns": caverns,
     "islands": islands,
     "spires": spires,
-    "canopy": canopy,
+    "plateaus": plateaus,
 }
 
 

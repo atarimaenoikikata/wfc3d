@@ -36,15 +36,22 @@
   // hierarchical; primitives/pruned emit integer geometry and Morton
   // fields/csg use their global Morton-key LNH world, so those do not use
   // field/attempts (Morton fields/csg still use solidity).  The seed is always
-  // sent.
+  // sent.  The canopy overlay is an optional generation flag for chunks
+  // wfc/hybrid only.
   function modeUsesWfc(mode, format) {
     if ((format || 'chunks') === 'morton') return mode === 'hierarchical';
     return mode === 'wfc' || mode === 'hybrid';
   }
 
+  function modeUsesCanopy(mode, format) {
+    if ((format || 'chunks') === 'morton') return false;
+    return mode === 'wfc' || mode === 'hybrid';
+  }
+
   // CSG geometry presets apply to chunks primitives/pruned and to Morton
-  // fields/csg; wfc/hybrid and Morton hierarchical use WFC/canopy layers for
-  // their geometry.  Each mode has its own preset set.
+  // fields/csg; wfc/hybrid and Morton hierarchical use WFC layers for their
+  // geometry (chunks wfc/hybrid can also enable the optional canopy overlay).
+  // Each mode has its own preset set.
   const CSG_PRESETS_BY_MODE = {
     primitives: ['garden', 'spires', 'caverns', 'crystals'],
     pruned: ['lattice', 'roots', 'coral', 'ruins'],
@@ -91,6 +98,9 @@
     if (usesWfc) {
       settings.field = v.field;
       settings.attempts = v.attempts;
+    }
+    if (modeUsesCanopy(mode, fmt)) {
+      settings.canopy = Boolean(v.canopy);
     }
     if (modeUsesCsgPreset(mode, fmt)) {
       settings.csg_preset = v.csg_preset;
@@ -665,7 +675,7 @@
   }
 
   return { createController, decodeChunk, formatBytes, formatDuration, keyOf,
-           FORMATS, modesForFormat, modeUsesWfc, modeUsesCsgPreset,
-           csgPresetsForMode, defaultCsgPreset, genSettingsFor,
-           formatLocation, parseLocation };
+           FORMATS, modesForFormat, modeUsesWfc, modeUsesCanopy,
+           modeUsesCsgPreset, csgPresetsForMode, defaultCsgPreset,
+           genSettingsFor, formatLocation, parseLocation };
 });

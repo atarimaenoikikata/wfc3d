@@ -104,7 +104,9 @@ class StoreTests(unittest.TestCase):
         self.assertEqual((new.seed, new.preset, new.view_radius, new.view_height),
                          (5, "islands", 1.5, 0.5))
         self.assertEqual((new.password, new.admin_password), ("user", "admin"))
-        for bad in ({"field": "nope"}, {"preset": "nope"}, {"mode": "nope"},
+        for bad in ({"field": "nope"}, {"field": "canopy"},
+                    {"canopy": 1}, {"canopy": "yes"},
+                    {"preset": "nope"}, {"mode": "nope"},
                     {"mode": 1}, {"csg_preset": "nope"}, {"csg_preset": 1},
                     {"seed": -1},
                     {"seed": True}, {"solidity": 2}, {"attempts": 0},
@@ -157,8 +159,20 @@ class StoreTests(unittest.TestCase):
         # Default WFC/hybrid identities stay compatible with older databases.
         self.assertNotIn("mode", cfg.world_identity())
         self.assertNotIn("csg_version", cfg.world_identity())
+        self.assertNotIn("canopy", cfg.world_identity())
         hybrid = apply_patch(cfg, {"mode": "hybrid"})
         self.assertNotIn("csg_version", hybrid.world_identity())
+        # Canopy is an independent generation option for WFC/hybrid modes.
+        canopy = apply_patch(cfg, {"canopy": True, "field": "plateaus"})
+        self.assertTrue(canopy.canopy)
+        self.assertEqual(canopy.world_identity()["canopy"], True)
+        self.assertEqual(canopy.world_identity()["field"], "plateaus")
+        self.assertNotEqual(canopy.world_identity(), cfg.world_identity())
+        self.assertEqual(
+            apply_patch(cfg, {"canopy": True}).world_identity()["canopy"], True)
+        self.assertNotIn(
+            "canopy",
+            apply_patch(cfg, {"mode": "primitives", "canopy": True}).world_identity())
 
     def test_morton_hierarchical_identity_and_store(self):
         from world_server.config import (
@@ -260,12 +274,14 @@ class StoreTests(unittest.TestCase):
             store = ChunkStore(path, {"seed": 1}, settings={"seed": 1, "preset": "caves"})
             store.put_tiles((0, 0, 0), bytes([1]) * 512)
             new_settings = {"format": "chunks", "preset": "islands",
-                            "field": "terrain", "mode": "wfc", "seed": 2,
+                            "field": "terrain", "canopy": True, "mode": "wfc",
+                            "seed": 2,
                             "solidity": 0.4, "attempts": 2, "csg_preset": "garden",
                             "view_radius": 0, "view_height": 0,
                             "memory_chunks": 7, "lnh_chunks": 3}
             store.reset({"preset": "islands", "field": "terrain", "seed": 2,
-                         "field_args": {"solidity": 0.4}, "attempts": 2},
+                         "field_args": {"solidity": 0.4}, "attempts": 2,
+                         "canopy": True},
                         settings=new_settings)
             self.assertEqual(store.stats()["chunks"], 0)
             self.assertIsNone(store.get_tiles((0, 0, 0)))
@@ -275,7 +291,8 @@ class StoreTests(unittest.TestCase):
             store.put_tiles((0, 0, 0), bytes([2]) * 512)
             store.close()
             store = ChunkStore(path, {"preset": "islands", "field": "terrain", "seed": 2,
-                                      "field_args": {"solidity": 0.4}, "attempts": 2})
+                                      "field_args": {"solidity": 0.4}, "attempts": 2,
+                                      "canopy": True})
             self.assertEqual(store.get_tiles((0, 0, 0)), bytes([2]) * 512)
             store.close()
             with self.assertRaises(StoreError):

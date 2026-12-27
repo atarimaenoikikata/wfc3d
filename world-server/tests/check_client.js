@@ -212,6 +212,11 @@ check('format-aware helpers expose chunks and morton formats', () => {
     assert.strictEqual(App.modeUsesCsgPreset(mode, 'morton'), true);
   }
   assert.strictEqual(App.modeUsesWfc('hierarchical', 'morton'), true);
+  assert.strictEqual(App.modeUsesCanopy('wfc'), true);
+  assert.strictEqual(App.modeUsesCanopy('hybrid'), true);
+  assert.strictEqual(App.modeUsesCanopy('primitives'), false);
+  assert.strictEqual(App.modeUsesCanopy('pruned'), false);
+  assert.strictEqual(App.modeUsesCanopy('hierarchical', 'morton'), false);
   assert.strictEqual(App.modeUsesCsgPreset('hierarchical', 'morton'), false);
   assert.deepStrictEqual(App.csgPresetsForMode('hierarchical', 'morton'), []);
   assert.strictEqual(App.modeUsesWfc('fields'), false);
@@ -230,16 +235,22 @@ check('format-aware helpers expose chunks and morton formats', () => {
 
 check('genSettingsFor builds format-aware admin setting payloads', () => {
   const values = {
-    preset: 'caves', field: 'caverns', csg_preset: 'garden',
+    preset: 'caves', field: 'caverns', canopy: true, csg_preset: 'garden',
     seed: 7, solidity: 0.3, attempts: 4,
   };
   assert.deepStrictEqual(App.genSettingsFor('chunks', 'wfc', values), {
     format: 'chunks', preset: 'caves', mode: 'wfc', seed: 7,
-    solidity: 0.3, field: 'caverns', attempts: 4,
+    solidity: 0.3, field: 'caverns', attempts: 4, canopy: true,
   });
   assert.deepStrictEqual(App.genSettingsFor('chunks', 'hybrid', values), {
     format: 'chunks', preset: 'caves', mode: 'hybrid', seed: 7,
-    solidity: 0.3, field: 'caverns', attempts: 4,
+    solidity: 0.3, field: 'caverns', attempts: 4, canopy: true,
+  });
+  assert.deepStrictEqual(App.genSettingsFor('chunks', 'wfc', Object.assign({}, values, {
+    canopy: false,
+  })), {
+    format: 'chunks', preset: 'caves', mode: 'wfc', seed: 7,
+    solidity: 0.3, field: 'caverns', attempts: 4, canopy: false,
   });
   assert.deepStrictEqual(App.genSettingsFor('chunks', 'primitives', values), {
     format: 'chunks', preset: 'caves', mode: 'primitives', seed: 7,

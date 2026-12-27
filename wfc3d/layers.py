@@ -193,9 +193,10 @@ class LayeredWorld:
     """A sparse LNH layer world with hardware CSG composition."""
 
     def __init__(self, kernel, tileset, *, seed: int = 1,
-                 field: str = "canopy", field_args: dict | None = None,
+                 field: str = "plateaus", field_args: dict | None = None,
                  mode: str = "hybrid", use_wfc: bool | None = None,
-                 use_canopy: bool | None = None, max_chunks: int = 10000,
+                 use_canopy: bool | None = None, canopy: bool | None = None,
+                 max_chunks: int = 10000,
                  attempts: int = 4, prune: bool | None = None,
                  prune_seed_y: int = 2, prune_boundary: bool | None = None,
                  csg_preset: str | int | None = None):
@@ -236,7 +237,10 @@ class LayeredWorld:
                                else bool(prune_boundary))
         if mode == "hybrid":
             self.use_wfc = True if use_wfc is None else bool(use_wfc)
-            self.use_canopy = (field == "canopy") if use_canopy is None else bool(use_canopy)
+            if use_canopy is None and canopy is not None:
+                use_canopy = canopy
+            self.use_canopy = ((field == "canopy") if use_canopy is None
+                               else bool(use_canopy))
             if not self.use_wfc and not self.use_canopy:
                 raise ValueError("hybrid mode needs WFC and/or canopy enabled")
         else:
@@ -292,7 +296,8 @@ class LayeredWorld:
                 self.kernel.init_tileset(self.tileset)
                 world = World(self.kernel, self.tileset, seed=self.seed,
                               field=self.field, field_args=self.field_args,
-                              max_chunks=self.max_chunks, attempts=self.attempts)
+                              max_chunks=self.max_chunks, attempts=self.attempts,
+                              use_canopy=self.use_canopy)
                 world.generate_region(coords, progress=progress)
                 self.wfc_world = world
                 self.stats["lookups"] += world.stats.get("lookups", 0)
@@ -366,6 +371,7 @@ class LayeredWorld:
                         self.kernel, self.tileset, seed=self.seed,
                         field=self.field, field_args=self.field_args,
                         max_chunks=self.max_chunks, attempts=self.attempts,
+                        use_canopy=self.use_canopy,
                     )
                 chunk = world.generate(coords)
                 self.wfc_world = world
@@ -513,7 +519,7 @@ class LayeredWorld:
 
 def layered_region(kernel, tileset, *, mode: str = "primitives",
                    radius: int = 1, seed: int = 1,
-                   field: str = "canopy", field_args: dict | None = None,
+                   field: str = "plateaus", field_args: dict | None = None,
                    use_wfc: bool | None = None,
                    use_canopy: bool | None = None, **kw) -> LayeredWorld:
     """Convenience: build a :class:`LayeredWorld` for a chunk cube."""

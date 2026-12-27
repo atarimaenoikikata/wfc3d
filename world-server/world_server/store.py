@@ -76,6 +76,8 @@ def read_world_meta(path: str | os.PathLike) -> dict | None:
         "format": identity.get("format", WORLD_DEFAULTS["format"]),
         "preset": identity.get("preset", WORLD_DEFAULTS["preset"]),
         "field": identity.get("field", WORLD_DEFAULTS["field"]),
+        "canopy": bool(identity.get(
+            "canopy", identity.get("field") == "canopy")),
         "mode": identity.get("mode", WORLD_DEFAULTS["mode"]),
         "seed": identity.get("seed", WORLD_DEFAULTS["seed"]),
         "solidity": identity.get("field_args", {}).get(

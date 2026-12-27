@@ -144,7 +144,7 @@ def main() -> int:
         k.init_tileset(ts)
 
         # 1. Hybrid grove/canopy must equal the existing WFC+canopy world.
-        lw = LayeredWorld(k, ts, seed=seed, field="canopy",
+        lw = LayeredWorld(k, ts, seed=seed, field="plateaus",
                           mode="hybrid", use_wfc=True, use_canopy=True)
         c = (0, 0, 0)
         lw.generate_region([c])

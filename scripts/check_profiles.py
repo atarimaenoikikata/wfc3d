@@ -72,21 +72,22 @@ def check_wfc() -> int:
     ts = get_tileset("caves")
     seed = 7
     fails = 0
-    for profile, field in (("full", "uniform"), ("wfc", "uniform"),
-                           ("full", "canopy"), ("wfc_canopy", "canopy")):
+    for profile, field, use_canopy in (
+            ("full", "uniform", False), ("wfc", "uniform", False),
+            ("full", "plateaus", True), ("wfc_canopy", "plateaus", True)):
         k = Kernel(ROOT / "kernel", profile=profile)
         k.load()
         try:
             k.init_tileset(ts)
-            world = World(k, ts, seed=seed, field=field, max_chunks=50)
+            world = World(k, ts, seed=seed, field=field, max_chunks=50,
+                          use_canopy=use_canopy)
             chunk = world.generate((0, 0, 0))
             data = chunk.tiles.astype(np.uint8).tobytes()
             if profile == "full":
-                if field == "uniform":
+                if not use_canopy:
                     ref_uniform = data
                 else:
                     ref_canopy = data
-                if field == "canopy":
                     mask = k.canopy_mask(0, 0, 0, seed)
                     ref_mask = canopy.pack_mask(
                         canopy.compute_codes(0, 0, 0, seed))
@@ -95,7 +96,7 @@ def check_wfc() -> int:
                     if not ok:
                         fails += 1
             else:
-                ref = ref_uniform if field == "uniform" else ref_canopy
+                ref = ref_uniform if not use_canopy else ref_canopy
                 ok = data == ref
                 print(f"wfc parity {profile}: ok={ok}", flush=True)
                 if not ok:
@@ -117,7 +118,8 @@ def check_wfc() -> int:
     return fails
 
 
-def _layers_payload(profile: str, mode: str, field: str, preset: str) -> bytes:
+def _layers_payload(profile: str, mode: str, field: str, preset: str,
+                    canopy: bool = False) -> bytes:
     ts = get_tileset("grove")
     k = Kernel(ROOT / "kernel", profile=profile)
     k.load()
@@ -126,7 +128,7 @@ def _layers_payload(profile: str, mode: str, field: str, preset: str) -> bytes:
             k.init_tileset(ts)
         lw = LayeredWorld(
             k, ts, seed=20260214, field=field, mode=mode,
-            use_wfc=(mode == "hybrid"), use_canopy=(field == "canopy"),
+            use_wfc=(mode == "hybrid"), use_canopy=canopy,
             csg_preset=preset,
         )
         lw.generate_chunk((0, 0, 0))
@@ -138,23 +140,23 @@ def _layers_payload(profile: str, mode: str, field: str, preset: str) -> bytes:
 def check_layers() -> int:
     fails = 0
     cases = (
-        ("hybrid", "hybrid", "uniform", "garden"),
-        ("hybrid_canopy", "hybrid", "canopy", "garden"),
-        ("primitives", "primitives", "canopy", "garden"),
-        ("primitives", "primitives", "canopy", "spires"),
-        ("primitives", "primitives", "canopy", "caverns"),
-        ("primitives", "primitives", "canopy", "crystals"),
-        ("pruned", "pruned", "canopy", "lattice"),
-        ("pruned", "pruned", "canopy", "roots"),
-        ("pruned", "pruned", "canopy", "coral"),
-        ("pruned", "pruned", "canopy", "ruins"),
+        ("hybrid", "hybrid", "uniform", "garden", False),
+        ("hybrid_canopy", "hybrid", "plateaus", "garden", True),
+        ("primitives", "primitives", "plateaus", "garden", False),
+        ("primitives", "primitives", "plateaus", "spires", False),
+        ("primitives", "primitives", "plateaus", "caverns", False),
+        ("primitives", "primitives", "plateaus", "crystals", False),
+        ("pruned", "pruned", "plateaus", "lattice", False),
+        ("pruned", "pruned", "plateaus", "roots", False),
+        ("pruned", "pruned", "plateaus", "coral", False),
+        ("pruned", "pruned", "plateaus", "ruins", False),
     )
-    for profile, mode, field, preset in cases:
-        ref = _layers_payload("full", mode, field, preset)
-        got = _layers_payload(profile, mode, field, preset)
+    for profile, mode, field, preset, canopy in cases:
+        ref = _layers_payload("full", mode, field, preset, canopy)
+        got = _layers_payload(profile, mode, field, preset, canopy)
         ok = got == ref
-        print(f"layers parity {profile} ({mode}/{field}/{preset}): ok={ok}",
-              flush=True)
+        print(f"layers parity {profile} ({mode}/{field}/{preset}/canopy={canopy}): "
+              f"ok={ok}", flush=True)
         if not ok:
             fails += 1
     return fails
@@ -167,8 +169,9 @@ def check_generator_reload() -> int:
     fails = 0
     gen = GpcGenerator(
         ts, kernel_dir=ROOT / "kernel", device=None, build=False,
-        seed=20260214, field="canopy", field_args={"solidity": 0.3},
-        attempts=1, lnh_chunks=100, mode="wfc", csg_preset="garden",
+        seed=20260214, field="plateaus", field_args={"solidity": 0.3},
+        canopy=True, attempts=1, lnh_chunks=100, mode="wfc",
+        csg_preset="garden",
     )
     try:
         if gen.profile != "wfc_canopy":
@@ -180,30 +183,33 @@ def check_generator_reload() -> int:
             fails += 1
         old_gpc = gen.kernel.gpc
         gen.reconfigure(
-            ts, seed=99, field="canopy", field_args={"solidity": 0.3},
-            attempts=1, lnh_chunks=100, mode="wfc", csg_preset="spires",
+            ts, seed=99, field="plateaus", field_args={"solidity": 0.3},
+            canopy=True, attempts=1, lnh_chunks=100, mode="wfc",
+            csg_preset="spires",
         )
         same_image = gen.kernel.gpc is old_gpc
         print(f"same-profile reconfigure keeps image: ok={same_image}", flush=True)
         if not same_image:
             fails += 1
 
-        for mode, field, preset, expected in (
-            ("primitives", "canopy", "spires", "primitives"),
-            ("pruned", "canopy", "lattice", "pruned"),
-            ("pruned", "canopy", "roots", "pruned"),
-            ("hybrid", "canopy", "crystals", "hybrid_canopy"),
-            ("wfc", "uniform", "garden", "wfc"),
+        for mode, field, canopy, preset, expected in (
+            ("primitives", "plateaus", False, "spires", "primitives"),
+            ("pruned", "plateaus", False, "lattice", "pruned"),
+            ("pruned", "plateaus", False, "roots", "pruned"),
+            ("hybrid", "plateaus", True, "crystals", "hybrid_canopy"),
+            ("wfc", "uniform", False, "garden", "wfc"),
         ):
             gen.reconfigure(
                 ts, seed=99, field=field, field_args={"solidity": 0.3},
-                attempts=1, lnh_chunks=100, mode=mode, csg_preset=preset,
+                canopy=canopy, attempts=1, lnh_chunks=100, mode=mode,
+                csg_preset=preset,
             )
             payload, _ = gen.generate((1, 0, 0))
             want = 512 if mode == "wfc" else 4096
             ok = gen.profile == expected and len(payload) == want
-            print(f"reload {mode}/{field}: profile={gen.profile} "
-                  f"len={len(payload)} ok={ok}", flush=True)
+            print(f"reload {mode}/{field}/canopy={canopy}: "
+                  f"profile={gen.profile} len={len(payload)} ok={ok}",
+                  flush=True)
             if not ok:
                 fails += 1
     finally:

@@ -75,9 +75,9 @@
         <button id="admin-shutdown" type="button" class="danger">Shut down server</button>
       </div>
       <p class="muted admin-hint">View radius, view height, RAM chunks and LNH
-        chunks apply live without resetting the world. Format, preset, field, mode,
-        seed, solidity, attempts and CSG preset are in World gen settings and reset
-        the world.</p>
+        chunks apply live without resetting the world. Format, preset, field,
+        canopy, mode, seed, solidity, attempts and CSG preset are in World gen
+        settings and reset the world.</p>
       <p id="admin-status" class="admin-status" role="status"></p>
     </form>
   </details>
@@ -129,12 +129,14 @@
           <option value="caverns">caverns</option>
           <option value="islands">islands</option>
           <option value="spires">spires</option>
-          <option value="canopy">canopy</option>
+          <option value="plateaus">plateaus</option>
         </select>
+        <label for="admin-canopy" data-canopy-only>Canopy</label>
+        <input id="admin-canopy" type="checkbox" data-canopy-only>
         <label for="admin-mode">Mode</label>
         <select id="admin-mode">
-          <option value="wfc">wfc — standard WFC + canopy</option>
-          <option value="hybrid">hybrid — WFC + canopy via LNH CSG</option>
+          <option value="wfc">wfc — standard WFC</option>
+          <option value="hybrid">hybrid — WFC via LNH CSG</option>
           <option value="primitives">primitives — LNH only (no WFC)</option>
           <option value="pruned">pruned — carved candidate scaffold + LNH BFS pruning</option>
         </select>
@@ -153,15 +155,16 @@
         <input id="admin-attempts" type="number" step="1" min="1" max="32" required data-wfc-only>
       </div>
       <p id="gen-mode-note" class="muted">chunks uses per-chunk WFC/LNH sources:
-        wfc and hybrid use field, solidity and attempts; primitives and pruned
-        each have their own CSG preset list (the options update with the mode)
-        and use the seed; field, solidity and attempts are WFC-only and are not
-        sent for them. morton builds a global Morton-key LNH world from the
-        seed and solidity: fields (hills/caverns) and csg (garden/spires) each
-        have their own CSG preset list and ignore field/attempts. morton
-        hierarchical (4³ macro + 2³ fine WFC) uses field, solidity and attempts
-        with fine and macro domains in Morton-keyed LNH and no CSG preset.
-        Preset still selects the palette and atmosphere.</p>
+        wfc and hybrid use field, canopy, solidity and attempts; primitives and
+        pruned each have their own CSG preset list (the options update with the
+        mode) and use the seed; field, canopy, solidity and attempts are
+        WFC-only and are not sent for them. morton builds a global Morton-key
+        LNH world from the seed and solidity: fields (hills/caverns) and csg
+        (garden/spires) each have their own CSG preset list and ignore
+        field/canopy/attempts. morton hierarchical (4³ macro + 2³ fine WFC)
+        uses field, solidity and attempts with fine and macro domains in
+        Morton-keyed LNH and no CSG preset. Preset still selects the palette
+        and atmosphere.</p>
       <div class="modal-actions">
         <button id="gen-apply" type="submit">Apply &amp; Reset</button>
         <button id="gen-cancel" type="button" class="secondary">Cancel</button>

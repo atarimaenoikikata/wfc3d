@@ -23,6 +23,7 @@ WORLD_DEFAULTS = {
     "format": "chunks",
     "preset": "caves",
     "field": "caverns",
+    "canopy": False,
     "mode": "wfc",
     "seed": 20260214,
     "solidity": 0.30,
@@ -33,8 +34,8 @@ WORLD_DEFAULTS = {
     "memory_chunks": 2000,
     "lnh_chunks": 2000,
 }
-GENERATION_KEYS = ("format", "preset", "field", "mode", "seed", "solidity",
-                   "attempts", "csg_preset")
+GENERATION_KEYS = ("format", "preset", "field", "canopy", "mode", "seed",
+                   "solidity", "attempts", "csg_preset")
 # Version of the LNH/CSG primitive geometry.  Bump when a CSG preset's output
 # changes so old cached layer-mode chunks are not reused; WFC/hybrid identities
 # stay byte-compatible with existing databases.
@@ -179,7 +180,11 @@ def world_identity_for(settings: dict) -> dict:
         "attempts": int(s["attempts"]),
     }
     # Keep the legacy WFC identity byte-compatible with databases created
-    # before layer modes existed; only non-default modes add a field.
+    # before layer modes existed; only non-default modes add a field.  The
+    # legacy field="canopy" implies the overlay, so it keeps its old identity.
+    if (s.get("canopy") and s["field"] != "canopy"
+            and s["mode"] in ("wfc", "hybrid")):
+        identity["canopy"] = True
     if s["mode"] != "wfc":
         identity["mode"] = s["mode"]
     if s["mode"] in ("primitives", "pruned"):
@@ -295,6 +300,7 @@ class Config:
     format: str = "chunks"
     preset: str = "caves"
     field: str = "caverns"
+    canopy: bool = False
     mode: str = "wfc"
     seed: int = 20260214
     solidity: float = 0.30
@@ -329,6 +335,8 @@ class Config:
         self.lnh_chunks = int(self.lnh_chunks)
         self.db_path = Path(self.db_path)
         self.kernel_dir = Path(self.kernel_dir)
+        if not isinstance(self.canopy, bool):
+            raise ValueError("canopy must be a boolean")
         if self.format not in WORLD_FORMATS:
             raise ValueError("format must be one of: " +
                              ", ".join(WORLD_FORMATS))
@@ -384,6 +392,7 @@ class Config:
             "format": self.format,
             "preset": self.preset,
             "field": self.field,
+            "canopy": self.canopy,
             "mode": self.mode,
             "seed": self.seed,
             "solidity": self.solidity,

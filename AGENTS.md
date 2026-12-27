@@ -31,10 +31,10 @@ kernel/                     GPC software kernel (riscv64 C++)
   include/common_struct.h          wire structs (documentation)
 wfc3d/                      Python package
   gpc.py                    build/load kernel profile, ctypes gpc64io wrapper
-  profiles.py               kernel profile -> module sets and profile_for(mode, field)
+  profiles.py               kernel profile -> module sets and profile_for(mode, field, canopy)
   tileset.py                Tile/Tileset, sockets, compat masks, density priors
   samples.py                periodic voxel samples -> tilesets (6 presets incl. grove)
-  density.py                target fill-fraction fields (6 fields incl. canopy)
+  density.py                target fill-fraction fields (6 fields incl. plateaus)
   reference.py              bit-exact NumPy mirror of the kernel + validators
   world.py                  chunk store, deterministic seeds, LRU eviction
   render.py                 anywidget viewer + standalone HTML export
@@ -170,7 +170,9 @@ w = World(k, ts, seed=42, field="caverns", field_args={"solidity": 0.3})
 w.generate_region(chunks_around((0, 0, 0), 1))
 k.close()
 ```
-Fields: `uniform`, `terrain`, `caverns`, `islands`, `spires`, `canopy`. Chunk generation
+Fields: `uniform`, `terrain`, `caverns`, `islands`, `spires`, `plateaus`.
+Canopy overlay is an independent option (`use_canopy` / world-server `canopy`
+checkbox, `--canopy`), not a field. Chunk generation
 on one GPC is ~0.25–0.30 s (16^3 voxels), ~1.1k LNH lookups and ~24k
 propagation steps per chunk; kernel RAM ~26 KB / 64 KB.
 

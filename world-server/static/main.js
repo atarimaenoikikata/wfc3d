@@ -59,9 +59,9 @@
   };
 
   const MODE_LABELS = {
-    wfc: 'wfc — standard WFC + canopy',
+    wfc: 'wfc — standard WFC',
     hierarchical: 'hierarchical — 4³ macro + 2³ fine WFC',
-    hybrid: 'hybrid — WFC + canopy via LNH CSG',
+    hybrid: 'hybrid — WFC via LNH CSG',
     primitives: 'primitives — LNH only (no WFC)',
     pruned: 'pruned — carved candidate scaffold + LNH BFS pruning',
     fields: 'fields — Morton fields world',
@@ -97,7 +97,8 @@
   function eyeKey(world) {
     const format = world.format || 'chunks';
     const mode = world.mode || (format === 'morton' ? 'fields' : 'wfc');
-    return 'wfc-eye:' + [format, world.preset, world.field, mode,
+    return 'wfc-eye:' + [format, world.preset, world.field,
+      world.canopy ? 'canopy' : '', mode,
       world.csg_preset || '', world.seed, world.solidity,
       world.attempts].join('|');
   }
@@ -151,7 +152,7 @@
       const mode = world.mode || (format === 'morton' ? 'fields' : 'wfc');
       const usesWfc = WFCApp.modeUsesWfc(mode, format);
       worldTitle.textContent = format + ' · ' + world.preset + ' / ' +
-        world.field + ' · ' + mode;
+        world.field + (world.canopy ? ' + canopy' : '') + ' · ' + mode;
       const radius = Number(world.view_radius);
       const height = Number(world.view_height);
       worldSub.textContent = (usesWfc
@@ -345,6 +346,8 @@
     setVal('admin-format', format);
     setVal('admin-preset', world.preset);
     setVal('admin-field', world.field);
+    const canopyEl = $('admin-canopy');
+    if (canopyEl) canopyEl.checked = !!world.canopy;
     const mode = world.mode || (format === 'morton' ? 'fields' : 'wfc');
     fillModeOptions(format, mode);
     fillCsgPresets($('admin-mode').value, world.csg_preset, format);
@@ -358,6 +361,7 @@
     const mode = $('admin-mode').value;
     const showWfc = WFCApp.modeUsesWfc(mode, format);
     const showCsg = WFCApp.modeUsesCsgPreset(mode, format);
+    const showCanopy = WFCApp.modeUsesCanopy(mode, format);
     const showSolidity = showWfc || format === 'morton';
     if (showCsg) fillCsgPresets(mode, $('admin-csg-preset').value, format);
     for (const el of genForm.querySelectorAll('[data-wfc-only]')) {
@@ -367,6 +371,10 @@
       el.classList.toggle('hidden', !show);
       if ('disabled' in el) el.disabled = !show;
     }
+    for (const el of genForm.querySelectorAll('[data-canopy-only]')) {
+      el.classList.toggle('hidden', !showCanopy);
+      if ('disabled' in el) el.disabled = !showCanopy;
+    }
     for (const el of genForm.querySelectorAll('[data-csg-only]')) {
       el.classList.toggle('hidden', !showCsg);
       if ('disabled' in el) el.disabled = !showCsg;
@@ -375,16 +383,16 @@
     if (note) {
       if (format === 'morton') {
         if (mode === 'hierarchical') {
-          note.textContent = 'morton hierarchical runs two-level WFC on the GPC: 4³ macro tiles first, then macro-constrained 2³ fine tiles, with fine and macro domains in Morton-keyed LNH structure 1. field, solidity and attempts apply; CSG presets do not apply. Preset selects the fine tileset, palette and macro tileset.';
+          note.textContent = 'morton hierarchical runs two-level WFC on the GPC: 4³ macro tiles first, then macro-constrained 2³ fine tiles, with fine and macro domains in Morton-keyed LNH structure 1. field, solidity and attempts apply; canopy and CSG presets do not apply. Preset selects the fine tileset, palette and macro tileset.';
         } else {
-          note.textContent = 'morton builds a global Morton-key LNH world from the seed and solidity. fields uses hills/caverns and csg uses garden/spires (own CSG preset list); field and attempts are hidden and not sent. Preset still selects the palette and atmosphere.';
+          note.textContent = 'morton builds a global Morton-key LNH world from the seed and solidity. fields uses hills/caverns and csg uses garden/spires (own CSG preset list); field, canopy and attempts are hidden and not sent. Preset still selects the palette and atmosphere.';
         }
       } else if (showWfc) {
-        note.textContent = 'chunks WFC modes generate geometry from WFC + canopy; field, solidity and attempts apply. CSG preset applies only to primitives/pruned. Preset still selects the palette and atmosphere.';
+        note.textContent = 'chunks WFC modes generate geometry from WFC, with an optional sweeping canopy overlay; field, solidity and attempts apply. CSG preset applies only to primitives/pruned. Preset still selects the palette and atmosphere.';
       } else if (mode === 'pruned') {
-        note.textContent = 'pruned uses its own CSG presets (lattice/roots/coral/ruins), seed, erosion and LNH BFS pruning; field, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
+        note.textContent = 'pruned uses its own CSG presets (lattice/roots/coral/ruins), seed, erosion and LNH BFS pruning; field, canopy, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
       } else {
-        note.textContent = 'primitives uses its own CSG presets (garden/spires/caverns/crystals) and the seed; field, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
+        note.textContent = 'primitives uses its own CSG presets (garden/spires/caverns/crystals) and the seed; field, canopy, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
       }
     }
   }
@@ -455,6 +463,7 @@
     return WFCApp.genSettingsFor(format, mode, {
       preset: $('admin-preset').value,
       field: $('admin-field').value,
+      canopy: $('admin-canopy').checked,
       csg_preset: $('admin-csg-preset').value,
       seed: num('admin-seed'),
       solidity: num('admin-solidity'),
