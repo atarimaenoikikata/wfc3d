@@ -17,12 +17,14 @@ MODULE_BITS = {
     "primitives": 1 << 5,
     "prune": 1 << 6,
     "morton": 1 << 7,
+    "wfc_hier": 1 << 8,
 }
 
 PROFILE_MODULES = {
     "full": frozenset(MODULE_BITS),
     "wfc": frozenset({"wfc"}),
     "wfc_canopy": frozenset({"wfc", "canopy"}),
+    "hier": frozenset({"wfc", "wfc_hier"}),
     "hybrid": frozenset({"wfc", "layers", "emit_wfc"}),
     "hybrid_canopy": frozenset(
         {"wfc", "canopy", "layers", "emit_wfc", "emit_canopy"}),
@@ -48,6 +50,8 @@ def profile_for(mode: str, field: str, format: str = "chunks") -> str:
     """Return the minimal kernel profile for a world mode and density field."""
     if format not in ("chunks", "morton"):
         raise ValueError(f"unknown world format {format!r}")
+    if mode == "hierarchical":
+        return "hier"
     if format == "morton":
         return "morton"
     if mode == "wfc":

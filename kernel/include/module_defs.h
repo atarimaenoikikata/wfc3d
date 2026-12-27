@@ -13,5 +13,6 @@
 #define WFC3D_MOD_PRIMITIVES  (1u << 5)
 #define WFC3D_MOD_PRUNE       (1u << 6)
 #define WFC3D_MOD_MORTON      (1u << 7)
+#define WFC3D_MOD_WFC_HIER    (1u << 8)
 
 #endif

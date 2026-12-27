@@ -1137,6 +1137,104 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotEqual(st.get("format"), "morton")
                 await admin.close()
 
+    async def test_morton_hierarchical_mode_switch_and_preset(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, view_radius=0, stats_interval=0.05)
+            gen = FakeGenerator()
+            async with run_server(cfg, gen) as (http, ws_url, app):
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(http + "/") as r:
+                        html = await r.text()
+                    self.assertIn("4³ macro + 2³ fine WFC", html)
+                    self.assertIn("Morton-keyed LNH", html)
+                    async with s.get(http + "/static/main.js") as r:
+                        js = await r.text()
+                    self.assertIn("hierarchical — 4³ macro + 2³ fine WFC", js)
+                    self.assertIn("Morton-keyed LNH", js)
+                service = app[SERVICE_KEY]
+                admin = await connect(ws_url, "admin")
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertEqual(seen[-1][1]["world"]["mode"], "wfc")
+
+                async def get_chunk():
+                    await admin.send({"type": "camera", "chunk": [0, 0, 0]})
+                    chunks, _ = await admin.collect_until(
+                        lambda chunks, statuses, last: len(chunks) == 1
+                        and statuses and statuses[-1]["pending"] == 0)
+                    return chunks[0][1]
+
+                async def set_settings(settings):
+                    await admin.send({"type": "admin", "action": "set_settings",
+                                      "settings": settings})
+                    res = await admin.wait_for(
+                        lambda it: it[0] == "json"
+                        and it[1].get("type") == "admin_result")
+                    self.assertTrue(res[-1][1]["ok"], res[-1][1])
+                    welcome = await admin.wait_for(
+                        lambda it: it[0] == "json"
+                        and it[1].get("type") == "welcome")
+                    return welcome[-1][1]["world"]
+
+                self.assertEqual(len(await get_chunk()), 4096)
+                self.assertEqual(service.store.stats()["payload_bytes"], 512)
+
+                # Switch to morton + hierarchical: reset, pass the preset to
+                # the generator, keep field/attempts and drop csg_preset.
+                world = await set_settings({
+                    "format": "morton", "mode": "hierarchical"})
+                self.assertEqual(world["format"], "morton")
+                self.assertEqual(world["mode"], "hierarchical")
+                self.assertEqual(world["field"], cfg.field)
+                self.assertEqual(world["attempts"], cfg.attempts)
+                rec = gen.reconfigures[-1]
+                self.assertEqual((rec["format"], rec["mode"], rec["preset"]),
+                                 ("morton", "hierarchical", cfg.preset))
+                self.assertEqual(service.store.stats()["chunks"], 0)
+                st = service.lnh_stats()
+                self.assertEqual((st["mode"], st["format"]),
+                                 ("hierarchical", "morton"))
+
+                payload = await get_chunk()
+                self.assertEqual(len(payload), 4096)
+                self.assertEqual(service.store.stats()["payload_bytes"], 4096)
+                self.assertEqual(service.store.get_payload((0, 0, 0)), payload)
+                st = service.lnh_stats()
+                self.assertEqual(st["mode"], "hierarchical")
+                self.assertEqual(st["format"], "morton")
+                self.assertEqual(st["chunks"], 1)
+                self.assertEqual(st["cells"], 512 + 64)
+
+                # Switch to morton fields: back to the kernel Morton generator.
+                world = await set_settings({"mode": "fields"})
+                self.assertEqual((world["format"], world["mode"],
+                                  world["csg_preset"]),
+                                 ("morton", "fields", "hills"))
+                rec = gen.reconfigures[-1]
+                self.assertEqual((rec["format"], rec["mode"], rec["csg_preset"]),
+                                 ("morton", "fields", "hills"))
+                st = service.lnh_stats()
+                self.assertEqual((st["mode"], st["format"]),
+                                 ("morton", "morton"))
+                self.assertEqual(len(await get_chunk()), 4096)
+                self.assertEqual(service.store.stats()["payload_bytes"], 4096)
+                st = service.lnh_stats()
+                self.assertEqual(st["layer_records"], 42)
+
+                # Back to morton hierarchical, then chunks wfc.
+                world = await set_settings({"mode": "hierarchical"})
+                self.assertEqual((world["format"], world["mode"]),
+                                 ("morton", "hierarchical"))
+                self.assertEqual(service.lnh_stats()["mode"], "hierarchical")
+                world = await set_settings({"format": "chunks"})
+                self.assertEqual((world["format"], world["mode"],
+                                  world["csg_preset"]),
+                                 ("chunks", "wfc", "garden"))
+                self.assertEqual(service.lnh_stats()["mode"], "wfc")
+                self.assertEqual(len(await get_chunk()), 4096)
+                self.assertEqual(service.store.stats()["payload_bytes"], 512)
+                await admin.close()
+
     async def test_ephemeral_mode_never_touches_disk(self):
         with tempfile.TemporaryDirectory() as td:
             db_path = Path(td) / "nested" / "world.sqlite3"

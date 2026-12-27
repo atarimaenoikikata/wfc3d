@@ -160,10 +160,13 @@ check('modeUsesWfc identifies WFC-backed generation modes', () => {
   assert.strictEqual(App.modeUsesWfc('hybrid'), true);
   assert.strictEqual(App.modeUsesWfc('primitives'), false);
   assert.strictEqual(App.modeUsesWfc('pruned'), false);
+  assert.strictEqual(App.modeUsesWfc('hierarchical'), false);
+  assert.strictEqual(App.modeUsesWfc('hierarchical', 'morton'), true);
   assert.strictEqual(App.modeUsesCsgPreset('wfc'), false);
   assert.strictEqual(App.modeUsesCsgPreset('hybrid'), false);
   assert.strictEqual(App.modeUsesCsgPreset('primitives'), true);
   assert.strictEqual(App.modeUsesCsgPreset('pruned'), true);
+  assert.strictEqual(App.modeUsesCsgPreset('hierarchical', 'morton'), false);
 });
 
 check('CSG preset options depend on mode', () => {
@@ -172,6 +175,8 @@ check('CSG preset options depend on mode', () => {
   assert.deepStrictEqual(App.csgPresetsForMode('pruned'),
     ['lattice', 'roots', 'coral', 'ruins']);
   assert.deepStrictEqual(App.csgPresetsForMode('wfc'), []);
+  assert.deepStrictEqual(App.csgPresetsForMode('hierarchical'), []);
+  assert.deepStrictEqual(App.csgPresetsForMode('hierarchical', 'morton'), []);
   assert.deepStrictEqual(App.csgPresetsForMode('hybrid'), []);
   assert.strictEqual(App.defaultCsgPreset('primitives'), 'garden');
   assert.strictEqual(App.defaultCsgPreset('pruned'), 'lattice');
@@ -184,11 +189,14 @@ check('format-aware helpers expose chunks and morton formats', () => {
   assert.deepStrictEqual(App.FORMATS, ['chunks', 'morton']);
   assert.deepStrictEqual(App.modesForFormat('chunks'),
     ['wfc', 'hybrid', 'primitives', 'pruned']);
-  assert.deepStrictEqual(App.modesForFormat('morton'), ['fields', 'csg']);
+  assert.deepStrictEqual(App.modesForFormat('morton'),
+    ['fields', 'csg', 'hierarchical']);
   assert.deepStrictEqual(App.modesForFormat('nope'), []);
-  assert.deepStrictEqual(App.modesForFormat(), ['wfc', 'hybrid', 'primitives', 'pruned']);
+  assert.deepStrictEqual(App.modesForFormat(),
+    ['wfc', 'hybrid', 'primitives', 'pruned']);
   // chunks defaults stay exactly as before.
   assert.strictEqual(App.modeUsesWfc('wfc'), true);
+  assert.strictEqual(App.modeUsesWfc('hierarchical'), false);
   assert.strictEqual(App.modeUsesWfc('hybrid'), true);
   assert.strictEqual(App.modeUsesWfc('primitives'), false);
   assert.strictEqual(App.modeUsesWfc('pruned'), false);
@@ -197,11 +205,15 @@ check('format-aware helpers expose chunks and morton formats', () => {
   assert.strictEqual(App.modeUsesCsgPreset('wfc'), false);
   assert.deepStrictEqual(App.csgPresetsForMode('primitives', 'chunks'),
     ['garden', 'spires', 'caverns', 'crystals']);
-  // morton modes never use WFC and always have a CSG preset list.
+  // morton fields/csg have CSG presets; morton hierarchical uses WFC
+  // settings and no CSG preset.
   for (const mode of ['fields', 'csg']) {
     assert.strictEqual(App.modeUsesWfc(mode, 'morton'), false);
     assert.strictEqual(App.modeUsesCsgPreset(mode, 'morton'), true);
   }
+  assert.strictEqual(App.modeUsesWfc('hierarchical', 'morton'), true);
+  assert.strictEqual(App.modeUsesCsgPreset('hierarchical', 'morton'), false);
+  assert.deepStrictEqual(App.csgPresetsForMode('hierarchical', 'morton'), []);
   assert.strictEqual(App.modeUsesWfc('fields'), false);
   assert.deepStrictEqual(App.csgPresetsForMode('fields', 'morton'),
     ['hills', 'caverns']);
@@ -252,6 +264,14 @@ check('genSettingsFor builds format-aware admin setting payloads', () => {
     {
       format: 'morton', preset: 'caves', mode: 'csg', seed: 7,
       solidity: 0.2, csg_preset: 'spires',
+    });
+  assert.deepStrictEqual(
+    App.genSettingsFor('morton', 'hierarchical', Object.assign({}, values, {
+      csg_preset: 'spires', solidity: 0.35,
+    })),
+    {
+      format: 'morton', preset: 'caves', mode: 'hierarchical', seed: 7,
+      solidity: 0.35, field: 'caverns', attempts: 4,
     });
 });
 

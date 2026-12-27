@@ -15,6 +15,8 @@ from wfc3d.layers import (
 WORLD_MODES = ("wfc", "hybrid", "primitives", "pruned")
 WORLD_FORMATS = ("chunks", "morton")
 MORTON_WORLD_VERSION = 1
+HIER_VERSION = 1
+MORTON_HIER_MODE = "hierarchical"
 MAX_VIEW_RADIUS = 12.0
 MAX_VIEW_HEIGHT = 12.0
 WORLD_DEFAULTS = {
@@ -43,7 +45,7 @@ WORLD_KEYS = GENERATION_KEYS + RUNTIME_KEYS
 # Fallback copies of the tiny wfc3d.morton contract.  They are only used when
 # wfc3d.morton is not importable yet (e.g. lightweight unit tests that use fake
 # generators); the real module is imported lazily whenever available.
-_MORTON_FALLBACK_MODES = ("fields", "csg")
+_MORTON_FALLBACK_MODES = ("fields", "csg", MORTON_HIER_MODE)
 _MORTON_FALLBACK_PRESETS = {
     "fields": ("hills", "caverns"),
     "csg": ("garden", "spires"),
@@ -55,10 +57,15 @@ def morton_modes() -> tuple[str, ...]:
         from wfc3d import morton
     except ImportError:
         return _MORTON_FALLBACK_MODES
-    return tuple(morton.MORTON_MODES)
+    modes = tuple(morton.MORTON_MODES)
+    if MORTON_HIER_MODE not in modes:
+        modes += (MORTON_HIER_MODE,)
+    return modes
 
 
 def morton_presets_for_mode(mode: str) -> tuple[str, ...]:
+    if mode == MORTON_HIER_MODE:
+        return ()
     try:
         from wfc3d import morton
     except ImportError:
@@ -94,6 +101,10 @@ def csg_presets_for_mode_format(mode: str,
 
 def default_csg_preset_for(mode: str, format_: str = "chunks") -> str:
     if format_ == "morton":
+        if mode == MORTON_HIER_MODE:
+            # Hierarchical Morton mode has no CSG preset; keep a hidden
+            # default for the shared persisted settings shape.
+            return "garden"
         try:
             from wfc3d import morton
         except ImportError:
@@ -123,13 +134,30 @@ def all_csg_presets() -> tuple[str, ...]:
 
 
 def world_identity_for(settings: dict) -> dict:
-    """The part of the settings that determines canonical chunk contents."""
+    """The part of the settings that determines canonical chunk contents.
+
+    Legacy ``chunks``/``wfc`` identities omit ``mode``; layer modes add
+    ``mode``/``csg_version``.  Morton ``fields``/``csg`` keep their existing
+    identity; Morton ``hierarchical`` adds field/attempts plus
+    ``hier_version`` and has no CSG preset.
+    """
     s = {**WORLD_DEFAULTS, **settings}
     fmt = s.get("format") or "chunks"
     if fmt == "morton":
         mode = s.get("mode")
         if mode not in morton_modes():
             mode = default_morton_mode()
+        if mode == MORTON_HIER_MODE:
+            return {
+                "format": "morton",
+                "preset": s["preset"],
+                "field": s["field"],
+                "seed": int(s["seed"]),
+                "field_args": {"solidity": float(s["solidity"])},
+                "attempts": int(s["attempts"]),
+                "mode": mode,
+                "hier_version": HIER_VERSION,
+            }
         allowed = morton_presets_for_mode(mode)
         csg_preset = s.get("csg_preset")
         if csg_preset not in allowed:
@@ -184,7 +212,10 @@ def _normalize_choices(settings: dict, *, format_changed: bool,
     elif s.get("mode") not in modes:
         s["mode"] = default_morton_mode() if fmt == "morton" else "wfc"
     allowed = csg_presets_for_mode_format(s["mode"], fmt)
-    if csg_explicit:
+    if not allowed:
+        # Modes without CSG presets (Morton hierarchical) ignore/hide it.
+        s["csg_preset"] = default_csg_preset_for(s["mode"], fmt)
+    elif csg_explicit:
         if s.get("csg_preset") not in allowed:
             raise ValueError(
                 f"csg_preset for mode {s['mode']} must be one of: " +
@@ -304,13 +335,18 @@ class Config:
         modes = modes_for_format(self.format)
         if self.mode not in modes:
             raise ValueError("mode must be one of: " + ", ".join(modes))
-        if self.csg_preset is None:
-            self.csg_preset = default_csg_preset_for(self.mode, self.format)
         allowed = csg_presets_for_mode_format(self.mode, self.format)
-        if self.csg_preset not in allowed:
-            raise ValueError(
-                f"csg_preset for mode {self.mode} must be one of: " +
-                ", ".join(allowed))
+        if not allowed:
+            # Modes without CSG presets (Morton hierarchical) do not require
+            # one; normalise to the hidden default.
+            self.csg_preset = default_csg_preset_for(self.mode, self.format)
+        else:
+            if self.csg_preset is None:
+                self.csg_preset = default_csg_preset_for(self.mode, self.format)
+            if self.csg_preset not in allowed:
+                raise ValueError(
+                    f"csg_preset for mode {self.mode} must be one of: " +
+                    ", ".join(allowed))
         if not self.password:
             raise ValueError("a server password is required")
         if self.admin_password and self.admin_password == self.password:

@@ -23,7 +23,7 @@ class FakeTileset:
 
 class FakeGenerator:
     def __init__(self, lnh_chunks=2000, delay=0.0, fail=(), mode="wfc",
-                 format="chunks", csg_preset=None):
+                 format="chunks", csg_preset=None, preset=None):
         self.calls: list[tuple[int, int, int]] = []
         self.lnh: "OrderedDict[tuple[int,int,int], None]" = OrderedDict()
         self.lnh_limit = int(lnh_chunks)
@@ -32,18 +32,20 @@ class FakeGenerator:
         self.seed = 1
         self.format = format
         self.mode = mode
+        self.preset = preset
         self.csg_preset = csg_preset if csg_preset is not None else (
             "hills" if format == "morton" and mode == "fields" else "garden")
         self.reconfigures: list[dict] = []
         self._last_morton_meta: dict = {}
 
     def reconfigure(self, tileset, *, seed, field, field_args, attempts, lnh_chunks,
-                    mode="wfc", csg_preset=None, format="chunks"):
+                    mode="wfc", csg_preset=None, format="chunks", preset=None):
         self.lnh.clear()
         self.seed = int(seed)
         self.lnh_limit = int(lnh_chunks)
         self.format = format
         self.mode = mode
+        self.preset = preset
         if csg_preset is None:
             csg_preset = ("hills" if format == "morton" and mode == "fields"
                           else "garden")
@@ -54,6 +56,7 @@ class FakeGenerator:
             "field_args": dict(field_args), "attempts": attempts,
             "lnh_chunks": lnh_chunks, "mode": mode,
             "csg_preset": csg_preset, "format": format,
+            "preset": preset,
         })
 
     def generate(self, coords):
@@ -64,6 +67,18 @@ class FakeGenerator:
         if coords in self.fail:
             raise RuntimeError("fake WFC failure")
         if self.format == "morton":
+            if self.mode == "hierarchical":
+                h = hashlib.blake2b(
+                    repr((coords, self.seed, "morton", self.mode)).encode(),
+                    digest_size=8).digest()
+                rng = np.random.default_rng(int.from_bytes(h, "little"))
+                payload = rng.integers(0, 3, size=4096, dtype=np.uint8).tobytes()
+                self.lnh[coords] = None
+                self.lnh.move_to_end(coords)
+                while len(self.lnh) > self.lnh_limit:
+                    self.lnh.popitem(last=False)
+                return payload, {"tolerance": 0, "attempts": 1,
+                                 "mode": "hierarchical", "format": "morton"}
             h = hashlib.blake2b(
                 repr((coords, self.seed, "morton", self.mode,
                       self.csg_preset)).encode(), digest_size=8).digest()
@@ -88,12 +103,19 @@ class FakeGenerator:
 
     def set_lnh_limit(self, lnh_chunks):
         self.lnh_limit = max(1, int(lnh_chunks))
-        if self.format == "morton":
+        if self.format == "morton" and self.mode != "hierarchical":
             return
         while len(self.lnh) > self.lnh_limit:
             self.lnh.popitem(last=False)
 
     def lnh_stats(self):
+        if self.mode == "hierarchical":
+            out = {"chunks": len(self.lnh), "limit": self.lnh_limit,
+                   "cells": len(self.lnh) * (512 + 64),
+                   "mode": "hierarchical"}
+            if self.format == "morton":
+                out["format"] = "morton"
+            return out
         if self.format == "morton":
             meta = self._last_morton_meta
             return {"chunks": 0, "limit": self.lnh_limit, "cells": 0,

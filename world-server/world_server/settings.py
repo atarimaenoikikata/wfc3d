@@ -53,7 +53,10 @@ def apply_patch(config: Config, patch) -> Config:
         new_mode = "fields" if new_format == "morton" else "wfc"
 
     allowed_presets = csg_presets_for_mode_format(new_mode, new_format)
-    if "csg_preset" in patch:
+    if not allowed_presets:
+        # Modes without CSG presets (Morton hierarchical) ignore/hide it.
+        new_csg = default_csg_preset_for(new_mode, new_format)
+    elif "csg_preset" in patch:
         new_csg = patch["csg_preset"]
         if not isinstance(new_csg, str) or new_csg not in allowed_presets:
             raise ValueError(

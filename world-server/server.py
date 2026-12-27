@@ -125,7 +125,8 @@ def parse_args(argv=None):
                          "hybrid (WFC+canopy composed via LNH CSG), primitives "
                          "(LNH-only CSG presets), pruned (seeded candidate "
                          "scaffolds + erosion + LNH BFS pruning); morton uses "
-                         "fields or csg (default: stored, else wfc/fields)")
+                         "fields, csg or hierarchical (4³ macro + 2³ fine WFC "
+                         "in Morton-keyed LNH) (default: stored, else wfc/fields)")
     ap.add_argument("--seed", type=int, default=None,
                     help="world seed (default: stored world, else 20260214)")
     ap.add_argument("--solidity", type=float, default=None,
@@ -136,7 +137,8 @@ def parse_args(argv=None):
                     help="CSG geometry preset: chunks primitives uses "
                          "garden|spires|caverns|crystals, pruned uses "
                          "lattice|roots|coral|ruins; morton fields uses "
-                         "hills|caverns, morton csg uses garden|spires "
+                         "hills|caverns, morton csg uses garden|spires; "
+                         "morton hierarchical ignores it "
                          "(default: stored world, else the mode's first preset)")
     ap.add_argument("--view-radius", type=float, default=None,
                     help="horizontal (XZ) chunk radius around each camera (0..12); "

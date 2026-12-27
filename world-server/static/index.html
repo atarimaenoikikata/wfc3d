@@ -153,12 +153,15 @@
         <input id="admin-attempts" type="number" step="1" min="1" max="32" required data-wfc-only>
       </div>
       <p id="gen-mode-note" class="muted">chunks uses per-chunk WFC/LNH sources:
-        primitives and pruned each have their own CSG preset list (the options
-        update with the mode) and use the seed; field, solidity and attempts are
-        WFC-only and are not sent. morton builds a global Morton-key LNH world
-        from the seed and solidity: fields (hills/caverns) and csg (garden/spires)
-        each have their own CSG preset list and ignore field/attempts. Preset
-        still selects the palette and atmosphere.</p>
+        wfc and hybrid use field, solidity and attempts; primitives and pruned
+        each have their own CSG preset list (the options update with the mode)
+        and use the seed; field, solidity and attempts are WFC-only and are not
+        sent for them. morton builds a global Morton-key LNH world from the
+        seed and solidity: fields (hills/caverns) and csg (garden/spires) each
+        have their own CSG preset list and ignore field/attempts. morton
+        hierarchical (4³ macro + 2³ fine WFC) uses field, solidity and attempts
+        with fine and macro domains in Morton-keyed LNH and no CSG preset.
+        Preset still selects the palette and atmosphere.</p>
       <div class="modal-actions">
         <button id="gen-apply" type="submit">Apply &amp; Reset</button>
         <button id="gen-cancel" type="button" class="secondary">Cancel</button>

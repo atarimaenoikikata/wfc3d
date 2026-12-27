@@ -150,6 +150,7 @@ def create_app(config: Config, *, generator=None, tileset=None,
             mode=config.mode,
             csg_preset=config.csg_preset,
             format=config.format,
+            preset=config.preset,
         )
     if tileset is None:
         raise ValueError("tileset is required when a generator is supplied")

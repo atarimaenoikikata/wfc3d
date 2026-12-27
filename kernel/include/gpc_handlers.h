@@ -54,4 +54,8 @@ DECLARE_EVENT_HANDLER(morton_emit_chunk);
 DECLARE_EVENT_HANDLER(morton_extract_chunk);
 DECLARE_EVENT_HANDLER(morton_generate_chunk);
 
+// Hierarchical WFC (macro 4x4x4 + fine 2x2x2, Morton keys in struct 1).
+DECLARE_EVENT_HANDLER(init_macro_tileset);
+DECLARE_EVENT_HANDLER(generate_hier_chunk);
+
 #endif

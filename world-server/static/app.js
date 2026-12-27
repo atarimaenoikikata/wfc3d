@@ -24,7 +24,7 @@
   const FORMATS = ['chunks', 'morton'];
   const MODES_BY_FORMAT = {
     chunks: ['wfc', 'hybrid', 'primitives', 'pruned'],
-    morton: ['fields', 'csg'],
+    morton: ['fields', 'csg', 'hierarchical'],
   };
 
   function modesForFormat(format) {
@@ -32,18 +32,19 @@
     return list ? list.slice() : [];
   }
 
-  // WFC-only world settings apply to chunks wfc/hybrid; primitives/pruned emit
-  // integer geometry and morton uses its global Morton-key LNH world, so none
-  // of them use field/solidity/attempts (morton still uses solidity).  The
-  // seed is always sent.
+  // WFC-only world settings apply to chunks wfc/hybrid and to Morton
+  // hierarchical; primitives/pruned emit integer geometry and Morton
+  // fields/csg use their global Morton-key LNH world, so those do not use
+  // field/attempts (Morton fields/csg still use solidity).  The seed is always
+  // sent.
   function modeUsesWfc(mode, format) {
-    if ((format || 'chunks') === 'morton') return false;
+    if ((format || 'chunks') === 'morton') return mode === 'hierarchical';
     return mode === 'wfc' || mode === 'hybrid';
   }
 
-  // CSG geometry presets apply to chunks primitives/pruned and to all morton
-  // modes; hybrid uses the WFC/canopy layers for its geometry.  Each mode has
-  // its own preset set.
+  // CSG geometry presets apply to chunks primitives/pruned and to Morton
+  // fields/csg; wfc/hybrid and Morton hierarchical use WFC/canopy layers for
+  // their geometry.  Each mode has its own preset set.
   const CSG_PRESETS_BY_MODE = {
     primitives: ['garden', 'spires', 'caverns', 'crystals'],
     pruned: ['lattice', 'roots', 'coral', 'ruins'],

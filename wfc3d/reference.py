@@ -260,10 +260,15 @@ def check_seam(ts: Tileset, a: np.ndarray, b: np.ndarray, axis: int) -> int:
     """Number of voxel mismatches on the shared face of ``a`` (low) and ``b``."""
     bad = 0
     for cell in range(NC):
-        if COORDS[cell][axis] != CH - 1:
+        xyz = COORDS[cell]
+        if xyz[axis] != CH - 1:
             continue
         direction = axis * 2
-        n = NEIGHBOUR[cell][direction]
+        # The neighbour lies on b's low face; NEIGHBOUR[cell][direction] is -1
+        # for a boundary cell, so wrap the local coordinates explicitly.
+        nb = list(xyz)
+        nb[axis] = 0
+        n = idx_of(*nb)
         t, u = int(a[cell]), int(b[n])
         bad += bin(int(ts.sockets[t, direction]) ^ int(ts.sockets[u, direction ^ 1])).count("1")
     return bad

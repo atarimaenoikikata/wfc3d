@@ -30,15 +30,20 @@ world-server (aiohttp)
 
 - `chunks` (default) — per-chunk WFC / LNH-layer chunk sources.  `--mode`
   selects one of `wfc`, `hybrid`, `primitives` or `pruned` (below).
-- `morton` — a global Morton-key LNH world generated directly on the GPC.
-  `--mode` selects `fields` or `csg`; both produce final 4096-byte voxel
-  payloads and ignore the WFC `field` and `attempts` settings (they are stored
-  but hidden in the admin panel).  `seed`, `solidity` and the palette `preset`
-  apply.  Each morton mode has its own CSG preset list: `fields` uses `hills`
-  (default) and `caverns`; `csg` uses `garden` (default) and `spires`.
-  Switching format or mode resets the world; the morton identity records
+- `morton` — Morton-keyed LNH worlds generated on the GPC.  `--mode` selects
+  `fields`, `csg` or `hierarchical`; all produce final 4096-byte voxel
+  payloads.  `fields` and `csg` ignore the WFC `field` and `attempts` settings
+  (stored but hidden in the admin panel) and each has its own CSG preset list:
+  `fields` uses `hills` (default) and `caverns`; `csg` uses `garden` (default)
+  and `spires`.  `hierarchical` uses two-level WFC: 4×4×4 macro tiles first,
+  then macro-constrained 2×2×2 fine tiles, with fine and macro domains stored
+  in Morton-keyed LNH structure 1; `field`, `solidity`, `attempts` and the
+  `preset`-selected macro tileset apply, and there is no CSG preset.  Switching
+  format or mode resets the world; the `fields`/`csg` identity records
   `format`, `preset`, `seed`, `field_args.solidity`, `mode`, `csg_preset` and
-  `morton_version`.
+  `morton_version`; the `hierarchical` identity records `format`, `preset`,
+  `field`, `seed`, `field_args.solidity`, `attempts`, `mode` and
+  `hier_version` (1) with no `csg_preset`.
 
 For the `chunks` format, `--mode` chooses how each chunk is built.  The
 LNH-centric modes are listed first; `wfc` is the default baseline:
@@ -81,10 +86,11 @@ structures 2–7 per chunk, so LNH memory stays bounded by one chunk (plus WFC
 seam domains in structure 1 for `hybrid`).  The mode and format are part of the
 world identity: switching modes or formats resets the canonical store.
 Existing `chunks`/`wfc` databases keep their legacy identity and resume
-unchanged.
+unchanged.  Morton `hierarchical` adds `hier_version` (1) and WFC fields to
+the Morton identity.
 
 The kernel is split into modules and built as separate images per profile
-(`wfc`, `wfc_canopy`, `hybrid`, `hybrid_canopy`, `primitives`, `pruned`,
+(`wfc`, `wfc_canopy`, `hier`, `hybrid`, `hybrid_canopy`, `primitives`, `pruned`,
 `morton`, ...).  The generator loads only the image needed for the current
 format/mode/field and reloads the GPC kernel when a settings change requires a
 different module set; changes such as seed, solidity, attempts or CSG preset
@@ -101,8 +107,13 @@ WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   ./world-server/world-server-service start --allow-insecure --host 0.0.0.0 \
   --preset grove --field canopy --mode pruned --csg-preset lattice
 
-# Or start normally and switch Mode to "hybrid" / "primitives" / "pruned"
-# in the admin panel.
+# Morton hierarchical two-level WFC:
+WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+  ./world-server/world-server-service start --allow-insecure --host 0.0.0.0 \
+  --format morton --mode hierarchical --preset caves --field caverns
+
+# Or start normally and switch Format/Mode to morton hierarchical or
+# chunks "hybrid" / "primitives" / "pruned" in the admin panel.
 ```
 
 ## Run
@@ -228,15 +239,18 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   compatible mode and CSG preset (`chunks`: `wfc`/`garden`; `morton`:
   `fields`/`hills`) and updates the mode and CSG preset option lists.
   In the `chunks` format, `wfc`/`hybrid` show `field`, `solidity` and
-  `attempts` and hide/omit `csg_preset`; `primitives`/`pruned` hide/omit the
+  `attempts` and hide/omit `csg_preset`;
+  `primitives`/`pruned` hide/omit the
   WFC-only fields (`field`, `solidity`, `attempts`) and show `csg_preset` with
   a mode-dependent option list (`primitives`: `garden`, `spires`, `caverns`,
   `crystals`; `pruned`: `lattice`, `roots`, `coral`, `ruins`).
-  In the `morton` format, `mode` lists `fields` and `csg`; `seed` and
-  `solidity` are shown/sent, `field`/`attempts` are hidden and omitted, and
-  `csg_preset` is shown with the morton list (`fields`: `hills`, `caverns`;
-  `csg`: `garden`, `spires`).  `preset` remains because it still selects the
-  palette/atmosphere.  **Apply & Reset** always resets the world, even if no
+  In the `morton` format, `mode` lists `fields`, `csg` and `hierarchical`.
+  For `fields`/`csg`, `seed` and `solidity` are shown/sent, `field`/`attempts`
+  are hidden and omitted, and `csg_preset` is shown with the morton list
+  (`fields`: `hills`, `caverns`; `csg`: `garden`, `spires`).  For
+  `hierarchical`, `field`, `solidity` and `attempts` are shown/sent and
+  `csg_preset` is hidden/omitted.  `preset` remains because it still selects
+  the palette/atmosphere.  **Apply & Reset** always resets the world, even if no
   value changed (the database identity changes when generation settings
   differ; `preset`/`field` reload the tileset).  **Cancel** (also
   Escape/backdrop) discards edits and closes the modal without sending
@@ -261,12 +275,12 @@ shared world):
 |---|---|---|
 | `--format` | `chunks` | chunk-source format (`chunks` per-chunk WFC/LNH layers, `morton` global Morton-key LNH world) |
 | `--preset` | `caves` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`, `grove`) |
-| `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `canopy`); ignored by `morton` |
-| `--mode` | `wfc` (`chunks`) / `fields` (`morton`) | `chunks`: `wfc`, `hybrid`, `primitives`, `pruned`; `morton`: `fields`, `csg` |
+| `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `canopy`); ignored by `morton` `fields`/`csg`, used by `morton` `hierarchical` |
+| `--mode` | `wfc` (`chunks`) / `fields` (`morton`) | `chunks`: `wfc`, `hybrid`, `primitives`, `pruned`; `morton`: `fields`, `csg`, `hierarchical` |
 | `--seed` | `20260214` | world seed (WFC/canopy, seeded CSG presets and morton worlds) |
 | `--solidity` | `0.30` | density field solidity (also morton solidity) |
-| `--attempts` | `4` | attempts per seam-tolerance step; ignored by `morton` |
-| `--csg-preset` | mode default | `chunks` `primitives`: `garden` (default), `spires`, `caverns`, `crystals`; `chunks` `pruned`: `lattice` (default), `roots`, `coral`, `ruins`; `morton` `fields`: `hills` (default), `caverns`; `morton` `csg`: `garden` (default), `spires` |
+| `--attempts` | `4` | attempts per seam-tolerance step; ignored by `morton` `fields`/`csg`, used by `morton` `hierarchical` |
+| `--csg-preset` | mode default | `chunks` `primitives`: `garden` (default), `spires`, `caverns`, `crystals`; `chunks` `pruned`: `lattice` (default), `roots`, `coral`, `ruins`; `morton` `fields`: `hills` (default), `caverns`; `morton` `csg`: `garden` (default), `spires`; ignored by `morton` `hierarchical` |
 | `--view-radius` | `5` | horizontal (XZ) chunk radius around each camera, `0..12`; fractional values allowed (with height 5: radius 0 = 11 chunks, 1 = 55, 2 = 143, 5 = 891) |
 | `--view-height` | `5` | vertical (Y) chunk half-height around each camera, `0..12`; fractional values allowed (with radius 0: height 0 = 1 chunk, 2 = 5) |
 | `--memory-chunks` | `2000` | hot voxel payloads kept in server RAM |
@@ -293,9 +307,12 @@ legacy fields (`preset`, `field`, `seed`, `solidity`, `attempts`, plus `mode`
 when it is not the default `wfc`, `csg_version` (currently 4) for all seeded
 presets in `primitives`/`pruned`, and `csg_preset` when it is non-default for
 its mode) with no `format` key, so existing databases resume unchanged as
-`chunks`.  For `morton` worlds the identity records `format: "morton"`,
-`preset`, `seed`, `field_args.solidity`, `mode`, `csg_preset` and
-`morton_version`.  On restart, world flags are optional: without them the
+`chunks`.  For `morton` `fields`/`csg` worlds the identity records
+`format: "morton"`, `preset`, `seed`, `field_args.solidity`, `mode`,
+`csg_preset` and `morton_version`; for `morton` `hierarchical` it records
+`format: "morton"`, `preset`, `field`, `seed`, `field_args.solidity`,
+`attempts`, `mode: "hierarchical"` and `hier_version` (1), without
+`csg_preset`.  On restart, world flags are optional: without them the
 server resumes the settings stored in the DB, so admin changes survive a
 restart.  Runtime-limit flags (`--view-radius`, `--view-height`,
 `--memory-chunks`, `--lnh-chunks`) may override the stored values while
@@ -308,10 +325,10 @@ start fresh from the CLI flags/defaults, or use another `--db`.
 ## Storage, determinism and scheduling
 
 - **Canonical store.**  A chunk is generated once and stored immutably in
-  SQLite (WAL mode).  In the `morton` format and the `chunks` LNH layer modes
-  (`hybrid`/`primitives`/`pruned`) the row holds the final 4096-byte voxel
-  payload; in `chunks` `wfc` mode it holds 512 tile ids (voxels are derived
-  on read).  The browser protocol is always 16³ voxel payloads for both
+  SQLite (WAL mode).  In the `morton` format and the `chunks` final-voxel
+  modes (`hybrid`/`primitives`/`pruned`) the row holds the final 4096-byte
+  voxel payload; in `chunks` `wfc` mode it holds 512 tile ids (voxels are
+  derived on read).  The browser protocol is always 16³ voxel payloads for both
   formats.  A chunk is never regenerated, so eviction, restarts and concurrent
   users cannot change a chunk a client has already seen.
 - **RAM cache.**  LRU of 4096-byte voxel payloads, bounded by

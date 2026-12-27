@@ -56,6 +56,7 @@ class Kernel:
         self.device = device
         self.gpc = None
         self.tileset = None
+        self.macro_tileset = None
         self.modules: frozenset[str] | None = None
 
     def image_path(self, profile: str | None = None) -> Path:
@@ -108,6 +109,7 @@ class Kernel:
             raise KernelError(f"load_swk failed with code {status}")
         self.gpc.def_handlers(str(self.handlers_h))
         self.tileset = None
+        self.macro_tileset = None
         self.modules = None
         abi, mask = self.kernel_info()
         if abi != ABI_VERSION:
@@ -207,7 +209,11 @@ class Kernel:
         return int(cycles), int(count), int(last)
 
     def init_tileset(self, tileset, *, clear: bool = True) -> tuple[int, int, int]:
-        """Upload tileset (compat masks + weights). Returns (status, tiles, cells)."""
+        """Upload fine tileset (sockets + weights). Returns (status, tiles, cells).
+
+        ``clear=True`` clears LNH structure 1 (both fine and macro domains);
+        the macro tileset tables uploaded by :meth:`init_macro_tileset` stay.
+        """
         self._require_modules("wfc",)
         self._start("init_tileset")
         self._send_words(tileset.to_words(clear_world=clear))
@@ -217,6 +223,62 @@ class Kernel:
             raise KernelError(f"init_tileset failed with status {int(status)}")
         self.tileset = tileset
         return int(status), int(n_tiles), int(cells)
+
+    def init_macro_tileset(self, macro_tileset,
+                           allowed_mask: int) -> tuple[int, int]:
+        """Upload the macro tileset used by the hierarchical solver.
+
+        ``allowed_mask`` is the fine-compatible macro tile mask (normally
+        ``hierarchical.fine_compatible_macro_mask(fine_ts, macro_ts)``).
+        Returns (status, n_macro).  The fine tileset must be uploaded
+        separately with :meth:`init_tileset`.
+        """
+        self._require_modules("wfc_hier",)
+        n = int(macro_tileset.n)
+        n_buckets = int(macro_tileset.priors.shape[0])
+        allowed = int(allowed_mask) & ((1 << n) - 1)
+        words = [MAGIC, n, n_buckets, allowed]
+        # Direction-major tables: compat[d][t], macro_face[d][t] (16-bit).
+        words += [int(v) for v in np.asarray(macro_tileset.compat).reshape(-1)]
+        words += [int(v) for v in np.asarray(macro_tileset.macro_face).reshape(-1)]
+        # Per-tile 8 sub-block density buckets, packed as 8 nibbles:
+        # nibble index (sx<<2)|(sy<<1)|sz.
+        for t in range(n):
+            packed = 0
+            row = macro_tileset.sub_buckets[t]
+            for i in range(8):
+                packed |= int(row[i] & 0xF) << (4 * i)
+            words.append(packed)
+        # Priors are bucket-major: priors[b][t].
+        words += [int(v) for v in np.asarray(macro_tileset.priors).reshape(-1)]
+        self._start("init_macro_tileset")
+        self._send_words(words)
+        self._finish()
+        status, n_macro = (int(v) for v in self._recv_words(2))
+        if status != 0:
+            raise KernelError(f"init_macro_tileset failed with status {status}")
+        self.macro_tileset = macro_tileset
+        return status, n_macro
+
+    def generate_hier_chunk(self, cx: int, cy: int, cz: int, seed: int,
+                            macro_density: np.ndarray, *, attempts: int = 4,
+                            timeout: float = 900.0) -> "HierChunkResult":
+        """Run hierarchical WFC (macro 4x4x4 then fine 2x2x2) for one chunk.
+
+        ``macro_density`` has 64 target fill fractions indexed by macro cell
+        raster ``mx*16 + my*4 + mz`` and is packed as 4 words of 16 4-bit
+        buckets.
+        """
+        self._require_modules("wfc", "wfc_hier")
+        words = [MAGIC, cx, cy, cz, seed, attempts]
+        words += [int(v) for v in pack_macro_density(macro_density)]
+        self._start("generate_hier_chunk")
+        self._send_words(words)
+        self._finish(timeout=timeout)
+        status, tol, attempt, lookups, steps = (int(v) for v in self._recv_words(5))
+        packed = self._recv_words(N_CELLS // 8)
+        return HierChunkResult(cx, cy, cz, status, tol, attempt, lookups,
+                               steps, packed)
 
     def generate_chunk(self, cx: int, cy: int, cz: int, seed: int,
                        density: np.ndarray, *, attempts: int = 3,
@@ -237,7 +299,11 @@ class Kernel:
         return ChunkResult(cx, cy, cz, status, tol, attempt, lookups, steps, packed)
 
     def get_chunk(self, cx: int, cy: int, cz: int) -> tuple[int, int, np.ndarray]:
-        """Read a stored chunk back from LNH. Returns (status, found, tiles)."""
+        """Read a stored fine chunk back from LNH. Returns (status, found, tiles).
+
+        Fine layer only; macro domains (bit-60 keys in hierarchical builds)
+        are not read by this handler.
+        """
         self._require_modules("wfc",)
         self._start("get_chunk")
         self._send_words([MAGIC, cx, cy, cz])
@@ -247,6 +313,7 @@ class Kernel:
         return status, found, _unpack(packed)
 
     def delete_chunk(self, cx: int, cy: int, cz: int) -> int:
+        """Delete a chunk's stored domains (fine + macro in hier builds)."""
         self._require_modules("wfc",)
         self._start("delete_chunk")
         self._send_words([MAGIC, cx, cy, cz])
@@ -254,7 +321,11 @@ class Kernel:
         return int(self._recv_words(1)[0])
 
     def world_stats(self) -> tuple[int, int, int]:
-        """(stored cells, tiles, weight bands)."""
+        """(stored cells, tiles, weight bands).
+
+        ``cells`` is the LNH structure-1 record count; in hierarchical builds
+        it includes the macro domains stored alongside the fine layer.
+        """
         self._require_modules("wfc",)
         self._start("world_stats")
         self._send_words([MAGIC])
@@ -485,6 +556,7 @@ class Kernel:
 
 CHUNK_CELLS = 8          # cells per chunk side
 N_CELLS = CHUNK_CELLS ** 3
+MACRO_CELLS = 64         # 4x4x4 macro cells per chunk
 CANOPY_MASK_WORDS = 128  # 16^3 * 2 bits / 64
 
 
@@ -513,11 +585,34 @@ class ChunkResult:
                 f"lookups={self.lookups} steps={self.steps})")
 
 
+class HierChunkResult(ChunkResult):
+    """Result of one generate_hier_chunk call (fine tiles + macro stats)."""
+
+    __slots__ = ()
+
+    def __repr__(self):
+        return (f"HierChunkResult(({self.cx},{self.cy},{self.cz}) "
+                f"status={self.status} tol={self.tolerance} "
+                f"attempts={self.attempts} lookups={self.lookups} "
+                f"steps={self.steps})")
+
+
 def pack_density(density: np.ndarray) -> np.ndarray:
     """(512,) densities in [0,1] -> 8 words of 4-bit buckets (kernel layout)."""
     buckets = np.clip(np.asarray(density, np.float64) * 16.0, 0, 15).astype(np.uint64)
     words = np.zeros(N_CELLS // 16, dtype=np.uint64)
     for i in range(N_CELLS):
+        words[i >> 4] |= np.uint64(int(buckets[i]) << ((i & 15) * 4))
+    return words
+
+
+def pack_macro_density(density: np.ndarray) -> np.ndarray:
+    """(64,) macro densities in [0,1] -> 4 words of 4-bit buckets."""
+    buckets = np.clip(np.asarray(density, np.float64) * 16.0, 0, 15).astype(np.uint64)
+    if buckets.shape != (MACRO_CELLS,):
+        raise ValueError("macro density must have 64 entries")
+    words = np.zeros(MACRO_CELLS // 16, dtype=np.uint64)
+    for i in range(MACRO_CELLS):
         words[i >> 4] |= np.uint64(int(buckets[i]) << ((i & 15) * 4))
     return words
 

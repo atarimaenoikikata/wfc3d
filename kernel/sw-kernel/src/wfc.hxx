@@ -9,9 +9,10 @@
 //   tiles that are still possible (one bit set == collapsed).
 // * Constraints are the six face sockets of the patterns: two tiles may be face
 //   neighbours only if the 4-bit occupancy of their shared plane is identical.
-// * Every generated cell of the world lives in LNH structure 1, keyed by
-//   (cx, cy, cz, idx).  Neighbouring chunks are therefore consulted with one
-//   B+tree search per boundary cell, and seams always match.
+// * Every generated cell of the world lives in LNH structure 1, keyed by a
+//   60-bit Morton key of the cell's minimum voxel coordinate (see
+//   wfc3d::morton_voxel_key).  Neighbouring chunks are therefore consulted
+//   with one B+tree search per boundary cell, and seams always match.
 //
 // The whole search is integral: the collapse is steered by an integer prior
 // table (density bucket -> per-tile weight) computed by the host, so the kernel
@@ -40,7 +41,8 @@ static const int DY[6] = {0, 0, 1, -1, 0, 0};
 static const int DZ[6] = {0, 0, 0, 0, 1, -1};
 
 // --- tileset -------------------------------------------------------------
-static uint64_t compat[6][MAX_TILES];          // compat[d][t]: tiles allowed at d from t
+// compat[d][t] (tiles allowed at d from t) is derived from sockets +
+// socket_ok[0][d^1][sockets[d][t]] to keep the RAM footprint small.
 static uint64_t compat_all[6];                 // OR over all tiles (fast path)
 static uint8_t  sockets[6][MAX_TILES];         // 4-bit face socket of tile t at d
 // socket_ok[tol][d][s]: tiles whose socket at d differs from s in <= tol bits.
@@ -48,7 +50,7 @@ static uint8_t  sockets[6][MAX_TILES];         // 4-bit face socket of tile t at
 // tol 4 means "any socket matches", i.e. the neighbour is ignored.
 static const int MAX_TOL = 4;
 static uint64_t socket_ok[MAX_TOL + 1][6][16];
-static uint64_t prior[MAX_BUCKETS][MAX_TILES]; // density-bucket weights
+static uint16_t prior[MAX_BUCKETS][MAX_TILES]; // density-bucket weights (<=65535)
 static uint64_t tile_mats[MAX_TILES];          // 8 material bytes per tile
 static uint32_t n_tiles = 0;
 static uint32_t n_buckets = 1;
@@ -62,6 +64,14 @@ static uint64_t next_dirty[NW];
 static uint64_t density[NDW];  // 4-bit target density per cell
 static uint64_t rng_state = 0x872d30b1eab1cd6eull;
 
+// Optional hierarchical-WFC hooks (wfc_hier.hxx).  When non-null these
+// callbacks provide per-fine-cell constraints without a 4 KB mask array:
+//   hier_mask_fn(i)   allowed-tile mask of cell i (macro boundary sockets)
+//   hier_bucket_fn(i) prior density bucket of cell i (macro sub-blocks)
+// Both default to nullptr, leaving the plain WFC path bit-identical.
+static uint64_t (*hier_mask_fn)(uint32_t idx) = nullptr;
+static uint8_t  (*hier_bucket_fn)(uint32_t idx) = nullptr;
+
 // --- statistics ----------------------------------------------------------
 static uint64_t stat_lookups = 0;   // LNH operations issued by this request
 static uint64_t stat_steps = 0;     // propagation steps
@@ -70,17 +80,20 @@ static inline uint32_t idx_of(int x, int y, int z) {
     return (uint32_t)((x << 6) | (y << 3) | z);
 }
 
-// Key layout (96 significant bits of the 128-bit LNH key):
-//   idx[0..11] cz[12..27] cy[28..43] cx[44..59]
-// idx is the least significant field, so one chunk is a contiguous key range.
+// Fine-cell key: 60-bit Morton key of the cell's minimum voxel
+//   (2*(cx*8+x), 2*(cy*8+y), 2*(cz*8+z)).
+// A 16x16x16 chunk's 512 fine cells still occupy the contiguous Morton key
+// range [chunk_base, chunk_base + 0x1000).  Macro cells (wfc_hier.hxx) set
+// bit 60 to separate their keys from fine keys in LNH structure 1.
 static inline uint128_t cell_key(int64_t cx, int64_t cy, int64_t cz, uint32_t idx) {
-    const uint64_t bx = (uint64_t)(cx + COORD_BIAS) & 0xFFFFull;
-    const uint64_t by = (uint64_t)(cy + COORD_BIAS) & 0xFFFFull;
-    const uint64_t bz = (uint64_t)(cz + COORD_BIAS) & 0xFFFFull;
-    return (static_cast<uint128_t>(bx) << 44) |
-           (static_cast<uint128_t>(by) << 28) |
-           (static_cast<uint128_t>(bz) << 12) |
-           static_cast<uint128_t>(idx);
+    const int64_t x = (int64_t)(idx >> 6);
+    const int64_t y = (int64_t)((idx >> 3) & 7);
+    const int64_t z = (int64_t)(idx & 7);
+    const int64_t wx = cx * CH + x;
+    const int64_t wy = cy * CH + y;
+    const int64_t wz = cz * CH + z;
+    return static_cast<uint128_t>(
+        wfc3d::morton_voxel_key(2 * wx, 2 * wy, 2 * wz));
 }
 
 static inline uint64_t rng_next() {
@@ -99,12 +112,13 @@ static inline uint64_t allowed_mask(uint64_t d, int dir) {
     while (d) {
         const int t = __builtin_ctzll(d);
         d &= d - 1;
-        m |= compat[dir][t];
+        m |= socket_ok[0][dir ^ 1][sockets[dir][t]];
     }
     return m;
 }
 
 static inline uint64_t bucket_of(uint32_t idx) {
+    if (hier_bucket_fn) return (uint64_t)hier_bucket_fn(idx);
     return (density[idx >> 4] >> ((idx & 15) * 4)) & 0xF;
 }
 
@@ -131,11 +145,6 @@ static inline bool bitmap_empty(const uint64_t *bm) {
 
 // Rebuild socket_ok from the sockets table (called once, on tileset upload).
 static void build_socket_table() {
-    for (int d = 0; d < 6; ++d) {
-        uint64_t m = 0;
-        for (uint32_t t = 0; t < n_tiles; ++t) m |= compat[d][t];
-        compat_all[d] = m;
-    }
     for (int tol = 0; tol <= MAX_TOL; ++tol)
         for (int d = 0; d < 6; ++d)
             for (int s = 0; s < 16; ++s) {
@@ -146,6 +155,12 @@ static void build_socket_table() {
                 }
                 socket_ok[tol][d][s] = m;
             }
+    for (int d = 0; d < 6; ++d) {
+        uint64_t m = 0;
+        for (uint32_t t = 0; t < n_tiles; ++t)
+            m |= socket_ok[0][d ^ 1][sockets[d][t]];
+        compat_all[d] = m;
+    }
 }
 
 // Constraints from chunks that already exist in the world.  A face whose
@@ -203,13 +218,21 @@ static void apply_world_constraints(int64_t cx, int64_t cy, int64_t cz, int tol)
                     z != 0 && z != CH - 1)
                     continue;
                 const uint32_t idx = idx_of(x, y, z);
+                // Hierarchical fine solves start from the macro boundary
+                // mask, so the per-cell tolerance choice must account for it
+                // (AND is commutative; the mask is also applied to interior
+                // cells in run_wfc below).
+                const uint64_t base = hier_mask_fn ? hier_mask_fn(idx) : full_mask;
                 if (tol >= 0) {                 // uniform tolerance
-                    dom[idx] = seam_domain(cx, cy, cz, x, y, z, tol);
+                    uint64_t d = seam_domain(cx, cy, cz, x, y, z, tol);
+                    d &= base;
+                    dom[idx] = d;
                     min_tol_used = (uint32_t)imax((int)min_tol_used, tol);
                 } else {                        // smallest satisfiable tolerance
                     uint64_t d = 0;
                     for (int t = 0; t <= MAX_TOL && !d; ++t) {
                         d = seam_domain(cx, cy, cz, x, y, z, t);
+                        d &= base;
                         if (d) min_tol_used = (uint32_t)imax((int)min_tol_used, t);
                     }
                     dom[idx] = d;
@@ -255,7 +278,7 @@ static bool propagate() {
 
 // Weighted random tile from a domain using the density bucket prior.
 static int pick_tile(uint64_t d, uint32_t cell) {
-    const uint64_t *w = prior[bucket_of(cell)];
+    const uint16_t *w = prior[bucket_of(cell)];
     uint64_t total = 0;
     for (uint64_t bits = d; bits; bits &= bits - 1) total += w[__builtin_ctzll(bits)];
     if (!total) return __builtin_ctzll(d);
@@ -276,6 +299,9 @@ static bool run_wfc(int64_t cx, int64_t cy, int64_t cz, int tol) {
     clear_bitmap(dirty);
     clear_bitmap(next_dirty);
     apply_world_constraints(cx, cy, cz, tol);
+    if (hier_mask_fn) {
+        for (int i = 0; i < NC; ++i) dom[i] &= hier_mask_fn((uint32_t)i);
+    }
     for (int i = 0; i < NC; ++i) {
         if (!dom[i]) return false;
         pcache[i] = (uint8_t)popcount(dom[i]);

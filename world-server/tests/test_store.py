@@ -160,6 +160,85 @@ class StoreTests(unittest.TestCase):
         hybrid = apply_patch(cfg, {"mode": "hybrid"})
         self.assertNotIn("csg_version", hybrid.world_identity())
 
+    def test_morton_hierarchical_identity_and_store(self):
+        from world_server.config import (
+            HIER_VERSION, WORLD_MODES, csg_presets_for_mode_format,
+            modes_for_format, morton_modes, world_identity_for,
+        )
+        self.assertEqual(
+            WORLD_MODES, ("wfc", "hybrid", "primitives", "pruned"))
+        self.assertEqual(morton_modes(), ("fields", "csg", "hierarchical"))
+        self.assertEqual(modes_for_format("morton"),
+                         ("fields", "csg", "hierarchical"))
+        self.assertEqual(csg_presets_for_mode_format("hierarchical", "morton"),
+                         ())
+        cfg = Config(password="u", admin_password="a", format="morton",
+                     mode="hierarchical", preset="grove", field="caverns",
+                     seed=9, solidity=0.4, attempts=3)
+        self.assertEqual(cfg.csg_preset, "garden")
+        ident = cfg.world_identity()
+        self.assertEqual(ident, {
+            "format": "morton",
+            "preset": "grove",
+            "field": "caverns",
+            "seed": 9,
+            "field_args": {"solidity": 0.4},
+            "attempts": 3,
+            "mode": "hierarchical",
+            "hier_version": HIER_VERSION,
+        })
+        self.assertNotIn("csg_preset", ident)
+        self.assertNotIn("morton_version", ident)
+        # CSG preset is hidden/ignored for hierarchical and does not affect
+        # identity or validation.
+        other = apply_patch(cfg, {"csg_preset": "spires"})
+        self.assertEqual(other.csg_preset, "garden")
+        self.assertEqual(other.world_identity(), ident)
+        # Hierarchical is not a chunks-format mode.
+        with self.assertRaises(ValueError):
+            Config(password="u", mode="hierarchical")
+        with self.assertRaises(ValueError):
+            apply_patch(Config(password="u"), {"mode": "hierarchical"})
+        switched = apply_patch(Config(password="u"), {
+            "format": "morton", "mode": "hierarchical"})
+        self.assertEqual((switched.format, switched.mode, switched.csg_preset),
+                         ("morton", "hierarchical", "garden"))
+        self.assertEqual(switched.world_identity()["mode"], "hierarchical")
+        # A hierarchical database stores 4096-byte final voxel payloads.
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "hier.sqlite3"
+            store = ChunkStore(path, ident, settings=cfg.persisted_settings())
+            payload = bytes([5]) * 4096
+            self.assertEqual(store.put_payload((0, 0, 0), payload), payload)
+            self.assertEqual(store.get_payload((0, 0, 0)), payload)
+            self.assertEqual(store.stats()["payload_bytes"], 4096)
+            store.close()
+            meta = read_world_meta(path)
+            self.assertEqual(meta["identity"], ident)
+            self.assertEqual(meta["settings"]["mode"], "hierarchical")
+            self.assertEqual(meta["settings"]["format"], "morton")
+            self.assertEqual(meta["settings"]["field"], "caverns")
+            self.assertEqual(meta["settings"]["attempts"], 3)
+            with self.assertRaises(StoreError):
+                ChunkStore(path, Config(password="u", mode="wfc").world_identity())
+        # world_identity_for normalises morton hierarchical settings too.
+        norm = world_identity_for({"format": "morton", "preset": "caves",
+                                   "field": "terrain", "mode": "hierarchical",
+                                   "seed": 1, "solidity": 0.3, "attempts": 4})
+        self.assertEqual(norm["mode"], "hierarchical")
+        self.assertEqual(norm["hier_version"], HIER_VERSION)
+        self.assertEqual(norm["field"], "terrain")
+        self.assertEqual(norm["attempts"], 4)
+        self.assertNotIn("csg_preset", norm)
+        fresh = resolve_world_settings(
+            {k: None for k in
+             ("format", "preset", "field", "mode", "seed", "solidity",
+              "attempts", "csg_preset", "view_radius", "view_height",
+              "memory_chunks", "lnh_chunks")}
+            | {"format": "morton", "mode": "hierarchical"}, None)
+        self.assertEqual((fresh["format"], fresh["mode"], fresh["csg_preset"]),
+                         ("morton", "hierarchical", "garden"))
+
     def test_old_layer_geometry_identity_is_rejected(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "old.sqlite3"

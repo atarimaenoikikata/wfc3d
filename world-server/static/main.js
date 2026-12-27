@@ -60,6 +60,7 @@
 
   const MODE_LABELS = {
     wfc: 'wfc — standard WFC + canopy',
+    hierarchical: 'hierarchical — 4³ macro + 2³ fine WFC',
     hybrid: 'hybrid — WFC + canopy via LNH CSG',
     primitives: 'primitives — LNH only (no WFC)',
     pruned: 'pruned — carved candidate scaffold + LNH BFS pruning',
@@ -249,7 +250,12 @@
         if (lnh.mode === 'hybrid') {
           parts.push((lnh.chunks ?? '—') + ' / ' + (lnh.limit ?? '—') + ' wfc');
         }
-        parts.push(Number(lnh.layer_records || 0).toLocaleString() + ' rec');
+        if (lnh.mode === 'hierarchical') {
+          parts.push((lnh.chunks ?? '—') + ' / ' + (lnh.limit ?? '—') + ' chunks');
+          parts.push(Number(lnh.cells || 0).toLocaleString() + ' cells');
+        } else {
+          parts.push(Number(lnh.layer_records || 0).toLocaleString() + ' rec');
+        }
         if (lnh.csg_cycles) {
           parts.push('CSG ' + Number(lnh.csg_cycles).toLocaleString() + ' cyc');
         }
@@ -368,7 +374,11 @@
     const note = $('gen-mode-note');
     if (note) {
       if (format === 'morton') {
-        note.textContent = 'morton builds a global Morton-key LNH world from the seed and solidity. fields uses hills/caverns and csg uses garden/spires (own CSG preset list); field and attempts are hidden and not sent. Preset still selects the palette and atmosphere.';
+        if (mode === 'hierarchical') {
+          note.textContent = 'morton hierarchical runs two-level WFC on the GPC: 4³ macro tiles first, then macro-constrained 2³ fine tiles, with fine and macro domains in Morton-keyed LNH structure 1. field, solidity and attempts apply; CSG presets do not apply. Preset selects the fine tileset, palette and macro tileset.';
+        } else {
+          note.textContent = 'morton builds a global Morton-key LNH world from the seed and solidity. fields uses hills/caverns and csg uses garden/spires (own CSG preset list); field and attempts are hidden and not sent. Preset still selects the palette and atmosphere.';
+        }
       } else if (showWfc) {
         note.textContent = 'chunks WFC modes generate geometry from WFC + canopy; field, solidity and attempts apply. CSG preset applies only to primitives/pruned. Preset still selects the palette and atmosphere.';
       } else if (mode === 'pruned') {

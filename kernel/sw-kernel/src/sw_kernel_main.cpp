@@ -8,6 +8,9 @@
 #ifdef MOD_WFC
 #include "wfc.hxx"
 #endif
+#ifdef MOD_WFC_HIER
+#include "wfc_hier.hxx"
+#endif
 #ifdef MOD_CANOPY
 #include "canopy.hxx"
 #endif
@@ -39,6 +42,9 @@ static const uint64_t MAGIC = 0x57464333ull;  // 'WFC3'
 static const uint64_t MODULE_MASK =
 #ifdef MOD_WFC
     WFC3D_MOD_WFC |
+#endif
+#ifdef MOD_WFC_HIER
+    WFC3D_MOD_WFC_HIER |
 #endif
 #ifdef MOD_CANOPY
     WFC3D_MOD_CANOPY |
@@ -118,9 +124,11 @@ void init_tileset() {
     if (!n_buckets || n_buckets > (uint32_t)wfc::MAX_BUCKETS) { mq_send(3); return; }
 
     // Read the tables straight from the queue: the payload is far larger than
-    // the small scratch buffer used for headers.
+    // the small scratch buffer used for headers.  The host's compat words are
+    // consumed but not stored: the kernel derives compat from sockets +
+    // socket_ok[0] to save 3 KB of RAM (see wfc.hxx).
     for (uint32_t d = 0; d < 6; ++d)
-        for (uint32_t t = 0; t < n_tiles; ++t) wfc::compat[d][t] = mq_receive();
+        for (uint32_t t = 0; t < n_tiles; ++t) (void)mq_receive();
     // The host sends sockets tile-major (6 sockets per tile), so they must be
     // read in that order too (the previous direction-major read transposed the
     // whole table, which silently broke every seam constraint).
@@ -212,18 +220,32 @@ void get_chunk() {
     wire::send_chunk();
 }
 
-// Remove a chunk from LNH (cache eviction).
+// Remove a chunk from LNH (cache eviction).  In hierarchical builds this
+// also removes the chunk's 64 bit-60-flagged macro domains.
 void delete_chunk() {
     wire::read(4);
     if (wire::words[0] != MAGIC) { mq_send(3); return; }
     const int64_t cx = wire::i32(1), cy = wire::i32(2), cz = wire::i32(3);
     for (uint32_t i = 0; i < (uint32_t)wfc::NC; ++i)
         lnh_del_async(wfc::STRUCT, wfc::cell_key(cx, cy, cz, i));
+#ifdef MOD_WFC_HIER
+    for (uint32_t i = 0; i < (uint32_t)wfc_hier::MNC; ++i) {
+        const int mx = (int)(i >> 4);
+        const int my = (int)((i >> 2) & 3);
+        const int mz = (int)(i & 3);
+        lnh_del_async(
+            wfc::STRUCT,
+            wfc_hier::macro_cell_key(cx * wfc_hier::MACRO_CH + mx,
+                                     cy * wfc_hier::MACRO_CH + my,
+                                     cz * wfc_hier::MACRO_CH + mz));
+    }
+#endif
     lnh_sync();
     mq_send(0);
 }
 
-// Stored cells / tiles / density buckets.
+// Stored cells / tiles / density buckets.  The cell count is LNH structure 1
+// as a whole (in hierarchical builds it includes the macro domains too).
 void world_stats() {
     wire::read(1);
     mq_send(lnh_get_num(wfc::STRUCT));
@@ -249,6 +271,107 @@ void seam_domains() {
     for (int i = 0; i < wfc::NC; ++i) mq_send(wfc::dom[i]);
 }
 
+#endif
+
+#ifdef MOD_WFC_HIER
+// Upload the macro tileset used by the hierarchical solver.
+// Input: MAGIC, n_macro, n_buckets, allowed_mask, then:
+//   compat 6*n (d-major), macro_face 6*n (d-major, uint16 in words),
+//   sub_buckets n (8 packed 4-bit buckets), priors n_buckets*n (bucket-major).
+// Reply: (0, n_macro) or (3, 0) on bad magic/input.
+void init_macro_tileset() {
+    wire::read(4);
+    if (wire::words[0] != MAGIC) { mq_send(3); mq_send(0); return; }
+    const uint32_t n_macro = (uint32_t)wire::words[1];
+    const uint32_t n_buckets = (uint32_t)wire::words[2];
+    const uint64_t allowed = wire::words[3];
+    if (!n_macro || n_macro > (uint32_t)wfc::MAX_TILES) {
+        mq_send(3);
+        mq_send(0);
+        return;
+    }
+    if (!n_buckets || n_buckets > (uint32_t)wfc::MAX_BUCKETS) {
+        mq_send(3);
+        mq_send(0);
+        return;
+    }
+    // Macro compat is derived from macro_face on the fly (saves 3 KB RAM);
+    // the host's compat words are still consumed to keep the wire in sync.
+    for (uint32_t d = 0; d < 6; ++d)
+        for (uint32_t t = 0; t < n_macro; ++t) (void)mq_receive();
+    for (uint32_t d = 0; d < 6; ++d)
+        for (uint32_t t = 0; t < n_macro; ++t)
+            wfc_hier::macro_face[d][t] = (uint16_t)mq_receive();
+    for (uint32_t t = 0; t < n_macro; ++t)
+        wfc_hier::macro_sub_buckets[t] = (uint32_t)mq_receive();
+    for (uint32_t b = 0; b < n_buckets; ++b)
+        for (uint32_t t = 0; t < n_macro; ++t)
+            wfc_hier::macro_prior[b][t] = (uint16_t)mq_receive();
+
+    wfc_hier::macro_n_tiles = n_macro;
+    wfc_hier::macro_n_buckets = n_buckets;
+    wfc_hier::macro_tile_mask =
+        (n_macro == 64) ? ~0ull : ((1ull << n_macro) - 1ull);
+    wfc_hier::macro_full_mask = allowed & wfc_hier::macro_tile_mask;
+    mq_send(0);
+    mq_send(n_macro);
+}
+
+// Generate one chunk hierarchically: macro 4x4x4 solve then macro-constrained
+// fine 8x8x8 solve.  Request: header (6 words) + 4 words packed macro density
+// (64 4-bit buckets, macro idx order mx*16+my*4+mz).
+// Reply: status, tolerance, attempts, lookups, steps + 64 packed fine tile ids.
+void generate_hier_chunk() {
+    wire::read(6);
+    const bool magic_ok = wire::words[0] == MAGIC;
+    const int64_t cx = wire::i32(1), cy = wire::i32(2), cz = wire::i32(3);
+    const uint64_t seed = wire::words[4];
+    uint32_t max_attempts = (uint32_t)wire::words[5];
+    wire::read(4);  // always consume the 4 macro-density words
+    if (!magic_ok) {
+        mq_send(3u);
+        for (int i = 0; i < 4; ++i) mq_send(0u);
+        for (int i = 0; i < wfc::NC / 8; ++i) mq_send(0ull);
+        return;
+    }
+    if (!wfc::n_tiles || !wfc_hier::macro_n_tiles) {
+        mq_send(2u);
+        for (int i = 0; i < 4; ++i) mq_send(0u);
+        for (int i = 0; i < wfc::NC / 8; ++i) mq_send(0ull);
+        return;
+    }
+    if (!max_attempts) max_attempts = 4;
+
+    uint8_t mbuckets[wfc_hier::MNC];
+    for (int i = 0; i < wfc_hier::MNC; ++i) {
+        mbuckets[i] = (uint8_t)(
+            (wire::words[i >> 4] >> ((i & 15) * 4)) & 0xF);
+    }
+
+    uint64_t dom_buf[wfc::NC];
+    wfc::dom = dom_buf;
+    wfc::stat_lookups = 0;
+    wfc::stat_steps = 0;
+
+    uint32_t attempts = 0;
+    int tol_used = 0;
+    const bool ok = wfc_hier::generate_chunk(
+        cx, cy, cz, seed, mbuckets, max_attempts, attempts, tol_used);
+    wfc::hier_mask_fn = nullptr;
+    wfc::hier_bucket_fn = nullptr;
+
+    mq_send(ok ? 0u : 1u);
+    mq_send((uint64_t)tol_used);
+    mq_send(attempts);
+    mq_send(wfc::stat_lookups);
+    mq_send(wfc::stat_steps);
+    if (!ok) {
+        for (int i = 0; i < wfc::NC / 8; ++i) mq_send(0ull);
+        return;
+    }
+    wfc::store_chunk(cx, cy, cz);
+    wire::send_chunk();
+}
 #endif
 
 // Micro-benchmark of the LNH operations used by the propagation.
@@ -667,6 +790,10 @@ int main() {
         if (event_source == __event__(delete_chunk)) delete_chunk();
         if (event_source == __event__(world_stats)) world_stats();
         if (event_source == __event__(seam_domains)) seam_domains();
+#endif
+#ifdef MOD_WFC_HIER
+        if (event_source == __event__(init_macro_tileset)) init_macro_tileset();
+        if (event_source == __event__(generate_hier_chunk)) generate_hier_chunk();
 #endif
         if (event_source == __event__(bench_lnh)) bench_lnh();
 #ifdef MOD_CANOPY
