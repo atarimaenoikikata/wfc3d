@@ -21,10 +21,11 @@
     return Array.isArray(c) && c.length === 3 && c.every(Number.isInteger);
   }
 
-  const FORMATS = ['chunks', 'morton'];
+  const FORMATS = ['chunks', 'morton', 'wfc-tileset'];
   const MODES_BY_FORMAT = {
     chunks: ['wfc', 'hybrid', 'primitives', 'pruned'],
     morton: ['fields', 'csg', 'hierarchical'],
+    'wfc-tileset': ['fine', 'macro'],
   };
 
   function modesForFormat(format) {
@@ -39,6 +40,7 @@
   // sent.
   function modeUsesWfc(mode, format) {
     if ((format || 'chunks') === 'morton') return mode === 'hierarchical';
+    if ((format || 'chunks') === 'wfc-tileset') return false;
     return mode === 'wfc' || mode === 'hybrid';
   }
 
@@ -55,6 +57,7 @@
   };
 
   function modeUsesCsgPreset(mode, format) {
+    if ((format || 'chunks') === 'wfc-tileset') return false;
     if ((format || 'chunks') === 'morton') {
       return Object.prototype.hasOwnProperty.call(MORTON_PRESETS_BY_MODE, mode);
     }
@@ -62,6 +65,7 @@
   }
 
   function csgPresetsForMode(mode, format) {
+    if ((format || 'chunks') === 'wfc-tileset') return [];
     const table = (format || 'chunks') === 'morton'
       ? MORTON_PRESETS_BY_MODE : CSG_PRESETS_BY_MODE;
     const list = table[mode];
@@ -78,6 +82,9 @@
   function genSettingsFor(format, mode, values) {
     const fmt = format || 'chunks';
     const v = values || {};
+    if (fmt === 'wfc-tileset') {
+      return { format: 'wfc-tileset', preset: v.preset, mode };
+    }
     const settings = {
       format: fmt,
       preset: v.preset,
@@ -429,6 +436,8 @@
       errors.clear();
       lastSentCamera = null;
       lastSentForward = null;
+      const prevWorld = world;
+      const hadViewer = !!viewer;
       world = msg.world || {};
       isAdmin = msg.admin === true;
       const env = msg.env || {};
@@ -445,7 +454,16 @@
       }
       if (typeof viewer.setCameraLookListener === 'function')
         viewer.setCameraLookListener(() => { sendCamera(false); });
-      viewer.setEye(eye);
+      const welcomeCamera = typeof opts.welcomeCamera === 'function'
+        ? opts.welcomeCamera(world, prevWorld, hadViewer) : null;
+      if (welcomeCamera && Array.isArray(welcomeCamera.eye)) {
+        viewer.setEye(welcomeCamera.eye);
+        if (Array.isArray(welcomeCamera.forward) &&
+            typeof viewer.setForward === 'function')
+          viewer.setForward(welcomeCamera.forward);
+      } else {
+        viewer.setEye(eye);
+      }
       call('setWorld', world);
       call('setAdmin', isAdmin, world);
       call('hideLogin');

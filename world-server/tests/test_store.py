@@ -283,7 +283,7 @@ class StoreTests(unittest.TestCase):
 
     def test_morton_format_settings_identity_and_store(self):
         from world_server.config import WORLD_FORMATS, world_identity_for
-        self.assertEqual(WORLD_FORMATS, ("chunks", "morton"))
+        self.assertEqual(WORLD_FORMATS, ("chunks", "morton", "wfc-tileset"))
         cfg = Config(password="u", admin_password="a")
         # Legacy chunks identity stays byte-compatible (no format key).
         self.assertNotIn("format", cfg.world_identity())
@@ -375,6 +375,137 @@ class StoreTests(unittest.TestCase):
                                        "seed": 1, "solidity": 0.3})
             self.assertEqual(norm["mode"], "fields")
             self.assertEqual(norm["csg_preset"], "hills")
+
+    def test_wfc_tileset_config_identity_settings_and_store(self):
+        from world_server.config import (
+            TILESET_GALLERY_VERSION, all_csg_presets_for_format,
+            all_world_modes, csg_presets_for_mode_format,
+            default_csg_preset_for, default_mode_for, modes_for_format,
+            world_identity_for,
+        )
+        self.assertEqual(modes_for_format("wfc-tileset"), ("fine", "macro"))
+        self.assertEqual(default_mode_for("wfc-tileset"), "fine")
+        self.assertEqual(default_mode_for("chunks"), "wfc")
+        self.assertEqual(default_mode_for("morton"), "fields")
+        self.assertIn("fine", all_world_modes())
+        self.assertIn("macro", all_world_modes())
+        for mode in ("fine", "macro"):
+            self.assertEqual(
+                csg_presets_for_mode_format(mode, "wfc-tileset"), ())
+            self.assertEqual(
+                default_csg_preset_for(mode, "wfc-tileset"), "garden")
+        self.assertEqual(all_csg_presets_for_format("wfc-tileset"), ())
+        # Config defaults to fine for wfc-tileset and hides a garden CSG default.
+        default_cfg = Config(password="u", admin_password="a",
+                             format="wfc-tileset")
+        self.assertEqual(default_cfg.mode, "fine")
+        self.assertEqual(default_cfg.csg_preset, "garden")
+        cfg = Config(password="u", admin_password="a", format="wfc-tileset",
+                     mode="fine", preset="islands", field="canopy", seed=9,
+                     solidity=0.4, attempts=3)
+        ident = cfg.world_identity()
+        self.assertEqual(ident, {
+            "format": "wfc-tileset",
+            "preset": "islands",
+            "mode": "fine",
+            "gallery_version": TILESET_GALLERY_VERSION,
+        })
+        self.assertEqual(ident, world_identity_for({
+            "format": "wfc-tileset", "preset": "islands", "mode": "fine",
+            "field": "terrain", "seed": 123, "solidity": 0.9,
+            "attempts": 7, "csg_preset": "spires",
+        }))
+        # Irrelevant generation fields do not affect the identity.
+        ignored = apply_patch(cfg, {
+            "field": "terrain", "seed": 2, "solidity": 0.7,
+            "attempts": 9, "csg_preset": "spires",
+        })
+        self.assertEqual(ignored.csg_preset, "garden")
+        self.assertEqual(ignored.world_identity(), ident)
+        # Preset and mode do affect it; mode switches validate.
+        self.assertNotEqual(
+            apply_patch(cfg, {"preset": "grove"}).world_identity(), ident)
+        macro = apply_patch(cfg, {"mode": "macro", "preset": "grove"})
+        self.assertEqual((macro.mode, macro.preset), ("macro", "grove"))
+        self.assertEqual(macro.world_identity(), {
+            "format": "wfc-tileset",
+            "preset": "grove",
+            "mode": "macro",
+            "gallery_version": TILESET_GALLERY_VERSION,
+        })
+        for kw in ({"format": "wfc-tileset", "mode": "wfc"},
+                   {"format": "wfc-tileset", "mode": "fields"},
+                   {"format": "wfc-tileset", "mode": "nope"}):
+            with self.assertRaises(ValueError, msg=repr(kw)):
+                Config(password="u", admin_password="a", **kw)
+        for bad in ({"format": "wfc-tileset", "mode": "wfc"},
+                    {"format": "wfc-tileset", "mode": "macro",
+                     "csg_preset": "spires"}):
+            if "csg_preset" in bad:
+                # CSG preset is hidden/ignored for the gallery, not rejected.
+                patched = apply_patch(Config(password="u"), bad)
+                self.assertEqual(patched.csg_preset, "garden")
+            else:
+                with self.assertRaises(ValueError, msg=repr(bad)):
+                    apply_patch(Config(password="u"), bad)
+        with self.assertRaises(ValueError):
+            apply_patch(cfg, {"mode": "wfc"})
+        # Switching format defaults the gallery mode to fine and back to wfc.
+        switched = apply_patch(Config(password="u"), {
+            "format": "wfc-tileset"})
+        self.assertEqual((switched.format, switched.mode, switched.csg_preset),
+                         ("wfc-tileset", "fine", "garden"))
+        back = apply_patch(switched, {"format": "chunks"})
+        self.assertEqual((back.format, back.mode, back.csg_preset),
+                         ("chunks", "wfc", "garden"))
+        # CLI/default resolution.
+        empty_cli = {k: None for k in
+                     ("format", "preset", "field", "mode", "seed", "solidity",
+                      "attempts", "csg_preset", "view_radius", "view_height",
+                      "memory_chunks", "lnh_chunks")}
+        fresh = resolve_world_settings(
+            {**empty_cli, "format": "wfc-tileset", "preset": "arches"}, None)
+        self.assertEqual((fresh["format"], fresh["preset"], fresh["mode"],
+                          fresh["csg_preset"]),
+                         ("wfc-tileset", "arches", "fine", "garden"))
+        macro_fresh = resolve_world_settings(
+            {**empty_cli, "format": "wfc-tileset", "mode": "macro",
+             "preset": "caves"}, None)
+        self.assertEqual((macro_fresh["mode"], macro_fresh["preset"]),
+                         ("macro", "caves"))
+        # 4096-byte voxel payloads and derived DB metadata.
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "gallery.sqlite3"
+            store = ChunkStore(path, ident, settings=cfg.persisted_settings())
+            payload = bytes([6]) * 4096
+            self.assertEqual(store.put_payload((0, 0, 0), payload), payload)
+            self.assertEqual(store.get_payload((0, 0, 0)), payload)
+            self.assertEqual(store.stats()["payload_bytes"], 4096)
+            store.close()
+            meta = read_world_meta(path)
+            self.assertEqual(meta["identity"], ident)
+            self.assertEqual(meta["settings"]["format"], "wfc-tileset")
+            self.assertEqual(meta["settings"]["mode"], "fine")
+            self.assertEqual(meta["settings"]["preset"], "islands")
+            resolved = resolve_world_settings(empty_cli, meta)
+            self.assertEqual(resolved, cfg.persisted_settings())
+            resolved_flags = resolve_world_settings(
+                {**empty_cli, "format": "wfc-tileset", "mode": "fine",
+                 "preset": "islands"}, meta)
+            self.assertEqual(resolved_flags["format"], "wfc-tileset")
+            with self.assertRaises(ValueError):
+                resolve_world_settings({**empty_cli, "format": "chunks"}, meta)
+            # Identity-only DB (no settings meta) still derives sane defaults.
+            bare_path = Path(td) / "bare.sqlite3"
+            bare = ChunkStore(bare_path, ident)
+            bare.close()
+            bare_meta = read_world_meta(bare_path)
+            self.assertEqual(bare_meta["settings"]["format"], "wfc-tileset")
+            self.assertEqual(bare_meta["settings"]["mode"], "fine")
+            self.assertEqual(bare_meta["settings"]["preset"], "islands")
+            self.assertEqual(bare_meta["settings"]["csg_preset"], "garden")
+            bare_resolved = resolve_world_settings(empty_cli, bare_meta)
+            self.assertEqual(bare_resolved["mode"], "fine")
 
     def test_resolve_world_settings_format(self):
         empty_cli = {k: None for k in

@@ -9,7 +9,8 @@ from wfc3d import samples
 
 from .config import (
     MAX_VIEW_HEIGHT, MAX_VIEW_RADIUS, WORLD_FORMATS, Config,
-    csg_presets_for_mode_format, default_csg_preset_for, modes_for_format,
+    csg_presets_for_mode_format, default_csg_preset_for, default_mode_for,
+    modes_for_format,
 )
 
 EDITABLE = (
@@ -50,7 +51,7 @@ def apply_patch(config: Config, patch) -> Config:
     elif config.mode in allowed_modes:
         new_mode = config.mode
     else:
-        new_mode = "fields" if new_format == "morton" else "wfc"
+        new_mode = default_mode_for(new_format)
 
     allowed_presets = csg_presets_for_mode_format(new_mode, new_format)
     if not allowed_presets:

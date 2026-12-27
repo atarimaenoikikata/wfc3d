@@ -66,6 +66,8 @@
     pruned: 'pruned — carved candidate scaffold + LNH BFS pruning',
     fields: 'fields — Morton fields world',
     csg: 'csg — Morton CSG world',
+    fine: 'fine — 2³ tile board',
+    macro: 'macro — 4³ macro tile board',
   };
 
   let viewer = null;
@@ -101,12 +103,34 @@
       world.csg_preset || '', world.seed, world.solidity,
       world.attempts].join('|');
   }
-  function loadEye(world) {
+  function tilesetCamera(world) {
+    if (!world || world.format !== 'wfc-tileset') return null;
+    return world.mode === 'macro'
+      ? { eye: [60, 24, 60], forward: [-36, -16, -36] }
+      : { eye: [44, 18, 44], forward: [-28, -12, -28] };
+  }
+  function savedEye(world) {
     try {
       const v = JSON.parse(localStorage.getItem(eyeKey(world)) || 'null');
       if (Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)) return v;
     } catch (_) {}
+    return null;
+  }
+  function loadEye(world) {
+    const saved = savedEye(world);
+    if (saved) return saved;
+    const cam = tilesetCamera(world);
+    if (cam) return cam.eye;
     return [8, 26, 8];
+  }
+  function tilesetWelcomeCamera(world, prevWorld, hadViewer) {
+    const cam = tilesetCamera(world);
+    if (!cam) return null;
+    const same = prevWorld && prevWorld.format === 'wfc-tileset' &&
+      prevWorld.mode === world.mode && prevWorld.preset === world.preset;
+    if (hadViewer && same) return null;
+    if (!hadViewer && savedEye(world)) return null;
+    return cam;
   }
   function saveEye(eye, world) {
     if (!world || !world.preset) return;
@@ -150,10 +174,22 @@
       const format = world.format || 'chunks';
       const mode = world.mode || (format === 'morton' ? 'fields' : 'wfc');
       const usesWfc = WFCApp.modeUsesWfc(mode, format);
-      worldTitle.textContent = format + ' · ' + world.preset + ' / ' +
-        world.field + ' · ' + mode;
       const radius = Number(world.view_radius);
       const height = Number(world.view_height);
+      if (format === 'wfc-tileset') {
+        worldTitle.textContent = 'wfc-tileset · ' + world.preset + ' · ' + mode;
+        worldSub.textContent = 'floating 8×8 ' +
+          (mode === 'macro' ? '4³ macro tile' : '2³ tile') + ' board' +
+          ' · view radius ' +
+          (Number.isFinite(radius) ? radius : world.view_radius) +
+          ' · view height ' +
+          (Number.isFinite(height) ? height : world.view_height) +
+          ' · chunk ' + world.chunk_size + '³ voxels' +
+          (world.ephemeral ? ' · ephemeral (RAM only)' : '');
+        return;
+      }
+      worldTitle.textContent = format + ' · ' + world.preset + ' / ' +
+        world.field + ' · ' + mode;
       worldSub.textContent = (usesWfc
         ? 'seed ' + world.seed
         : 'csg ' + (world.csg_preset || WFCApp.defaultCsgPreset(mode, format)) +
@@ -245,7 +281,10 @@
         (mem.evictions ?? 0) + ' evict');
       set('stat-storage', (storage.mode || 'disk') + ' · ' + (storage.chunks ?? '—') +
         ' chunks · ' + WFCApp.formatBytes(storage.bytes));
-      if (lnh.mode && lnh.mode !== 'wfc') {
+      if (lnh.mode === 'wfc-tileset') {
+        set('stat-lnh', 'gallery ' + (lnh.gallery_mode || 'fine') +
+          ' · ' + Number(lnh.tiles || 0).toLocaleString() + ' tiles');
+      } else if (lnh.mode && lnh.mode !== 'wfc') {
         const parts = [lnh.mode];
         if (lnh.mode === 'hybrid') {
           parts.push((lnh.chunks ?? '—') + ' / ' + (lnh.limit ?? '—') + ' wfc');
@@ -288,6 +327,7 @@
       return viewer;
     },
     initialEye: loadEye,
+    welcomeCamera: tilesetWelcomeCamera,
     onEye: saveEye,
   });
   window.__wfcController = controller;
@@ -359,6 +399,7 @@
     const showWfc = WFCApp.modeUsesWfc(mode, format);
     const showCsg = WFCApp.modeUsesCsgPreset(mode, format);
     const showSolidity = showWfc || format === 'morton';
+    const isTileset = format === 'wfc-tileset';
     if (showCsg) fillCsgPresets(mode, $('admin-csg-preset').value, format);
     for (const el of genForm.querySelectorAll('[data-wfc-only]')) {
       const isSolidity = el.id === 'admin-solidity' ||
@@ -371,9 +412,15 @@
       el.classList.toggle('hidden', !showCsg);
       if ('disabled' in el) el.disabled = !showCsg;
     }
+    for (const el of genForm.querySelectorAll('[data-tileset-hide]')) {
+      el.classList.toggle('hidden', isTileset);
+      if ('disabled' in el) el.disabled = isTileset;
+    }
     const note = $('gen-mode-note');
     if (note) {
-      if (format === 'morton') {
+      if (format === 'wfc-tileset') {
+        note.textContent = 'wfc-tileset shows the selected preset\'s WFC tileset directly as a floating 8×8 board in an empty world, with no GPC/kernel. fine shows the 2³ tiles; macro shows the 4³ hierarchical macro tiles. Only preset and mode apply; seed, field, solidity, attempts and CSG preset are hidden and not sent.';
+      } else if (format === 'morton') {
         if (mode === 'hierarchical') {
           note.textContent = 'morton hierarchical runs two-level WFC on the GPC: 4³ macro tiles first, then macro-constrained 2³ fine tiles, with fine and macro domains in Morton-keyed LNH structure 1. field, solidity and attempts apply; CSG presets do not apply. Preset selects the fine tileset, palette and macro tileset.';
         } else {

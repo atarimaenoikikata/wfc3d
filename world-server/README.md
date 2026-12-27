@@ -44,6 +44,27 @@ world-server (aiohttp)
   `morton_version`; the `hierarchical` identity records `format`, `preset`,
   `field`, `seed`, `field_args.solidity`, `attempts`, `mode` and
   `hier_version` (1) with no `csg_preset`.
+- `wfc-tileset` — CPU-only floating WFC tileset gallery (no GPC or kernel
+  needed).  `--mode` selects `fine` (default, the preset's 2×2×2 tiles) or
+  `macro` (the 4×4×4 hierarchical macro tiles from
+  `wfc3d.hierarchical.learn_for_preset(preset)`).  The tileset is shown as a
+  readable flat 8×8 board in index order (row `i // 8` along Z, column `i % 8`
+  along X) floating in empty air:
+  - `fine`: pitch 4 voxels (2-voxel gap), tile `i` starts at
+    `x = 1 + 4*col`, `z = 1 + 4*row`, `y = 6` (occupies `y=6..7`), spanning
+    chunks `(cx,0,cz)` for `cx,cz` in `0..1` (2×2 chunks); tile materials use
+    local `lx*4 + ly*2 + lz`.
+  - `macro`: pitch 5 voxels (1-voxel gap), tile `i` starts at
+    `x = 4 + 5*col`, `z = 4 + 5*row`, `y = 6` (occupies `y=6..9`), spanning
+    chunks `(cx,0,cz)` for `cx,cz` in `0..2` (3×3 chunks); tile materials use
+    local `lx*16 + ly*4 + lz`.
+
+  Gallery chunk payloads are precomputed in 16³ uint8 material order
+  `x*256 + y*16 + z`; every non-gallery chunk is an all-zero 4096-byte voxel
+  payload.  `preset` selects the tileset; `field`, `seed`, `solidity`,
+  `attempts` and `csg_preset` are irrelevant (stored but hidden in the admin
+  panel and omitted from the browser settings payload).  The identity records
+  `format: "wfc-tileset"`, `preset`, `mode` and `gallery_version` (1).
 
 For the `chunks` format, `--mode` chooses how each chunk is built.  The
 LNH-centric modes are listed first; `wfc` is the default baseline:
@@ -112,8 +133,14 @@ WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   ./world-server/world-server-service start --allow-insecure --host 0.0.0.0 \
   --format morton --mode hierarchical --preset caves --field caverns
 
-# Or start normally and switch Format/Mode to morton hierarchical or
-# chunks "hybrid" / "primitives" / "pruned" in the admin panel.
+# Floating WFC tileset gallery (CPU-only, no GPC needed):
+WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
+  ./world-server/world-server-service start --allow-insecure --host 0.0.0.0 \
+  --format wfc-tileset --mode fine --preset caves
+
+# Or start normally and switch Format/Mode to wfc-tileset fine/macro, morton
+# hierarchical, or chunks "hybrid" / "primitives" / "pruned" in the admin
+# panel.
 ```
 
 ## Run
@@ -233,11 +260,16 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   connected clients immediately add/remove chunks for the new view radius or
   height.
 - **World gen settings** — a button in the Admin panel opens a modal with a
-  top-level **Format** selector (`chunks` or `morton`) followed by `preset`,
-  `field`, `mode`, `seed`, `solidity`, `attempts` and `csg_preset`.
-  `seed` is always shown and sent.  Switching **Format** auto-selects a
-  compatible mode and CSG preset (`chunks`: `wfc`/`garden`; `morton`:
-  `fields`/`hills`) and updates the mode and CSG preset option lists.
+  top-level **Format** selector (`chunks`, `morton` or `wfc-tileset`) followed
+  by `preset`, `field`, `mode`, `seed`, `solidity`, `attempts` and
+  `csg_preset`.  `seed` is shown and sent except for `wfc-tileset`.
+  Switching **Format** auto-selects a compatible mode and CSG preset
+  (`chunks`: `wfc`/`garden`; `morton`: `fields`/`hills`; `wfc-tileset`:
+  `fine`/hidden `garden`) and updates the mode and CSG preset option lists.
+  For `wfc-tileset`, `mode` lists exactly `fine` (`2³ tile board`) and
+  `macro` (`4³ macro tile board`); `preset` and `mode` are shown/sent while
+  `seed`, `field`, `solidity`, `attempts` and `csg_preset` are hidden and
+  omitted from the settings payload.
   In the `chunks` format, `wfc`/`hybrid` show `field`, `solidity` and
   `attempts` and hide/omit `csg_preset`;
   `primitives`/`pruned` hide/omit the
@@ -273,14 +305,14 @@ shared world):
 
 | flag | default | meaning |
 |---|---|---|
-| `--format` | `chunks` | chunk-source format (`chunks` per-chunk WFC/LNH layers, `morton` global Morton-key LNH world) |
-| `--preset` | `caves` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`, `grove`) |
-| `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `canopy`); ignored by `morton` `fields`/`csg`, used by `morton` `hierarchical` |
-| `--mode` | `wfc` (`chunks`) / `fields` (`morton`) | `chunks`: `wfc`, `hybrid`, `primitives`, `pruned`; `morton`: `fields`, `csg`, `hierarchical` |
-| `--seed` | `20260214` | world seed (WFC/canopy, seeded CSG presets and morton worlds) |
-| `--solidity` | `0.30` | density field solidity (also morton solidity) |
-| `--attempts` | `4` | attempts per seam-tolerance step; ignored by `morton` `fields`/`csg`, used by `morton` `hierarchical` |
-| `--csg-preset` | mode default | `chunks` `primitives`: `garden` (default), `spires`, `caverns`, `crystals`; `chunks` `pruned`: `lattice` (default), `roots`, `coral`, `ruins`; `morton` `fields`: `hills` (default), `caverns`; `morton` `csg`: `garden` (default), `spires`; ignored by `morton` `hierarchical` |
+| `--format` | `chunks` | chunk-source format (`chunks` per-chunk WFC/LNH layers, `morton` global Morton-key LNH world, `wfc-tileset` CPU-only floating WFC tileset gallery) |
+| `--preset` | `caves` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`, `grove`); selects the tileset shown by `wfc-tileset` |
+| `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `canopy`); ignored by `morton` `fields`/`csg` and `wfc-tileset`, used by `morton` `hierarchical` |
+| `--mode` | `wfc` (`chunks`) / `fields` (`morton`) / `fine` (`wfc-tileset`) | `chunks`: `wfc`, `hybrid`, `primitives`, `pruned`; `morton`: `fields`, `csg`, `hierarchical`; `wfc-tileset`: `fine`, `macro` |
+| `--seed` | `20260214` | world seed (WFC/canopy, seeded CSG presets and morton worlds); ignored by `wfc-tileset` |
+| `--solidity` | `0.30` | density field solidity (also morton solidity); ignored by `wfc-tileset` |
+| `--attempts` | `4` | attempts per seam-tolerance step; ignored by `morton` `fields`/`csg` and `wfc-tileset`, used by `morton` `hierarchical` |
+| `--csg-preset` | mode default | `chunks` `primitives`: `garden` (default), `spires`, `caverns`, `crystals`; `chunks` `pruned`: `lattice` (default), `roots`, `coral`, `ruins`; `morton` `fields`: `hills` (default), `caverns`; `morton` `csg`: `garden` (default), `spires`; ignored by `morton` `hierarchical` and `wfc-tileset` |
 | `--view-radius` | `5` | horizontal (XZ) chunk radius around each camera, `0..12`; fractional values allowed (with height 5: radius 0 = 11 chunks, 1 = 55, 2 = 143, 5 = 891) |
 | `--view-height` | `5` | vertical (Y) chunk half-height around each camera, `0..12`; fractional values allowed (with radius 0: height 0 = 1 chunk, 2 = 5) |
 | `--memory-chunks` | `2000` | hot voxel payloads kept in server RAM |
@@ -312,7 +344,10 @@ its mode) with no `format` key, so existing databases resume unchanged as
 `csg_preset` and `morton_version`; for `morton` `hierarchical` it records
 `format: "morton"`, `preset`, `field`, `seed`, `field_args.solidity`,
 `attempts`, `mode: "hierarchical"` and `hier_version` (1), without
-`csg_preset`.  On restart, world flags are optional: without them the
+`csg_preset`.  For `wfc-tileset` the identity records `format: "wfc-tileset"`,
+`preset`, `mode: "fine"|"macro"` and `gallery_version` (1); its field, seed,
+solidity, attempts and CSG preset do not affect the identity.  On restart,
+world flags are optional: without them the
 server resumes the settings stored in the DB, so admin changes survive a
 restart.  Runtime-limit flags (`--view-radius`, `--view-height`,
 `--memory-chunks`, `--lnh-chunks`) may override the stored values while
@@ -325,12 +360,13 @@ start fresh from the CLI flags/defaults, or use another `--db`.
 ## Storage, determinism and scheduling
 
 - **Canonical store.**  A chunk is generated once and stored immutably in
-  SQLite (WAL mode).  In the `morton` format and the `chunks` final-voxel
-  modes (`hybrid`/`primitives`/`pruned`) the row holds the final 4096-byte
-  voxel payload; in `chunks` `wfc` mode it holds 512 tile ids (voxels are
-  derived on read).  The browser protocol is always 16³ voxel payloads for both
-  formats.  A chunk is never regenerated, so eviction, restarts and concurrent
-  users cannot change a chunk a client has already seen.
+  SQLite (WAL mode).  In the `morton` format, the `wfc-tileset` gallery and
+  the `chunks` final-voxel modes (`hybrid`/`primitives`/`pruned`) the row holds
+  the final 4096-byte voxel payload; in `chunks` `wfc` mode it holds 512 tile
+  ids (voxels are derived on read).  The browser protocol is always 16³ voxel
+  payloads for all formats.  A chunk is never regenerated, so eviction,
+  restarts and concurrent users cannot change a chunk a client has already
+  seen.
 - **RAM cache.**  LRU of 4096-byte voxel payloads, bounded by
   `--memory-chunks`; hits/misses/evictions are reported.
 - **Location sharing.**  Every user (admin or not) has **Copy location** and
@@ -408,10 +444,12 @@ Client -> server JSON:
   `"csg_preset": "garden"|"spires"|"caverns"|"crystals"`; for `pruned`, pass
   `"csg_preset": "lattice"|"roots"|"coral"|"ruins"`; for `morton` `fields`,
   pass `"csg_preset": "hills"|"caverns"`; for `morton` `csg`, pass
-  `"csg_preset": "garden"|"spires"`.  Pass `"format": "chunks"|"morton"` to
-  switch formats; when format/mode changes without `csg_preset`, the new
-  format/mode default is selected.  A preset from another mode/format is
-  rejected.
+  `"csg_preset": "garden"|"spires"`.  Pass
+  `"format": "chunks"|"morton"|"wfc-tileset"` to switch formats; when
+  format/mode changes without `csg_preset`, the new format/mode default is
+  selected.  For `wfc-tileset`, pass `"mode": "fine"|"macro"` and `"preset"`;
+  seed/field/solidity/attempts/csg_preset are ignored (the admin UI omits
+  them).  A preset from another mode/format is rejected.
 - `{"type":"admin","action":"shutdown"}` — admin only.
 - `{"type":"ping"}` -> `{"type":"pong"}`.
 
@@ -477,10 +515,11 @@ The Python tests use a fake generator/tileset (no GPC) and cover auth/TLS gate,
 rate limiting, per-user loading, dedup, RAM cache eviction, storage stats,
 round-robin fairness, look-direction queue priority, failure cooldown, restart
 persistence, admin reset, settings validation/apply, persistence of admin
-settings across restarts,
-ephemeral mode (no files created, reset clears memory, restart starts empty)
-and shutdown.  The Node test covers the browser
+settings across restarts, the `wfc-tileset` config/identity/store and gallery
+layout (fine/macro boards, non-gallery zero chunks, reconfigure, create_app
+without a GPC), ephemeral mode (no files created, reset clears memory, restart
+starts empty) and shutdown.  The Node test covers the browser
 controller (auth, admin role/actions, binary chunks, loading text, reconnect,
-shutdown).
+shutdown, format-aware settings payloads including `wfc-tileset`).
 For the real GPC run the server on the GPC machine and check with a browser;
 `scripts/deploy.sh` includes this directory when syncing to `teracloud1`.

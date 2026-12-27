@@ -66,6 +66,16 @@ class FakeGenerator:
             time.sleep(self.delay)
         if coords in self.fail:
             raise RuntimeError("fake WFC failure")
+        if self.format == "wfc-tileset":
+            h = hashlib.blake2b(
+                repr((coords, self.mode, self.preset, "wfc-tileset")).encode(),
+                digest_size=8).digest()
+            rng = np.random.default_rng(int.from_bytes(h, "little"))
+            payload = rng.integers(0, 3, size=4096, dtype=np.uint8).tobytes()
+            meta = {"mode": self.mode, "format": "wfc-tileset",
+                    "preset": self.preset, "tiles": 3,
+                    "tolerance": 0, "attempts": 1}
+            return payload, meta
         if self.format == "morton":
             if self.mode == "hierarchical":
                 h = hashlib.blake2b(
@@ -109,6 +119,10 @@ class FakeGenerator:
             self.lnh.popitem(last=False)
 
     def lnh_stats(self):
+        if self.format == "wfc-tileset":
+            return {"mode": "wfc-tileset", "format": "wfc-tileset",
+                    "gallery_mode": self.mode, "tiles": 3,
+                    "chunks": 0, "limit": self.lnh_limit, "cells": 0}
         if self.mode == "hierarchical":
             out = {"chunks": len(self.lnh), "limit": self.lnh_limit,
                    "cells": len(self.lnh) * (512 + 64),

@@ -13,10 +13,12 @@ from wfc3d.layers import (
 # persisted in the SQLite store so a restart without world flags resumes the
 # world the admin configured.
 WORLD_MODES = ("wfc", "hybrid", "primitives", "pruned")
-WORLD_FORMATS = ("chunks", "morton")
+WORLD_FORMATS = ("chunks", "morton", "wfc-tileset")
 MORTON_WORLD_VERSION = 1
 HIER_VERSION = 1
 MORTON_HIER_MODE = "hierarchical"
+TILESET_GALLERY_VERSION = 1
+TILESET_GALLERY_MODES = ("fine", "macro")
 MAX_VIEW_RADIUS = 12.0
 MAX_VIEW_HEIGHT = 12.0
 WORLD_DEFAULTS = {
@@ -81,12 +83,22 @@ def default_morton_mode() -> str:
 def modes_for_format(format_: str = "chunks") -> tuple[str, ...]:
     if format_ == "morton":
         return morton_modes()
+    if format_ == "wfc-tileset":
+        return TILESET_GALLERY_MODES
     return WORLD_MODES
+
+
+def default_mode_for(format_: str = "chunks") -> str:
+    if format_ == "morton":
+        return default_morton_mode()
+    if format_ == "wfc-tileset":
+        return TILESET_GALLERY_MODES[0]
+    return "wfc"
 
 
 def all_world_modes() -> tuple[str, ...]:
     out = list(WORLD_MODES)
-    for mode in morton_modes():
+    for mode in (*morton_modes(), *TILESET_GALLERY_MODES):
         if mode not in out:
             out.append(mode)
     return tuple(out)
@@ -96,10 +108,16 @@ def csg_presets_for_mode_format(mode: str,
                                 format_: str = "chunks") -> tuple[str, ...]:
     if format_ == "morton":
         return morton_presets_for_mode(mode)
+    if format_ == "wfc-tileset":
+        return ()
     return tuple(csg_presets_for_mode(mode))
 
 
 def default_csg_preset_for(mode: str, format_: str = "chunks") -> str:
+    if format_ == "wfc-tileset":
+        # Gallery worlds have no CSG preset; keep a hidden default for the
+        # shared persisted settings shape.
+        return "garden"
     if format_ == "morton":
         if mode == MORTON_HIER_MODE:
             # Hierarchical Morton mode has no CSG preset; keep a hidden
@@ -115,6 +133,8 @@ def default_csg_preset_for(mode: str, format_: str = "chunks") -> str:
 
 
 def all_csg_presets_for_format(format_: str = "chunks") -> tuple[str, ...]:
+    if format_ == "wfc-tileset":
+        return ()
     if format_ == "morton":
         out: list[str] = []
         for mode in morton_modes():
@@ -143,6 +163,16 @@ def world_identity_for(settings: dict) -> dict:
     """
     s = {**WORLD_DEFAULTS, **settings}
     fmt = s.get("format") or "chunks"
+    if fmt == "wfc-tileset":
+        mode = s.get("mode")
+        if mode not in modes_for_format(fmt):
+            mode = default_mode_for(fmt)
+        return {
+            "format": "wfc-tileset",
+            "preset": s["preset"],
+            "mode": mode,
+            "gallery_version": TILESET_GALLERY_VERSION,
+        }
     if fmt == "morton":
         mode = s.get("mode")
         if mode not in morton_modes():
@@ -210,7 +240,7 @@ def _normalize_choices(settings: dict, *, format_changed: bool,
         if s.get("mode") not in modes:
             raise ValueError("mode must be one of: " + ", ".join(modes))
     elif s.get("mode") not in modes:
-        s["mode"] = default_morton_mode() if fmt == "morton" else "wfc"
+        s["mode"] = default_mode_for(fmt)
     allowed = csg_presets_for_mode_format(s["mode"], fmt)
     if not allowed:
         # Modes without CSG presets (Morton hierarchical) ignore/hide it.
@@ -240,8 +270,12 @@ def resolve_world_settings(cli: dict, db_meta: dict | None) -> dict:
     if db_meta is None:
         out = {k: (cli[k] if cli[k] is not None else WORLD_DEFAULTS[k])
                for k in WORLD_KEYS}
-        if cli["format"] == "morton" and cli["mode"] is None:
-            out["mode"] = default_morton_mode()
+        if cli["mode"] is None:
+            out["mode"] = default_mode_for(out["format"])
+        elif out["mode"] not in modes_for_format(out["format"]):
+            raise ValueError(
+                "mode must be one of: " +
+                ", ".join(modes_for_format(out["format"])))
         if cli["csg_preset"] is None:
             out["csg_preset"] = default_csg_preset_for(out["mode"], out["format"])
         return out
@@ -295,7 +329,7 @@ class Config:
     format: str = "chunks"
     preset: str = "caves"
     field: str = "caverns"
-    mode: str = "wfc"
+    mode: str | None = None
     seed: int = 20260214
     solidity: float = 0.30
     attempts: int = 4
@@ -333,6 +367,8 @@ class Config:
             raise ValueError("format must be one of: " +
                              ", ".join(WORLD_FORMATS))
         modes = modes_for_format(self.format)
+        if self.mode is None:
+            self.mode = default_mode_for(self.format)
         if self.mode not in modes:
             raise ValueError("mode must be one of: " + ", ".join(modes))
         allowed = csg_presets_for_mode_format(self.mode, self.format)

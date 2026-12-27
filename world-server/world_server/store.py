@@ -21,7 +21,10 @@ import threading
 import time
 from pathlib import Path
 
-from .config import WORLD_DEFAULTS, WORLD_KEYS
+from .config import (
+    WORLD_DEFAULTS, WORLD_KEYS, WORLD_FORMATS, default_mode_for,
+    modes_for_format,
+)
 
 SCHEMA_VERSION = 1
 TILE_COUNT = 512
@@ -33,7 +36,7 @@ def _payload_size_for(world_identity: dict | None) -> int:
     ident = world_identity or {}
     fmt = ident.get("format", "chunks")
     mode = ident.get("mode", "wfc")
-    if fmt == "morton":
+    if fmt in ("morton", "wfc-tileset"):
         return VOXEL_COUNT
     return TILE_COUNT if mode == "wfc" else VOXEL_COUNT
 
@@ -72,11 +75,15 @@ def read_world_meta(path: str | os.PathLike) -> dict | None:
         return None
     if not isinstance(identity, dict):
         return None
+    fmt = identity.get("format", WORLD_DEFAULTS["format"])
+    mode = identity.get("mode", WORLD_DEFAULTS["mode"])
+    if fmt in WORLD_FORMATS and mode not in modes_for_format(fmt):
+        mode = default_mode_for(fmt)
     derived = {
-        "format": identity.get("format", WORLD_DEFAULTS["format"]),
+        "format": fmt,
         "preset": identity.get("preset", WORLD_DEFAULTS["preset"]),
         "field": identity.get("field", WORLD_DEFAULTS["field"]),
-        "mode": identity.get("mode", WORLD_DEFAULTS["mode"]),
+        "mode": mode,
         "seed": identity.get("seed", WORLD_DEFAULTS["seed"]),
         "solidity": identity.get("field_args", {}).get(
             "solidity", WORLD_DEFAULTS["solidity"]),
@@ -87,6 +94,8 @@ def read_world_meta(path: str | os.PathLike) -> dict | None:
         "memory_chunks": WORLD_DEFAULTS["memory_chunks"],
         "lnh_chunks": WORLD_DEFAULTS["lnh_chunks"],
     }
+    if fmt == "wfc-tileset":
+        derived["csg_preset"] = "garden"
     settings = dict(derived)
     if "settings" in rows:
         try:

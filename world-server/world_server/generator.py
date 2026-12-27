@@ -51,6 +51,10 @@ class GpcGenerator:
         if format not in WORLD_FORMATS:
             raise ValueError("format must be one of: " +
                              ", ".join(WORLD_FORMATS))
+        if format == "wfc-tileset":
+            raise ValueError(
+                "wfc-tileset is served by TilesetGalleryGenerator, not "
+                "GpcGenerator")
         if format == "chunks" and mode not in (
                 "wfc", "hybrid", "primitives", "pruned"):
             raise ValueError(f"unknown mode {mode!r}")
@@ -75,6 +79,10 @@ class GpcGenerator:
         if format not in WORLD_FORMATS:
             raise ValueError("format must be one of: " +
                              ", ".join(WORLD_FORMATS))
+        if format == "wfc-tileset":
+            raise ValueError(
+                "wfc-tileset is served by TilesetGalleryGenerator, not "
+                "GpcGenerator")
         self.format = format
         self.preset = None if preset is None else str(preset)
         self.tileset = tileset
@@ -256,6 +264,10 @@ class GpcGenerator:
         if format not in WORLD_FORMATS:
             raise ValueError("format must be one of: " +
                              ", ".join(WORLD_FORMATS))
+        if format == "wfc-tileset":
+            raise ValueError(
+                "wfc-tileset is served by TilesetGalleryGenerator, not "
+                "GpcGenerator")
         if format == "chunks" and mode not in (
                 "wfc", "hybrid", "primitives", "pruned"):
             raise ValueError(f"unknown mode {mode!r}")

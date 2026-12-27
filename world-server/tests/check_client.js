@@ -185,12 +185,14 @@ check('CSG preset options depend on mode', () => {
   assert.strictEqual(App.csgPresetsForMode('pruned').length, 4);
 });
 
-check('format-aware helpers expose chunks and morton formats', () => {
-  assert.deepStrictEqual(App.FORMATS, ['chunks', 'morton']);
+check('format-aware helpers expose chunks, morton and wfc-tileset formats', () => {
+  assert.deepStrictEqual(App.FORMATS, ['chunks', 'morton', 'wfc-tileset']);
   assert.deepStrictEqual(App.modesForFormat('chunks'),
     ['wfc', 'hybrid', 'primitives', 'pruned']);
   assert.deepStrictEqual(App.modesForFormat('morton'),
     ['fields', 'csg', 'hierarchical']);
+  assert.deepStrictEqual(App.modesForFormat('wfc-tileset'),
+    ['fine', 'macro']);
   assert.deepStrictEqual(App.modesForFormat('nope'), []);
   assert.deepStrictEqual(App.modesForFormat(),
     ['wfc', 'hybrid', 'primitives', 'pruned']);
@@ -226,6 +228,13 @@ check('format-aware helpers expose chunks and morton formats', () => {
   list.push('extra');
   assert.deepStrictEqual(App.csgPresetsForMode('fields', 'morton'),
     ['hills', 'caverns']);
+  // wfc-tileset is a CPU-only floating tileset gallery: no WFC/CSG settings.
+  for (const mode of ['fine', 'macro']) {
+    assert.strictEqual(App.modeUsesWfc(mode, 'wfc-tileset'), false);
+    assert.strictEqual(App.modeUsesCsgPreset(mode, 'wfc-tileset'), false);
+    assert.deepStrictEqual(App.csgPresetsForMode(mode, 'wfc-tileset'), []);
+  }
+  assert.strictEqual(App.defaultCsgPreset('fine', 'wfc-tileset'), 'garden');
 });
 
 check('genSettingsFor builds format-aware admin setting payloads', () => {
@@ -273,6 +282,15 @@ check('genSettingsFor builds format-aware admin setting payloads', () => {
       format: 'morton', preset: 'caves', mode: 'hierarchical', seed: 7,
       solidity: 0.35, field: 'caverns', attempts: 4,
     });
+  // wfc-tileset sends only format/preset/mode; seed/field/solidity/attempts/
+  // csg are irrelevant and omitted.
+  assert.deepStrictEqual(
+    App.genSettingsFor('wfc-tileset', 'fine', values),
+    { format: 'wfc-tileset', preset: 'caves', mode: 'fine' });
+  assert.deepStrictEqual(
+    App.genSettingsFor('wfc-tileset', 'macro',
+      Object.assign({}, values, { preset: 'grove' })),
+    { format: 'wfc-tileset', preset: 'grove', mode: 'macro' });
 });
 
 check('location format includes position and rotation and parses back', () => {

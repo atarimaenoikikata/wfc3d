@@ -133,25 +133,41 @@ def create_app(config: Config, *, generator=None, tileset=None,
         from wfc3d.tileset import get as get_tileset
         tileset_factory = get_tileset
     if generator is None:
-        from .generator import GpcGenerator
-
         if tileset is None:
             tileset = tileset_factory(config.preset)
-        generator = GpcGenerator(
-            tileset,
-            kernel_dir=config.kernel_dir,
-            device=config.device,
-            build=config.build_kernel,
-            seed=config.seed,
-            field=config.field,
-            field_args=config.field_args,
-            attempts=config.attempts,
-            lnh_chunks=config.lnh_chunks,
-            mode=config.mode,
-            csg_preset=config.csg_preset,
-            format=config.format,
-            preset=config.preset,
-        )
+        if config.format == "wfc-tileset":
+            from .tileset_gallery import TilesetGalleryGenerator
+
+            generator = TilesetGalleryGenerator(
+                tileset,
+                seed=config.seed,
+                field=config.field,
+                field_args=config.field_args,
+                attempts=config.attempts,
+                lnh_chunks=config.lnh_chunks,
+                mode=config.mode,
+                csg_preset=config.csg_preset,
+                format=config.format,
+                preset=config.preset,
+            )
+        else:
+            from .generator import GpcGenerator
+
+            generator = GpcGenerator(
+                tileset,
+                kernel_dir=config.kernel_dir,
+                device=config.device,
+                build=config.build_kernel,
+                seed=config.seed,
+                field=config.field,
+                field_args=config.field_args,
+                attempts=config.attempts,
+                lnh_chunks=config.lnh_chunks,
+                mode=config.mode,
+                csg_preset=config.csg_preset,
+                format=config.format,
+                preset=config.preset,
+            )
     if tileset is None:
         raise ValueError("tileset is required when a generator is supplied")
 

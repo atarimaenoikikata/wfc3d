@@ -1235,6 +1235,169 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(service.store.stats()["payload_bytes"], 512)
                 await admin.close()
 
+    async def test_wfc_tileset_admin_switch_and_gallery(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, view_radius=0, stats_interval=0.05)
+            gen = FakeGenerator()
+            async with run_server(cfg, gen) as (http, ws_url, app):
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(http + "/") as r:
+                        html = await r.text()
+                    self.assertIn('value="wfc-tileset"', html)
+                    self.assertIn(
+                        "wfc-tileset — floating WFC tileset gallery", html)
+                    self.assertIn('data-tileset-hide', html)
+                    self.assertIn('id="admin-seed" type="number"', html)
+                    async with s.get(http + "/static/main.js") as r:
+                        js = await r.text()
+                    for token in ("fine — 2³ tile board",
+                                  "macro — 4³ macro tile board",
+                                  "wfc-tileset", "data-tileset-hide",
+                                  "gallery_mode"):
+                        self.assertIn(token, js)
+                service = app[SERVICE_KEY]
+                admin = await connect(ws_url, "admin")
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json"
+                    and it[1].get("type") == "welcome")
+                self.assertEqual(seen[-1][1]["world"]["format"], "chunks")
+
+                async def get_chunk():
+                    await admin.send({"type": "camera", "chunk": [0, 0, 0]})
+                    chunks, _ = await admin.collect_until(
+                        lambda chunks, statuses, last: len(chunks) == 1
+                        and statuses and statuses[-1]["pending"] == 0)
+                    return chunks[0][1]
+
+                async def set_settings(settings):
+                    await admin.send({"type": "admin", "action": "set_settings",
+                                      "settings": settings})
+                    res = await admin.wait_for(
+                        lambda it: it[0] == "json"
+                        and it[1].get("type") == "admin_result")
+                    self.assertTrue(res[-1][1]["ok"], res[-1][1])
+                    welcome = await admin.wait_for(
+                        lambda it: it[0] == "json"
+                        and it[1].get("type") == "welcome")
+                    return welcome[-1][1]["world"]
+
+                self.assertEqual(len(await get_chunk()), 4096)
+                self.assertEqual(service.store.stats()["payload_bytes"], 512)
+
+                # chunks -> morton -> wfc-tileset -> chunks.
+                world = await set_settings({"format": "morton"})
+                self.assertEqual((world["format"], world["mode"],
+                                  world["csg_preset"]),
+                                 ("morton", "fields", "hills"))
+                self.assertEqual(len(await get_chunk()), 4096)
+                self.assertEqual(service.store.stats()["payload_bytes"], 4096)
+
+                world = await set_settings({"format": "wfc-tileset"})
+                self.assertEqual((world["format"], world["mode"],
+                                  world["preset"], world["csg_preset"]),
+                                 ("wfc-tileset", "fine", "caves", "garden"))
+                rec = gen.reconfigures[-1]
+                self.assertEqual((rec["format"], rec["mode"], rec["preset"]),
+                                 ("wfc-tileset", "fine", "caves"))
+                self.assertEqual(service.store.stats()["chunks"], 0)
+                st = service.lnh_stats()
+                self.assertEqual(st["mode"], "wfc-tileset")
+                self.assertEqual(st["format"], "wfc-tileset")
+                self.assertEqual(st["gallery_mode"], "fine")
+                self.assertEqual(st["tiles"], 3)
+                self.assertEqual(st["chunks"], 0)
+                fine_payload = await get_chunk()
+                self.assertEqual(len(fine_payload), 4096)
+                self.assertEqual(service.store.stats()["payload_bytes"], 4096)
+
+                # Switch gallery mode and preset.
+                world = await set_settings({
+                    "mode": "macro", "preset": "grove"})
+                self.assertEqual((world["format"], world["mode"],
+                                  world["preset"]),
+                                 ("wfc-tileset", "macro", "grove"))
+                rec = gen.reconfigures[-1]
+                self.assertEqual((rec["format"], rec["mode"], rec["preset"]),
+                                 ("wfc-tileset", "macro", "grove"))
+                self.assertEqual(service.lnh_stats()["gallery_mode"], "macro")
+                macro_payload = await get_chunk()
+                self.assertEqual(len(macro_payload), 4096)
+                self.assertNotEqual(macro_payload, fine_payload)
+
+                # Invalid gallery modes are rejected without touching the world.
+                before = len(gen.reconfigures)
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": {"format": "wfc-tileset",
+                                               "mode": "wfc"}})
+                res = await admin.wait_for(
+                    lambda it: it[0] == "json"
+                    and it[1].get("type") == "admin_result")
+                self.assertFalse(res[-1][1]["ok"])
+                self.assertIn("mode", res[-1][1]["error"])
+                self.assertEqual(len(gen.reconfigures), before)
+                self.assertEqual(service.store.stats()["chunks"], 1)
+
+                world = await set_settings({"format": "chunks"})
+                self.assertEqual((world["format"], world["mode"],
+                                  world["csg_preset"]),
+                                 ("chunks", "wfc", "garden"))
+                self.assertEqual(gen.reconfigures[-1]["format"], "chunks")
+                self.assertEqual(service.lnh_stats()["mode"], "wfc")
+                self.assertEqual(len(await get_chunk()), 4096)
+                self.assertEqual(service.store.stats()["payload_bytes"], 512)
+                await admin.close()
+
+    async def test_create_app_wfc_tileset_uses_gallery_without_gpc(self):
+        from tests.fakes import FakeTileset
+        from world_server.app import create_app
+        from world_server.tileset_gallery import TilesetGalleryGenerator
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, format="wfc-tileset", mode="fine",
+                              preset="caves", ephemeral=True)
+            app = create_app(
+                cfg, tileset_factory=lambda name: FakeTileset())
+            service = app[SERVICE_KEY]
+            hub = app[HUB_KEY]
+            try:
+                self.assertIsInstance(service.generator,
+                                      TilesetGalleryGenerator)
+                payload, meta = service.generator.generate((0, 0, 0))
+                self.assertEqual(len(payload), 4096)
+                self.assertEqual(meta["format"], "wfc-tileset")
+                self.assertEqual(meta["mode"], "fine")
+                self.assertEqual(meta["tiles"], 3)
+                stored = service.generate_blocking((0, 0, 0))
+                self.assertEqual(len(stored), 4096)
+                self.assertEqual(service.lnh_stats()["mode"], "wfc-tileset")
+                self.assertEqual(
+                    service.lnh_stats()["gallery_mode"], "fine")
+                self.assertEqual(
+                    cfg.world_identity()["format"], "wfc-tileset")
+            finally:
+                await hub.close()
+                service.close()
+
+    def test_cli_accepts_wfc_tileset_format_and_modes(self):
+        from server import parse_args
+
+        args = parse_args(["--format", "wfc-tileset", "--mode", "macro",
+                           "--preset", "caves"])
+        self.assertEqual((args.format, args.mode, args.preset),
+                         ("wfc-tileset", "macro", "caves"))
+        args = parse_args(["--format", "wfc-tileset", "--mode", "fine"])
+        self.assertEqual((args.format, args.mode), ("wfc-tileset", "fine"))
+        empty_cli = {k: None for k in
+                     ("format", "preset", "field", "mode", "seed", "solidity",
+                      "attempts", "csg_preset", "view_radius", "view_height",
+                      "memory_chunks", "lnh_chunks")}
+        with self.assertRaises(ValueError):
+            resolve_world_settings(
+                {**empty_cli, "format": "wfc-tileset", "mode": "wfc"}, None)
+        with self.assertRaises(ValueError):
+            resolve_world_settings(
+                {**empty_cli, "format": "wfc-tileset", "mode": "fields"}, None)
+
     async def test_ephemeral_mode_never_touches_disk(self):
         with tempfile.TemporaryDirectory() as td:
             db_path = Path(td) / "nested" / "world.sqlite3"

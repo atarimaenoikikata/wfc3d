@@ -111,34 +111,38 @@ def parse_args(argv=None):
                     help="keep chunks in RAM only: no SQLite DB or other world files "
                          "are read or written; settings come from CLI/defaults")
     ap.add_argument("--format", default=None, choices=WORLD_FORMATS,
-                    help="chunk-source format: chunks (per-chunk WFC/LNH layers) "
-                         "or morton (global Morton-key LNH world) (default: "
-                         "stored, else chunks)")
+                    help="chunk-source format: chunks (per-chunk WFC/LNH layers), "
+                         "morton (global Morton-key LNH world), or wfc-tileset "
+                         "(floating WFC tileset gallery, CPU-only, no GPC) "
+                         "(default: stored, else chunks)")
     ap.add_argument("--preset", default=None,
                     help="tileset preset: caves|islands|terrain|spires|arches|grove "
-                         "(default: stored world, else caves)")
+                         "(wfc-tileset shows this preset's tiles; default: "
+                         "stored world, else caves)")
     ap.add_argument("--field", default=None,
                     help="density field: uniform|terrain|caverns|islands|spires|canopy "
-                         "(default: stored world, else caverns)")
+                         "(ignored by wfc-tileset; default: stored world, else caverns)")
     ap.add_argument("--mode", default=None, choices=all_world_modes(),
                     help="generation mode: chunks uses wfc (standard WFC+canopy), "
                          "hybrid (WFC+canopy composed via LNH CSG), primitives "
                          "(LNH-only CSG presets), pruned (seeded candidate "
                          "scaffolds + erosion + LNH BFS pruning); morton uses "
                          "fields, csg or hierarchical (4³ macro + 2³ fine WFC "
-                         "in Morton-keyed LNH) (default: stored, else wfc/fields)")
+                         "in Morton-keyed LNH); wfc-tileset uses fine (2³ tile "
+                         "board) or macro (4³ macro tile board) (default: "
+                         "stored, else wfc/fields/fine)")
     ap.add_argument("--seed", type=int, default=None,
-                    help="world seed (default: stored world, else 20260214)")
+                    help="world seed (ignored by wfc-tileset; default: stored world, else 20260214)")
     ap.add_argument("--solidity", type=float, default=None,
-                    help="density field solidity (default: stored world, else 0.30)")
+                    help="density field solidity (ignored by wfc-tileset; default: stored world, else 0.30)")
     ap.add_argument("--attempts", type=int, default=None,
-                    help="attempts per seam-tolerance step (default: stored world, else 4)")
+                    help="attempts per seam-tolerance step (ignored by wfc-tileset; default: stored world, else 4)")
     ap.add_argument("--csg-preset", default=None, choices=all_csg_presets(),
                     help="CSG geometry preset: chunks primitives uses "
                          "garden|spires|caverns|crystals, pruned uses "
                          "lattice|roots|coral|ruins; morton fields uses "
                          "hills|caverns, morton csg uses garden|spires; "
-                         "morton hierarchical ignores it "
+                         "morton hierarchical and wfc-tileset ignore it "
                          "(default: stored world, else the mode's first preset)")
     ap.add_argument("--view-radius", type=float, default=None,
                     help="horizontal (XZ) chunk radius around each camera (0..12); "
