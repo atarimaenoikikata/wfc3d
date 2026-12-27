@@ -43,39 +43,48 @@ for _p in (str(ROOT), str(ROOT / "world-server")):
 # layers and hardware CSG composition.
 DEFAULT_CONFIGS = {
     "primitives-garden": {
-        "preset": "grove", "field": "canopy", "mode": "primitives",
+        "preset": "grove", "field": "plateaus",
+        "mode": "primitives",
         "csg_preset": "garden",
     },
     "primitives-spires": {
-        "preset": "grove", "field": "canopy", "mode": "primitives",
+        "preset": "grove", "field": "plateaus",
+        "mode": "primitives",
         "csg_preset": "spires",
     },
     "primitives-caverns": {
-        "preset": "grove", "field": "canopy", "mode": "primitives",
+        "preset": "grove", "field": "plateaus",
+        "mode": "primitives",
         "csg_preset": "caverns",
     },
     "primitives-crystals": {
-        "preset": "grove", "field": "canopy", "mode": "primitives",
+        "preset": "grove", "field": "plateaus",
+        "mode": "primitives",
         "csg_preset": "crystals",
     },
     "pruned-lattice": {
-        "preset": "grove", "field": "canopy", "mode": "pruned",
+        "preset": "grove", "field": "plateaus",
+        "mode": "pruned",
         "csg_preset": "lattice",
     },
     "pruned-roots": {
-        "preset": "grove", "field": "canopy", "mode": "pruned",
+        "preset": "grove", "field": "plateaus",
+        "mode": "pruned",
         "csg_preset": "roots",
     },
     "pruned-coral": {
-        "preset": "grove", "field": "canopy", "mode": "pruned",
+        "preset": "grove", "field": "plateaus",
+        "mode": "pruned",
         "csg_preset": "coral",
     },
     "pruned-ruins": {
-        "preset": "grove", "field": "canopy", "mode": "pruned",
+        "preset": "grove", "field": "plateaus",
+        "mode": "pruned",
         "csg_preset": "ruins",
     },
     "hybrid-grove": {
-        "preset": "grove", "field": "canopy", "mode": "hybrid",
+        "preset": "grove", "field": "plateaus", "canopy": True,
+        "mode": "hybrid",
         "csg_preset": "garden",
     },
 }
@@ -158,6 +167,7 @@ def run_config(name: str, spec: dict, args, coords) -> dict:
         seed=args.seed,
         field=spec["field"],
         field_args={"solidity": args.solidity},
+        canopy=spec.get("canopy", False),
         attempts=args.attempts,
         lnh_chunks=args.lnh_chunks,
         mode=spec["mode"],
@@ -192,6 +202,7 @@ def run_config(name: str, spec: dict, args, coords) -> dict:
         "config": {
             "preset": spec["preset"],
             "field": spec["field"],
+            "canopy": bool(spec.get("canopy", False)),
             "mode": spec["mode"],
             "csg_preset": spec.get("csg_preset", "garden"),
         },

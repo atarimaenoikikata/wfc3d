@@ -25,14 +25,14 @@ Modes:
   ``hybrid``     WFC chunks (and optionally canopy) materialised into layers,
                  then composed by hardware CSG.  With grove + canopy this is
                  bit-identical to the existing world.
-  ``primitives`` no WFC and no canopy: tiny integer spheres/slab/tunnels are
-                 emitted on the GPC and composed by LNH.  This isolates what
-                 LNH itself contributes.
+  ``primitives`` no WFC: tiny integer spheres/slab/tunnels are emitted on the
+                 GPC and composed by LNH (optionally with the canopy overlay
+                 in DETAIL).  This isolates what LNH itself contributes.
   ``pruned``     its own set of dense seeded candidate scaffolds/network
                  presets (lattice/roots/coral/ruins) with carved/eroded
-                 moats and voids, then the LNH BFS reachability pass on FINAL
-                 keeps only pieces connected to ground/chunk boundaries and
-                 deletes the severed islands.
+                 moats and voids, optionally with the canopy overlay, then the
+                 LNH BFS reachability pass on FINAL keeps only pieces connected
+                 to ground/chunk boundaries and deletes the severed islands.
   ``external``   the host uploads arbitrary (16,16,16) material arrays into
                  layers; the kernel only stores/composes/extracts them.
 """
@@ -193,9 +193,10 @@ class LayeredWorld:
     """A sparse LNH layer world with hardware CSG composition."""
 
     def __init__(self, kernel, tileset, *, seed: int = 1,
-                 field: str = "canopy", field_args: dict | None = None,
+                 field: str = "plateaus", field_args: dict | None = None,
                  mode: str = "hybrid", use_wfc: bool | None = None,
-                 use_canopy: bool | None = None, max_chunks: int = 10000,
+                 use_canopy: bool | None = None, canopy: bool | None = None,
+                 max_chunks: int = 10000,
                  attempts: int = 4, prune: bool | None = None,
                  prune_seed_y: int = 2, prune_boundary: bool | None = None,
                  csg_preset: str | int | None = None):
@@ -236,9 +237,17 @@ class LayeredWorld:
                                else bool(prune_boundary))
         if mode == "hybrid":
             self.use_wfc = True if use_wfc is None else bool(use_wfc)
-            self.use_canopy = (field == "canopy") if use_canopy is None else bool(use_canopy)
+            if use_canopy is None and canopy is not None:
+                use_canopy = canopy
+            self.use_canopy = ((field == "canopy") if use_canopy is None
+                               else bool(use_canopy))
             if not self.use_wfc and not self.use_canopy:
                 raise ValueError("hybrid mode needs WFC and/or canopy enabled")
+        elif mode in ("primitives", "pruned"):
+            self.use_wfc = False
+            if use_canopy is None and canopy is not None:
+                use_canopy = canopy
+            self.use_canopy = bool(use_canopy) if use_canopy is not None else False
         else:
             self.use_wfc = False
             self.use_canopy = False
@@ -292,7 +301,8 @@ class LayeredWorld:
                 self.kernel.init_tileset(self.tileset)
                 world = World(self.kernel, self.tileset, seed=self.seed,
                               field=self.field, field_args=self.field_args,
-                              max_chunks=self.max_chunks, attempts=self.attempts)
+                              max_chunks=self.max_chunks, attempts=self.attempts,
+                              use_canopy=self.use_canopy)
                 world.generate_region(coords, progress=progress)
                 self.wfc_world = world
                 self.stats["lookups"] += world.stats.get("lookups", 0)
@@ -329,6 +339,14 @@ class LayeredWorld:
                 for i, v in enumerate((b, t, ca, d)):
                     totals[i] += v
             self.emit_counts = dict(zip(("base", "top", "carve", "detail"), totals))
+            if self.use_canopy:
+                n = 0
+                for c in coords:
+                    status, count = self.kernel.layer_emit_canopy(*c, self.seed)
+                    if status:
+                        raise RuntimeError(f"layer_emit_canopy failed: {status}")
+                    n += count
+                self.emit_counts["canopy"] = n
         else:  # external: layers are expected to be loaded before compose()
             pass
 
@@ -366,6 +384,7 @@ class LayeredWorld:
                         self.kernel, self.tileset, seed=self.seed,
                         field=self.field, field_args=self.field_args,
                         max_chunks=self.max_chunks, attempts=self.attempts,
+                        use_canopy=self.use_canopy,
                     )
                 chunk = world.generate(coords)
                 self.wfc_world = world
@@ -395,6 +414,11 @@ class LayeredWorld:
                 ("base", "top", "carve", "detail"),
                 (int(b), int(t), int(c), int(d)),
             ))
+            if self.use_canopy:
+                status, count = self.kernel.layer_emit_canopy(*coords, self.seed)
+                if status:
+                    raise RuntimeError(f"layer_emit_canopy failed: {status}")
+                self.emit_counts["canopy"] = int(count)
             meta["csg_preset"] = self.csg_preset
         # external mode: layers are expected to be loaded before compose().
 
@@ -513,7 +537,7 @@ class LayeredWorld:
 
 def layered_region(kernel, tileset, *, mode: str = "primitives",
                    radius: int = 1, seed: int = 1,
-                   field: str = "canopy", field_args: dict | None = None,
+                   field: str = "plateaus", field_args: dict | None = None,
                    use_wfc: bool | None = None,
                    use_canopy: bool | None = None, **kw) -> LayeredWorld:
     """Convenience: build a :class:`LayeredWorld` for a chunk cube."""

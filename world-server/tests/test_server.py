@@ -680,8 +680,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(service.store.stats()["chunks"], 1)
 
                 new_settings = {
-                    "preset": "islands", "field": "terrain", "mode": "wfc",
-                    "seed": 99, "solidity": 0.4, "attempts": 2,
+                    "preset": "islands", "field": "terrain", "canopy": True,
+                    "mode": "wfc", "seed": 99, "solidity": 0.4, "attempts": 2,
                     "csg_preset": "garden",
                     "view_radius": 0, "view_height": 0,
                     "memory_chunks": 7, "lnh_chunks": 3,
@@ -697,6 +697,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 world = seen_a[-1][1]["world"]
                 self.assertEqual(world["preset"], "islands")
                 self.assertEqual(world["field"], "terrain")
+                self.assertEqual(world["canopy"], True)
                 self.assertEqual(world["mode"], "wfc")
                 self.assertEqual(world["seed"], 99)
                 self.assertEqual(world["solidity"], 0.4)
@@ -716,6 +717,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 rec = gen.reconfigures[-1]
                 self.assertEqual(rec["seed"], 99)
                 self.assertEqual(rec["field"], "terrain")
+                self.assertEqual(rec["canopy"], True)
                 self.assertEqual(rec["mode"], "wfc")
                 self.assertEqual(rec["field_args"], {"solidity": 0.4})
                 self.assertEqual(rec["attempts"], 2)
@@ -761,7 +763,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(gen.reconfigures, [])
 
                 same_settings = {
-                    "preset": cfg.preset, "field": cfg.field, "mode": cfg.mode,
+                    "preset": cfg.preset, "field": cfg.field,
+                    "canopy": cfg.canopy, "mode": cfg.mode,
                     "seed": cfg.seed, "solidity": cfg.solidity,
                     "attempts": cfg.attempts, "csg_preset": cfg.csg_preset,
                 }
@@ -814,8 +817,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             cfg = make_config(td, view_radius=0, stats_interval=0.05)
             new_settings = {
                 "format": "chunks",
-                "preset": "islands", "field": "terrain", "mode": "wfc",
-                "seed": 99, "solidity": 0.4, "attempts": 2,
+                "preset": "islands", "field": "terrain", "canopy": True,
+                "mode": "wfc", "seed": 99, "solidity": 0.4, "attempts": 2,
                 "csg_preset": "garden",
                 "view_radius": 0, "view_height": 0,
                 "memory_chunks": 7, "lnh_chunks": 3,
@@ -860,6 +863,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 world = seen[-1][1]["world"]
                 self.assertEqual(world["preset"], "islands")
                 self.assertEqual(world["field"], "terrain")
+                self.assertEqual(world["canopy"], True)
                 self.assertEqual(world["mode"], "wfc")
                 self.assertEqual(world["seed"], 99)
                 self.assertEqual(world["lnh_chunks"], 3)

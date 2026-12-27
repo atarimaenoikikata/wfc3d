@@ -14,8 +14,9 @@ from .config import (
 )
 
 EDITABLE = (
-    "format", "preset", "field", "mode", "seed", "solidity", "attempts",
-    "csg_preset", "view_radius", "view_height", "memory_chunks", "lnh_chunks",
+    "format", "preset", "field", "canopy", "mode", "seed", "solidity",
+    "attempts", "csg_preset", "view_radius", "view_height", "memory_chunks",
+    "lnh_chunks",
 )
 
 
@@ -85,6 +86,10 @@ def apply_patch(config: Config, patch) -> Config:
             if not isinstance(value, str) or value not in dn.FIELDS:
                 raise ValueError("field must be one of: " +
                                  ", ".join(sorted(dn.FIELDS)))
+            updates[key] = value
+        elif key == "canopy":
+            if not isinstance(value, bool):
+                raise ValueError("canopy must be a boolean")
             updates[key] = value
         elif key == "seed":
             if not _is_int(value) or not (0 <= value < 2 ** 64):

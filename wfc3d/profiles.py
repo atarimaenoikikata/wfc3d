@@ -29,7 +29,11 @@ PROFILE_MODULES = {
     "hybrid_canopy": frozenset(
         {"wfc", "canopy", "layers", "emit_wfc", "emit_canopy"}),
     "primitives": frozenset({"layers", "primitives"}),
+    "primitives_canopy": frozenset(
+        {"layers", "primitives", "canopy", "emit_canopy"}),
     "pruned": frozenset({"layers", "primitives", "prune"}),
+    "pruned_canopy": frozenset(
+        {"layers", "primitives", "prune", "canopy", "emit_canopy"}),
     "layers": frozenset({"layers"}),
     "morton": frozenset({"layers", "morton"}),
 }
@@ -46,20 +50,26 @@ def modules_from_mask(mask: int) -> frozenset[str]:
     return frozenset(name for name, bit in MODULE_BITS.items() if mask & bit)
 
 
-def profile_for(mode: str, field: str, format: str = "chunks") -> str:
-    """Return the minimal kernel profile for a world mode and density field."""
+def profile_for(mode: str, field: str, format: str = "chunks",
+                canopy: bool = False, use_canopy: bool | None = None) -> str:
+    """Return the minimal kernel profile for a world mode and density field.
+
+    ``canopy`` (or the legacy ``field == "canopy"``) enables the canopy overlay
+    module for the chunks modes.
+    """
     if format not in ("chunks", "morton"):
         raise ValueError(f"unknown world format {format!r}")
     if mode == "hierarchical":
         return "hier"
     if format == "morton":
         return "morton"
+    use_canopy = bool(canopy) or bool(use_canopy) or field == "canopy"
     if mode == "wfc":
-        return "wfc_canopy" if field == "canopy" else "wfc"
+        return "wfc_canopy" if use_canopy else "wfc"
     if mode == "hybrid":
-        return "hybrid_canopy" if field == "canopy" else "hybrid"
+        return "hybrid_canopy" if use_canopy else "hybrid"
     if mode == "primitives":
-        return "primitives"
+        return "primitives_canopy" if use_canopy else "primitives"
     if mode == "pruned":
-        return "pruned"
+        return "pruned_canopy" if use_canopy else "pruned"
     raise ValueError(f"unknown world mode {mode!r}")

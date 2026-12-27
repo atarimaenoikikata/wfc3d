@@ -30,7 +30,7 @@ proj/
     include/gpc_handlers.h             id обработчиков = номера строк
   wfc3d/                      python-пакет
     gpc.py                    загрузка профиля ядра, обмен по очередям сообщений
-    profiles.py               профили модулей и profile_for(mode, field)
+    profiles.py               профили модулей и profile_for(mode, field, canopy)
     tileset.py                тайлы 2x2x2, сокеты, совместимость, приоры
     samples.py                периодические образцы -> тайлсеты
     density.py                поля целевой плотности (форма мира)
@@ -97,13 +97,13 @@ LNH — это главный «движок» проекта: разрежен�
 
 ### Режимы мира на LNH
 
-* `hybrid` — WFC + canopy материализуются в слои LNH (результат совпадает с
-  обычным миром бит в бит) и компонуются аппаратным CSG;
-* `primitives` — WFC и canopy выключены, GPC рисует простые целочисленные
-  примитивы (CSG-пресет `garden`: земля, связанные корнями шары, мох, туннели
-  и парящие обломки; есть также `spires`, `caverns`, `crystals`), а всё
-  остальное — хранение, композиция и извлечение — делает LNH (демонстрация
-  «только LNH»);
+* `hybrid` — WFC (и опционально canopy) материализуются в слои LNH
+  (результат совпадает с обычным миром бит в бит) и компонуются аппаратным CSG;
+* `primitives` — WFC выключен, GPC рисует простые целочисленные примитивы
+  (CSG-пресет `garden`: земля, связанные корнями шары, мох, туннели и парящие
+  обломки; есть также `spires`, `caverns`, `crystals`), опционально с
+  накладкой canopy в слое DETAIL, а всё остальное — хранение, композиция и
+  извлечение — делает LNH (демонстрация «только LNH»);
 * `pruned` — собственный набор пресетов плотных затравленных каркасов
   (`lattice`, `roots`, `coral`, `ruins`, отдельно от CSG-пресетов
   `primitives`), которые вырезаются/эродируются (туннели, пустоты, «рвы» вокруг
@@ -182,11 +182,11 @@ WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   python3 world-server/server.py --allow-insecure --ephemeral
 # режим «только LNH» (без WFC и canopy): примитивы + аппаратный CSG
 WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
-  python3 world-server/server.py --allow-insecure --preset grove --field canopy \
+  python3 world-server/server.py --allow-insecure --preset grove --field plateaus \
   --mode primitives
 # собственный пресет pruned + эрозия + LNH BFS-чистка отрезанных частей
 WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
-  python3 world-server/server.py --allow-insecure --preset grove --field canopy \
+  python3 world-server/server.py --allow-insecure --preset grove --field plateaus \
   --mode pruned --csg-preset lattice
 ```
 
@@ -195,8 +195,10 @@ WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
 мир). `primitives` — абляция без WFC/canopy, где всё делает LNH, `pruned` —
 отдельный генератор: плотный каркас/сеть из пресетов `lattice`, `roots`,
 `coral`, `ruins`, вырезание/эрозия и LNH BFS, удаляющий отрезанные части;
-`hybrid` собирает WFC + canopy слоями LNH и аппаратным CSG, а `wfc` — базовый
-WFC-режим по умолчанию. У `primitives` и `pruned` **разные наборы CSG-пресетов**
+`hybrid` собирает WFC (и опционально canopy) слоями LNH и аппаратным CSG, а
+`wfc` — базовый WFC-режим по умолчанию. Накладка крон/стволов включается
+отдельной галочкой **Canopy** (или `--canopy`), независимо от поля плотности, во
+всех режимах формата `chunks` (включая `primitives` и `pruned`). У `primitives` и `pruned` **разные наборы CSG-пресетов**
 (независимые от WFC-пресета): `garden|spires|caverns|crystals` для `primitives`
 и `lattice|roots|coral|ruins` для `pruned`; в панели статистики видны режим,
 число записей слоёв, такты CSG и BFS, число удалённых вокселей.
@@ -204,13 +206,14 @@ WFC-режим по умолчанию. У `primitives` и `pruned` **разны
 ## Модули ядра и профили
 
 Ядро собирается не одним образом, а набором профилей: `full`, `wfc`,
-`wfc_canopy`, `hybrid`, `hybrid_canopy`, `primitives`, `pruned`, `layers`
+`wfc_canopy`, `hybrid`, `hybrid_canopy`, `primitives`, `primitives_canopy`,
+`pruned`, `pruned_canopy`, `layers`
 (`make -C kernel` собирает все, `make -C kernel PROFILE=wfc` — один).
 Каждый образ содержит только нужные модули; `kernel_info` возвращает ABI и
 битовую маску модулей, которую хост проверяет при загрузке. `Kernel(...,
 profile="wfc")` выбирает образ; world-server выбирает минимальный профиль по
-`mode`/`field` и перезагружает образ только при смене набора модулей (смена
-seed/solidity/attempts/CSG-пресета образ не перезагружает). Полный образ
+`mode`/`field`/`canopy` и перезагружает образ только при смене набора модулей
+(смена seed/solidity/attempts/CSG-пресета образ не перезагружает). Полный образ
 остаётся доступен как `sw_kernel.rawbinary` для совместимости.
 
 ## Использование как библиотеки
@@ -231,9 +234,10 @@ k.close()
 ```
 
 Параметры: `seed` (детерминизм), `field` (`uniform`, `terrain`, `caverns`,
-`islands`, `spires`, `canopy`) и его аргументы, `max_chunks` (LRU-вытеснение
-чанков из LNH), `attempts` (попыток на ступень лестницы допусков). Пресет
-`grove` + поле `canopy` дают заросшую лесистую местность: травяные террасы под
+`islands`, `spires`, `plateaus`) и его аргументы, `use_canopy` (накладка
+крон/стволов), `max_chunks` (LRU-вытеснение чанков из LNH), `attempts`
+(попыток на ступень лестницы допусков). Пресет `grove` + поле `plateaus` +
+`use_canopy=True` дают заросшую лесистую местность: травяные террасы под
 тёмными ветвями/стволами, холодная сине-зелёная палитра и плотный туман.
 
 ## Результаты измерений (одна плата GPC)

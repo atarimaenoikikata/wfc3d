@@ -235,7 +235,7 @@ def main(argv=None) -> int:
                   and np.array_equal(buckets, expected_buckets)
                   and np.all(md >= 0) and np.all(md <= 1)
                   and np.ptp(md) < 1e-12)
-    for kind in ("caverns", "canopy", "terrain"):
+    for kind in ("caverns", "plateaus", "terrain"):
         v = hw.macro_density(kind, -1, 0, 2)
         density_ok = density_ok and v.shape == (64,) and np.all(v >= 0) and np.all(v <= 1)
     check("macro_density + 4-word bucket packing", density_ok)

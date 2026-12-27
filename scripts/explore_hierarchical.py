@@ -48,7 +48,7 @@ DEFAULT_CASES = {
     "caves": ("caverns",
               [(x, y, z) for x in (0, 1) for y in (-1, 0) for z in (0, 1)],
               {"solidity": 0.35}),
-    "grove": ("canopy",
+    "grove": ("plateaus",
               [(x, y, z) for x in (0, 1) for y in (-1, 0) for z in (0, 1)],
               {"solidity": 0.85}),
     "terrain": ("terrain",

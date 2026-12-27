@@ -6,7 +6,7 @@
 ifdef PROFILE
 PROFILES = $(PROFILE)
 else
-PROFILES = full wfc wfc_canopy hier hybrid hybrid_canopy primitives pruned layers morton
+PROFILES = full wfc wfc_canopy hier hybrid hybrid_canopy primitives primitives_canopy pruned pruned_canopy layers morton
 endif
 
 all: sw-kernel-app

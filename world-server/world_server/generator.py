@@ -12,8 +12,8 @@ Formats:
 
 Chunk-source modes for the ``chunks`` format:
   ``wfc``         existing WFC + optional Python canopy overlay (tiles stored).
-  ``hybrid``      WFC + canopy materialised into sparse LNH layers and composed
-                  by hardware CSG (4096-byte voxel payloads stored).
+  ``hybrid``      WFC (and optional canopy) materialised into sparse LNH layers
+                  and composed by hardware CSG (4096-byte voxel payloads stored).
   ``primitives``  LNH-only ablation: no WFC and no canopy, integer primitives
                   emitted on the GPC and composed by hardware CSG.
   ``pruned``      ``primitives`` plus the LNH BFS reachability pass: floating
@@ -47,7 +47,8 @@ class GpcGenerator:
                  build: bool, seed: int, field: str, field_args: dict,
                  attempts: int, lnh_chunks: int, mode: str = "wfc",
                  csg_preset: str | None = None, format: str = "chunks",
-                 preset: str | None = None):
+                 preset: str | None = None, canopy: bool = False,
+                 use_canopy: bool | None = None):
         if format not in WORLD_FORMATS:
             raise ValueError("format must be one of: " +
                              ", ".join(WORLD_FORMATS))
@@ -58,8 +59,11 @@ class GpcGenerator:
         if format == "chunks" and mode not in (
                 "wfc", "hybrid", "primitives", "pruned"):
             raise ValueError(f"unknown mode {mode!r}")
+        if use_canopy is not None:
+            canopy = use_canopy
+        canopy = bool(canopy) or field == "canopy"
         self.format = format
-        self.profile = profile_for(mode, field, format=format)
+        self.profile = profile_for(mode, field, format=format, canopy=canopy)
         self.kernel = Kernel(kernel_dir, device=device, profile=self.profile)
         if build:
             self.kernel.build()
@@ -68,6 +72,7 @@ class GpcGenerator:
             tileset, seed=seed, field=field, field_args=field_args,
             attempts=attempts, lnh_chunks=lnh_chunks, mode=mode,
             csg_preset=csg_preset, format=format, preset=preset,
+            canopy=canopy,
         )
         self._reset_kernel_state(tileset)
 
@@ -75,7 +80,8 @@ class GpcGenerator:
                attempts: int, lnh_chunks: int, mode: str,
                csg_preset: str | None = None,
                format: str = "chunks",
-               preset: str | None = None) -> None:
+               preset: str | None = None,
+               canopy: bool = False) -> None:
         if format not in WORLD_FORMATS:
             raise ValueError("format must be one of: " +
                              ", ".join(WORLD_FORMATS))
@@ -89,6 +95,7 @@ class GpcGenerator:
         self.seed = int(seed)
         self.field = field
         self.field_args = dict(field_args)
+        self.canopy = bool(canopy) or field == "canopy"
         self.solidity = float(self.field_args.get("solidity", 0.30))
         self.attempts = int(attempts)
         self.lnh_limit = int(lnh_chunks)
@@ -144,7 +151,7 @@ class GpcGenerator:
             self.world = World(
                 self.kernel, tileset, seed=seed, field=field,
                 field_args=field_args, max_chunks=lnh_chunks,
-                attempts=attempts,
+                attempts=attempts, use_canopy=self.canopy,
             )
         else:
             self.world = None
@@ -155,7 +162,7 @@ class GpcGenerator:
                 self.kernel, tileset, seed=seed, field=field,
                 field_args=field_args, mode=mode,
                 max_chunks=lnh_chunks, attempts=attempts,
-                csg_preset=csg_preset,
+                csg_preset=csg_preset, use_canopy=self.canopy,
             )
             self.layers.wfc_world = self.world
 
@@ -252,7 +259,9 @@ class GpcGenerator:
                     attempts: int, lnh_chunks: int, mode: str = "wfc",
                     csg_preset: str | None = None,
                     format: str = "chunks",
-                    preset: str | None = None) -> None:
+                    preset: str | None = None,
+                    canopy: bool = False,
+                    use_canopy: bool | None = None) -> None:
         """Apply new world settings: reload the tileset and clear LNH.
 
         If the new format/mode/field requires a different set of kernel
@@ -271,7 +280,10 @@ class GpcGenerator:
         if format == "chunks" and mode not in (
                 "wfc", "hybrid", "primitives", "pruned"):
             raise ValueError(f"unknown mode {mode!r}")
-        new_profile = profile_for(mode, field, format=format)
+        if use_canopy is not None:
+            canopy = use_canopy
+        canopy = bool(canopy) or field == "canopy"
+        new_profile = profile_for(mode, field, format=format, canopy=canopy)
         if new_profile != self.profile:
             self.kernel.reload(new_profile)
             self.profile = new_profile
@@ -279,6 +291,7 @@ class GpcGenerator:
             tileset, seed=seed, field=field, field_args=field_args,
             attempts=attempts, lnh_chunks=lnh_chunks, mode=mode,
             csg_preset=csg_preset, format=format, preset=preset,
+            canopy=canopy,
         )
         self._reset_kernel_state(tileset, format=format)
 

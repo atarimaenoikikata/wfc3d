@@ -58,12 +58,18 @@ class World:
 
     def __init__(self, kernel, tileset: Tileset, *, seed: int = 1,
                  field: str = "uniform", field_args: dict | None = None,
-                 max_chunks: int = 600, attempts: int = 4):
+                 max_chunks: int = 600, attempts: int = 4,
+                 use_canopy: bool | None = None, canopy: bool | None = None):
         self.kernel = kernel
         self.tileset = tileset
         self.seed = int(seed) & 0xFFFFFFFFFFFFFFFF
         self.field = field
         self.field_args = dict(field_args or {})
+        if use_canopy is None and canopy is not None:
+            use_canopy = canopy
+        if use_canopy is None:
+            use_canopy = field == "canopy"
+        self.use_canopy = bool(use_canopy)
         self.max_chunks = int(max_chunks)
         self.attempts = int(attempts)
         self._chunks: "OrderedDict[tuple[int,int,int], Chunk]" = OrderedDict()
@@ -100,7 +106,9 @@ class World:
     def density(self, coords) -> np.ndarray:
         """Target fill fraction of the 512 cells of ``coords``."""
         cx, cy, cz = (int(v) for v in coords)
-        vol = dn.field(self.field, cx, cy, cz, 1, 1, 1, **self.field_args)
+        # Legacy stored worlds may still carry the old field name.
+        field = "plateaus" if self.field == "canopy" else self.field
+        vol = dn.field(field, cx, cy, cz, 1, 1, 1, **self.field_args)
         return dn.chunk_density(vol, cx, cy, cz, origin=(cx, cy, cz))
 
     def generate(self, coords, *, refresh: bool = False) -> Chunk:
@@ -123,7 +131,7 @@ class World:
             self.stats["relaxed"] += 1
         self.stats["generated"] += 1
         overlay = None
-        if self.field == "canopy":
+        if self.use_canopy:
             fn = getattr(self.kernel, "canopy_mask", None)
             if fn is not None:
                 overlay = fn(*coords, self.seed)
@@ -159,7 +167,7 @@ class World:
             vox = mats.reshape(CH, CH, CH, VOX, VOX, VOX) \
                       .transpose(0, 3, 1, 4, 2, 5) \
                       .reshape(CHUNK_VOX, CHUNK_VOX, CHUNK_VOX)
-            if self.field == "canopy":
+            if self.use_canopy:
                 codes = (cnp.unpack_mask(chunk.canopy)
                          if chunk.canopy is not None
                          else cnp.compute_codes(*chunk.coords, self.seed))

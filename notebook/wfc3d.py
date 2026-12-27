@@ -72,7 +72,8 @@ from wfc3d.world import World, chunks_around, chunk_seed
 
 # --- параметры генерации -----------------------------------------------------
 PRESET = "grove"      # образец: caves | islands | terrain | spires | arches | grove
-FIELD = "canopy"      # поле плотности: uniform | terrain | caverns | islands | spires | canopy
+FIELD = "plateaus"    # поле плотности: uniform | terrain | caverns | islands | spires | plateaus
+CANOPY = True         # накладка крон/стволов поверх пустых вокселей
 SEED = 20260214       # seed мира: тот же seed -> тот же мир
 RADIUS = 1            # радиус области в чанках (1 -> 3x3x3 = 27 чанков)
 SOLIDITY = 0.30       # целевая доля заполнения (смысл зависит от поля)
@@ -81,7 +82,7 @@ ATTEMPTS = 4          # попыток на ступень "лестницы" д
 FIELD_ARGS = {"solidity": SOLIDITY}
 CHUNK_VOX = 16        # вокселей в стороне чанка (8 ячеек x 2 вокселя)
 
-print(f"образец {PRESET!r}, поле {FIELD!r}, seed {SEED}, радиус {RADIUS} "
+print(f"образец {PRESET!r}, поле {FIELD!r}, canopy={CANOPY}, seed {SEED}, радиус {RADIUS} "
       f"({(2*RADIUS+1)**3} чанков = {(2*RADIUS+1)*CHUNK_VOX}³ вокселей)")
 
 # %% [markdown]
@@ -138,7 +139,7 @@ print(f"тайлсет загружен: {n_tiles} тайлов, структу�
 
 # %%
 world = World(kernel, tileset, seed=SEED, field=FIELD, field_args=FIELD_ARGS,
-              max_chunks=2000, attempts=ATTEMPTS)
+              max_chunks=2000, attempts=ATTEMPTS, use_canopy=CANOPY)
 coords = chunks_around((0, 0, 0), RADIUS)
 
 t0 = time.perf_counter()
@@ -277,21 +278,22 @@ print(f"всего ячеек в структуре LNH: {kernel.world_stats()[0
 # разнообразия входов для LNH-хранилища, а не единственный способ строить мир.
 
 # %%
-combos = [("caves", "caverns"), ("islands", "islands"),
-          ("terrain", "terrain"), ("spires", "spires"),
-          ("grove", "canopy")]
+combos = [("caves", "caverns", False), ("islands", "islands", False),
+          ("terrain", "terrain", False), ("spires", "spires", False),
+          ("grove", "plateaus", True)]
 fig, axes = plt.subplots(1, len(combos), figsize=(4.0 * len(combos), 4.3),
                          facecolor="#0a0d12")
-for ax, (preset, field) in zip(np.atleast_1d(axes), combos):
+for ax, (preset, field, canopy) in zip(np.atleast_1d(axes), combos):
     ts_k = get_tileset(preset)
     kernel.init_tileset(ts_k)
     w_k = World(kernel, ts_k, seed=SEED, field=field, field_args={"solidity": SOLIDITY},
-                max_chunks=8, attempts=ATTEMPTS)
+                max_chunks=8, attempts=ATTEMPTS, use_canopy=canopy)
     w_k.generate((0, 0, 0))
     ch = w_k.get((0, 0, 0))
     ax.imshow(plot.iso_render(w_k, [(0, 0, 0)], size=260, yaw=-0.72, pitch=0.55),
               interpolation="nearest")
-    ax.set_title(f"{preset} / {field}\n{100*(w_k.voxels((0,0,0))!=0).mean():.0f}% вокселей, "
+    label = field + (" + canopy" if canopy else "")
+    ax.set_title(f"{preset} / {label}\n{100*(w_k.voxels((0,0,0))!=0).mean():.0f}% вокселей, "
                  f"допуск шва {ch.tolerance}", color="#9fc4e8", fontsize=9)
     ax.set_xticks([]); ax.set_yticks([]); ax.set_facecolor("#0a0d12")
 fig.tight_layout()
@@ -301,7 +303,7 @@ plt.show()
 # Вернём исходный тайлсет и мир: галерея выше перезаписывала состояние GPC.
 kernel.init_tileset(tileset)
 world = World(kernel, tileset, seed=SEED, field=FIELD, field_args=FIELD_ARGS,
-              max_chunks=2000, attempts=ATTEMPTS)
+              max_chunks=2000, attempts=ATTEMPTS, use_canopy=CANOPY)
 world.generate_region(coords)
 print("исходный мир восстановлен:", len(world), "чанков")
 
@@ -354,7 +356,7 @@ from wfc3d.render import export_html
 out = export_html(world, chunks_around((0, 0, 0), min(RADIUS, 1)),
                   ROOT / "results" / "world.html",
                   title="WFC voxels on the GPC",
-                  subtitle=f"{PRESET}/{FIELD}, seed {SEED}",
+                  subtitle=f"{PRESET}/{FIELD}" + (" + canopy" if CANOPY else "") + f", seed {SEED}",
                   eye=(8.0, 26.0, 8.0))
 print("записано:", out, f"({out.stat().st_size/1024:.0f} КБ)")
 
@@ -402,7 +404,7 @@ print(f"\nна один чанк: {world.stats['lookups']//max(len(coords),1)} �
 from wfc3d.layers import LayeredWorld
 
 hyb = LayeredWorld(kernel, tileset, seed=SEED, field=FIELD,
-                   field_args=FIELD_ARGS, mode="hybrid")
+                   field_args=FIELD_ARGS, mode="hybrid", use_canopy=CANOPY)
 hyb.generate_region(coords)
 parity = all(np.array_equal(hyb.voxels(c), world.voxels(c)) for c in coords)
 print("hybrid == WFC+canopy:", parity)

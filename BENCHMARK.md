@@ -27,7 +27,7 @@ Benchmark script: `scripts/bench_generators.py` (direct `GpcGenerator`, no world
 
 Configurations: all 4 `primitives` CSG presets (`garden`, `spires`, `caverns`, `crystals`)
 and all 4 `pruned` presets (`lattice`, `roots`, `coral`, `ruins`).
-All use tileset preset `grove`, field `canopy`.
+All use tileset preset `grove`, field `plateaus`, with `canopy=True` where applicable.
 
 Common parameters:
 

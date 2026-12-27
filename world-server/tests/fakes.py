@@ -23,7 +23,8 @@ class FakeTileset:
 
 class FakeGenerator:
     def __init__(self, lnh_chunks=2000, delay=0.0, fail=(), mode="wfc",
-                 format="chunks", csg_preset=None, preset=None):
+                 format="chunks", csg_preset=None, preset=None,
+                 canopy=False):
         self.calls: list[tuple[int, int, int]] = []
         self.lnh: "OrderedDict[tuple[int,int,int], None]" = OrderedDict()
         self.lnh_limit = int(lnh_chunks)
@@ -33,19 +34,22 @@ class FakeGenerator:
         self.format = format
         self.mode = mode
         self.preset = preset
+        self.canopy = bool(canopy)
         self.csg_preset = csg_preset if csg_preset is not None else (
             "hills" if format == "morton" and mode == "fields" else "garden")
         self.reconfigures: list[dict] = []
         self._last_morton_meta: dict = {}
 
     def reconfigure(self, tileset, *, seed, field, field_args, attempts, lnh_chunks,
-                    mode="wfc", csg_preset=None, format="chunks", preset=None):
+                    mode="wfc", csg_preset=None, format="chunks", preset=None,
+                    canopy=False):
         self.lnh.clear()
         self.seed = int(seed)
         self.lnh_limit = int(lnh_chunks)
         self.format = format
         self.mode = mode
         self.preset = preset
+        self.canopy = bool(canopy)
         if csg_preset is None:
             csg_preset = ("hills" if format == "morton" and mode == "fields"
                           else "garden")
@@ -56,7 +60,7 @@ class FakeGenerator:
             "field_args": dict(field_args), "attempts": attempts,
             "lnh_chunks": lnh_chunks, "mode": mode,
             "csg_preset": csg_preset, "format": format,
-            "preset": preset,
+            "preset": preset, "canopy": self.canopy,
         })
 
     def generate(self, coords):
@@ -99,7 +103,9 @@ class FakeGenerator:
                     "emit_total": 64, "final_count": 42, "csg_cycles": 1234}
             self._last_morton_meta = dict(meta)
             return payload, meta
-        h = hashlib.blake2b(repr((coords, self.seed)).encode(), digest_size=8).digest()
+        h = hashlib.blake2b(
+            repr((coords, self.seed, self.mode, self.canopy)).encode(),
+            digest_size=8).digest()
         rng = np.random.default_rng(int.from_bytes(h, "little"))
         if self.mode == "wfc":
             payload = rng.integers(0, 3, size=512, dtype=np.uint8).tobytes()
