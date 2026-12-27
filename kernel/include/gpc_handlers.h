@@ -46,4 +46,7 @@ DECLARE_EVENT_HANDLER(layer_stats);
 // Kernel ABI version and compiled module bitmask.
 DECLARE_EVENT_HANDLER(kernel_info);
 
+// Synthetic pruned-mode candidate geometry (lattice/roots/coral/ruins).
+DECLARE_EVENT_HANDLER(layer_emit_pruned);
+
 #endif

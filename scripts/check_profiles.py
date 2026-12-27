@@ -138,10 +138,10 @@ def check_layers() -> int:
         ("primitives", "primitives", "canopy", "spires"),
         ("primitives", "primitives", "canopy", "caverns"),
         ("primitives", "primitives", "canopy", "crystals"),
-        ("pruned", "pruned", "canopy", "garden"),
-        ("pruned", "pruned", "canopy", "spires"),
-        ("pruned", "pruned", "canopy", "caverns"),
-        ("pruned", "pruned", "canopy", "crystals"),
+        ("pruned", "pruned", "canopy", "lattice"),
+        ("pruned", "pruned", "canopy", "roots"),
+        ("pruned", "pruned", "canopy", "coral"),
+        ("pruned", "pruned", "canopy", "ruins"),
     )
     for profile, mode, field, preset in cases:
         ref = _layers_payload("full", mode, field, preset)
@@ -184,7 +184,8 @@ def check_generator_reload() -> int:
 
         for mode, field, preset, expected in (
             ("primitives", "canopy", "spires", "primitives"),
-            ("pruned", "canopy", "garden", "pruned"),
+            ("pruned", "canopy", "lattice", "pruned"),
+            ("pruned", "canopy", "roots", "pruned"),
             ("hybrid", "canopy", "crystals", "hybrid_canopy"),
             ("wfc", "uniform", "garden", "wfc"),
         ):

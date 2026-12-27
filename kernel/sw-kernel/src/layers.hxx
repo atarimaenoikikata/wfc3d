@@ -58,6 +58,33 @@ static inline uint128_t chunk_base(int64_t cx, int64_t cy, int64_t cz) {
     return voxel_key(cx, cy, cz, 0, 0, 0);
 }
 
+// Write one voxel's four layer memberships.  Kept as one shared noinline
+// function so all geometry emitters stay small in the 64 KB kernel image.
+__attribute__((noinline))
+static void emit_voxel_layers(int64_t cx, int64_t cy, int64_t cz,
+                              int lx, int ly, int lz,
+                              bool base_hit, uint8_t base_mat, bool top_hit,
+                              bool carve_hit, bool detail_hit,
+                              uint32_t counts[4]) {
+    const uint128_t key = voxel_key(cx, cy, cz, lx, ly, lz);
+    if (base_hit) {
+        lnh_ins_async(S_BASE, key, base_mat);
+        ++counts[0];
+    }
+    if (top_hit) {
+        lnh_ins_async(S_TOP, key, MAT_GRASS);
+        ++counts[1];
+    }
+    if (carve_hit) {
+        lnh_ins_async(S_CARVE, key, 1);
+        ++counts[2];
+    }
+    if (detail_hit) {
+        lnh_ins_async(S_DETAIL, key, MAT_MOSS);
+        ++counts[3];
+    }
+}
+
 // --- hardware CSG ----------------------------------------------------------
 // op: 0 = AND, 1 = OR, 2 = NOT.  Result goes to R after clearing it.
 //

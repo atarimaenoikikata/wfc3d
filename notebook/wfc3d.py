@@ -437,9 +437,10 @@ print("записано:", out_l, f"({out_l.stat().st_size/1024:.0f} КБ)")
 # %% [markdown]
 # ## 12. LNH BFS: достижимость и чистка парящих обломков
 #
-# После аппаратного CSG в `FINAL` могут остаться компоненты, не связанные с
-# землёй (в режиме `primitives` это маленькие парящие камни). Ядро выполняет
-# BFS прямо по разреженным ключам LNH, без материализации плотного массива:
+# Режим `pruned` использует собственные пресеты (`lattice`, `roots`, `coral`,
+# `ruins`): плотный затравленный каркас/сеть вырезается и эродируется, а части,
+# отрезанные от земли/границ, удаляются LNH BFS. Ядро выполняет BFS прямо по
+# разреженным ключам LNH, без материализации плотного массива:
 #
 # * `FINAL` нормализуется в структуру, построенную `INS` (поиск по результату
 #   set-операций на этой прошивке ненадёжен), и хранит флаг посещения в
@@ -458,7 +459,8 @@ print("записано:", out_l, f"({out_l.stat().st_size/1024:.0f} КБ)")
 # %%
 from wfc3d.layers import reference_reachable
 
-raw_prim = LayeredWorld(kernel, tileset, seed=SEED, mode="primitives")
+raw_prim = LayeredWorld(kernel, tileset, seed=SEED, mode="pruned",
+                        prune=False)
 raw_prim.generate_region(coords)
 raw_vox = {c: raw_prim.voxels(c).copy() for c in coords}
 
@@ -474,13 +476,13 @@ pruned_n = sum(int((pruned.voxels(c) != 0).sum()) for c in coords)
 print("BFS == NumPy:", bfs_match)
 print("  prune:", pruned.prune_stats)
 print(f"  вокселей: {raw_n} -> {pruned_n} "
-      f"(удалено {raw_n - pruned_n} парящих)")
+      f"(BFS удалил {raw_n - pruned_n} отрезанных)")
 print("  CSG:", [(s["name"], s["records"], s["cycles"]) for s in pruned.csg_steps])
 print("  слои:", pruned.layer_counts())
 
 fig, axes = plt.subplots(1, 2, figsize=(11, 5.2), facecolor="#0a0d12")
-for ax, w, title in ((axes[0], raw_prim, "primitives: CSG + парящие обломки"),
-                     (axes[1], pruned, "pruned: LNH BFS удалил недостижимое")):
+for ax, w, title in ((axes[0], raw_prim, "pruned: кандидат до BFS"),
+                     (axes[1], pruned, "pruned: LNH BFS удалил отрезанное")):
     ax.imshow(plot.iso_render(w, coords, size=420, yaw=-0.72, pitch=0.55),
               interpolation="nearest")
     ax.set_title(title, color="#9fc4e8", fontsize=10)
@@ -491,8 +493,8 @@ fig.savefig(ROOT / "results" / "lnh_bfs.png", dpi=110,
 plt.show()
 
 out_p = export_html(pruned, coords, ROOT / "results" / "lnh_bfs.html",
-                    title="LNH primitives + BFS pruning",
-                    subtitle=f"primitives, {len(coords)} chunks, LNH CSG + BFS reachability",
+                    title="LNH pruned candidate + BFS pruning",
+                    subtitle=f"pruned/lattice, {len(coords)} chunks, LNH CSG + BFS reachability",
                     eye=(8.0, 26.0, 8.0))
 print("записано:", out_p, f"({out_p.stat().st_size/1024:.0f} КБ)")
 

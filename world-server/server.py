@@ -24,7 +24,8 @@ for p in (str(ROOT), str(HERE)):
 from aiohttp import web  # noqa: E402
 
 from world_server.app import create_app  # noqa: E402
-from world_server.config import CSG_PRESETS, WORLD_MODES, Config, resolve_world_settings  # noqa: E402
+from world_server.config import WORLD_MODES, Config, resolve_world_settings  # noqa: E402
+from wfc3d.layers import ALL_CSG_PRESETS  # noqa: E402
 from world_server.store import read_world_meta  # noqa: E402
 
 
@@ -108,25 +109,28 @@ def parse_args(argv=None):
                     help="keep chunks in RAM only: no SQLite DB or other world files "
                          "are read or written; settings come from CLI/defaults")
     ap.add_argument("--preset", default=None,
-                    help="tileset preset: caves|islands|terrain|spires|arches "
+                    help="tileset preset: caves|islands|terrain|spires|arches|grove "
                          "(default: stored world, else caves)")
     ap.add_argument("--field", default=None,
-                    help="density field: uniform|terrain|caverns|islands|spires "
+                    help="density field: uniform|terrain|caverns|islands|spires|canopy "
                          "(default: stored world, else caverns)")
     ap.add_argument("--mode", default=None, choices=WORLD_MODES,
                     help="generation mode: wfc (standard WFC+canopy), hybrid "
                          "(WFC+canopy composed via LNH CSG), primitives "
-                         "(LNH-only, no WFC/canopy), pruned (primitives + "
-                         "LNH BFS debris pruning) (default: stored, else wfc)")
+                         "(LNH-only CSG presets), pruned (seeded candidate "
+                         "scaffolds + erosion + LNH BFS pruning) (default: "
+                         "stored, else wfc)")
     ap.add_argument("--seed", type=int, default=None,
                     help="world seed (default: stored world, else 20260214)")
     ap.add_argument("--solidity", type=float, default=None,
                     help="density field solidity (default: stored world, else 0.30)")
     ap.add_argument("--attempts", type=int, default=None,
                     help="attempts per seam-tolerance step (default: stored world, else 4)")
-    ap.add_argument("--csg-preset", default=None, choices=CSG_PRESETS,
-                    help="CSG geometry preset for primitives/pruned modes "
-                         "(default: stored world, else garden)")
+    ap.add_argument("--csg-preset", default=None, choices=ALL_CSG_PRESETS,
+                    help="CSG geometry preset: primitives uses "
+                         "garden|spires|caverns|crystals; pruned uses "
+                         "lattice|roots|coral|ruins (default: stored world, "
+                         "else the mode's first preset)")
     ap.add_argument("--view-radius", type=float, default=None,
                     help="spherical chunk radius around each camera (0..12); "
                          "fractional values allowed (default: stored, else "

@@ -41,11 +41,18 @@ built.  The LNH-centric modes are listed first; `wfc` is the default baseline:
   moss caps and floating shards).  All four presets are seeded, non-periodic,
   seam-consistent functions of `(seed, chunk)` and vary with `--seed`.  This
   is the mode that shows what LNH alone contributes.
-- `pruned` — `primitives` plus an LNH BFS reachability pass (`layer_prune`):
-  FINAL is normalised in place, a frontier queue in SCRATCH grows from
-  ground/support seeds (and chunk-boundary seeds when streaming one chunk at a
-  time) using sparse key arithmetic, and unreachable floating debris is
-  deleted.  The stats panel shows BFS cycles and pruned voxel counts.
+- `pruned` — a separate generator with its own **CSG preset** set
+  (`lattice`, `roots`, `coral`, `ruins`), independent of the `primitives`
+  presets.  Each preset emits a dense seeded candidate scaffold/network (a
+  space-frame lattice, rooted tendrils, branching chalk coral, or blocky ruin
+  walls/columns) that is connected to the ground/spine by construction, then
+  carves/erodes tunnels, pockets and one-voxel moats to sever selected interior
+  pieces.  The LNH BFS reachability pass (`layer_prune`) then normalises FINAL
+  in place, grows a frontier queue in SCRATCH from ground/support seeds (and
+  chunk-boundary seeds when streaming one chunk at a time) using sparse key
+  arithmetic, and deletes the severed unreachable islands while grounded/bridge
+  structures survive.  The stats panel shows BFS cycles and pruned voxel
+  counts.
 - `hybrid` — WFC + canopy are materialised into sparse LNH layers (struct 2–7)
   and composed by the kernel's hardware CSG (`layer_csg`); chunks are
   bit-identical to `wfc` for the same generation order and store the final
@@ -72,10 +79,10 @@ WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   ./world-server/world-server-service start --allow-insecure --host 0.0.0.0 \
   --preset grove --field canopy --mode primitives --csg-preset garden
 
-# Taller CSG preset + BFS debris pruning:
+# Pruned candidate scaffold + erosion + LNH BFS pruning:
 WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   ./world-server/world-server-service start --allow-insecure --host 0.0.0.0 \
-  --preset grove --field canopy --mode pruned --csg-preset spires
+  --preset grove --field canopy --mode pruned --csg-preset lattice
 
 # Or start normally and switch Mode to "hybrid" / "primitives" / "pruned"
 # in the admin panel.
@@ -201,7 +208,9 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   `seed` is always shown and sent (all CSG presets use it in
   `primitives`/`pruned`, as do WFC/canopy).  In `primitives`/`pruned` modes
   the WFC-only fields (`field`, `solidity`, `attempts`) are hidden, disabled
-  and omitted from the payload, while `csg_preset` is shown; in `wfc`/`hybrid`
+  and omitted from the payload, while `csg_preset` is shown with a
+  mode-dependent option list (`primitives`: `garden`, `spires`, `caverns`,
+  `crystals`; `pruned`: `lattice`, `roots`, `coral`, `ruins`); in `wfc`/`hybrid`
   the CSG preset is hidden, disabled and omitted.  `preset` remains because it
   still selects the palette/atmosphere.  **Apply & Reset** always resets the
   world, even if no value changed (the database identity changes when
@@ -232,7 +241,7 @@ shared world):
 | `--seed` | `20260214` | world seed (WFC/canopy and all seeded CSG presets) |
 | `--solidity` | `0.30` | density field solidity |
 | `--attempts` | `4` | attempts per seam-tolerance step |
-| `--csg-preset` | `garden` | CSG geometry preset for `primitives`/`pruned` (`garden`, `spires`, `caverns`, `crystals`) |
+| `--csg-preset` | mode default | CSG geometry preset: `primitives` uses `garden` (default), `spires`, `caverns`, `crystals`; `pruned` uses `lattice` (default), `roots`, `coral`, `ruins` |
 | `--view-radius` | `5` | spherical chunk radius around each camera, `0..12`; fractional values allowed (0 = 1 chunk, 1 = 7, 1.5 = 19, 1.75 = 27, 5 = 515) |
 | `--memory-chunks` | `2000` | hot voxel payloads kept in server RAM |
 | `--lnh-chunks` | `2000` | chunks kept in GPC LNH as seam constraints (notebook value) |
@@ -253,8 +262,8 @@ canonical chunk from disk.
 
 The SQLite database records the world identity (`preset`, `field`, `seed`,
 `solidity`, `attempts`, plus `mode` when it is not the default `wfc`,
-`csg_version` for all seeded presets in `primitives`/`pruned`, and
-`csg_preset` when it is non-default in `primitives`/`pruned`) and the full
+`csg_version` (currently 4) for all seeded presets in `primitives`/`pruned`,
+and `csg_preset` when it is non-default for its mode) and the full
 admin-editable settings (including `mode`, `csg_preset`, `view_radius`,
 `memory_chunks`, `lnh_chunks`).  On restart, world flags are optional: without
 them the server resumes the settings stored in the DB, so admin changes
@@ -339,9 +348,11 @@ Client -> server JSON:
   (`view_radius`, `memory_chunks`, `lnh_chunks`) is applied without a reset.
   Add optional `"reset": true` to force a world reset even when the resulting
   world identity is unchanged (used by **Apply & Reset**); the reply message
-  is `Settings applied; world reset.`.  For `primitives`/`pruned`, pass
-  `"csg_preset": "garden"|"spires"|"caverns"|"crystals"` to choose the CSG
-  geometry.
+  is `Settings applied; world reset.`.  For `primitives`, pass
+  `"csg_preset": "garden"|"spires"|"caverns"|"crystals"`; for `pruned`, pass
+  `"csg_preset": "lattice"|"roots"|"coral"|"ruins"`.  A preset from the other
+  mode is rejected; switching mode without `csg_preset` selects that mode's
+  default preset.
 - `{"type":"admin","action":"shutdown"}` — admin only.
 - `{"type":"ping"}` -> `{"type":"pong"}`.
 
@@ -376,7 +387,7 @@ activity when this user is fully loaded.
 
 `scripts/bench_generators.py` benchmarks `GpcGenerator` directly across named
 world configurations (`wfc-caves`, `wfc-grove-canopy`, `hybrid-grove`, the four
-`primitives-*` CSG presets and `pruned-garden`).  It does not start the server
+`primitives-*` CSG presets and the four `pruned-*` presets).  It does not start the server
 or touch SQLite; only generation time is measured and a single optional JSON
 result can be written with `--out`.
 

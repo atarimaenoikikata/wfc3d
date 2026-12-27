@@ -22,6 +22,7 @@
 #endif
 #ifdef MOD_PRIMITIVES
 #include "primitives.hxx"
+#include "pruned_geom.hxx"
 #endif
 #ifdef MOD_PRUNE
 #include "prune.hxx"
@@ -61,7 +62,7 @@ static const uint64_t MODULE_MASK =
 // ---------------------------------------------------------------------------
 namespace wire {
 
-static uint64_t words[64];      // small header/parameter buffer
+static uint64_t words[32];      // header/parameter buffer (max NDW)
 
 static void read(uint32_t count) {
     for (uint32_t i = 0; i < count; ++i) words[i] = mq_receive();
@@ -150,6 +151,8 @@ void generate_chunk() {
     wire::read(wfc::NDW);
     for (int i = 0; i < wfc::NDW; ++i) wfc::density[i] = wire::words[i];
 
+    uint64_t dom_buf[wfc::NC];
+    wfc::dom = dom_buf;
     wfc::stat_lookups = 0;
     wfc::stat_steps = 0;
 
@@ -190,6 +193,8 @@ void get_chunk() {
     if (wire::words[0] != MAGIC) { mq_send(3); return; }
     const int64_t cx = wire::i32(1), cy = wire::i32(2), cz = wire::i32(3);
 
+    uint64_t dom_buf[wfc::NC];
+    wfc::dom = dom_buf;
     uint32_t found = 0;
     for (uint32_t i = 0; i < (uint32_t)wfc::NC; ++i) {
         const bool hit = lnh_search(wfc::STRUCT, wfc::cell_key(cx, cy, cz, i));
@@ -228,6 +233,8 @@ void seam_domains() {
     if (wire::words[0] != MAGIC) { mq_send(3); return; }
     const int64_t cx = wire::i32(1), cy = wire::i32(2), cz = wire::i32(3);
     const int tol = (int)wire::i32(4);
+    uint64_t dom_buf[wfc::NC];
+    wfc::dom = dom_buf;
     wfc::min_tol_used = 0;
     for (int i = 0; i < wfc::NC; ++i) wfc::dom[i] = wfc::full_mask;
     wfc::apply_world_constraints(cx, cy, cz, tol);
@@ -275,7 +282,7 @@ void canopy_mask() {
     if (wire::words[0] != MAGIC) { mq_send(3); return; }
     const int64_t cx = wire::i32(1), cy = wire::i32(2), cz = wire::i32(3);
     const uint64_t seed = wire::words[4];
-    static uint64_t out[canopy::MASK_WORDS];
+    uint64_t out[canopy::MASK_WORDS];
     canopy::compute_chunk(cx, cy, cz, seed, out);
     mq_send(0);
     for (int i = 0; i < canopy::MASK_WORDS; ++i) mq_send(out[i]);
@@ -325,6 +332,26 @@ void layer_emit_primitives() {
     if (preset >= layers::CSG_PRESET_COUNT) { mq_send(3); return; }
     uint32_t counts[4];
     layers::emit_primitives_chunk(cx, cy, cz, seed, (uint32_t)preset, counts);
+    mq_send(0u);
+    mq_send(counts[0]);
+    mq_send(counts[1]);
+    mq_send(counts[2]);
+    mq_send(counts[3]);
+}
+
+#endif
+#ifdef MOD_PRIMITIVES
+// Synthetic pruned-mode candidate geometry (separate preset set from
+// primitives).  Input: MAGIC, cx, cy, cz, seed, pruned_preset.
+void layer_emit_pruned() {
+    wire::read(6);
+    if (wire::words[0] != MAGIC) { mq_send(3); return; }
+    const int64_t cx = wire::i32(1), cy = wire::i32(2), cz = wire::i32(3);
+    const uint64_t seed = wire::words[4];
+    const uint64_t preset = wire::words[5];
+    if (preset >= layers::PRUNED_PRESET_COUNT) { mq_send(3); return; }
+    uint32_t counts[4];
+    layers::emit_pruned_chunk(cx, cy, cz, seed, (uint32_t)preset, counts);
     mq_send(0u);
     mq_send(counts[0]);
     mq_send(counts[1]);
@@ -430,7 +457,7 @@ void layer_extract() {
     const uint64_t str = wire::words[1];
     if (str < 2 || str > 7) { mq_send(3); return; }
     const int64_t cx = wire::i32(2), cy = wire::i32(3), cz = wire::i32(4);
-    static uint8_t out[layers::NV];
+    uint8_t out[layers::NV];
     const uint32_t found = layers::extract_chunk(str, cx, cy, cz, out);
     mq_send(0u);
     mq_send(found);
@@ -506,6 +533,7 @@ int main() {
 #endif
 #ifdef MOD_PRIMITIVES
         if (event_source == __event__(layer_emit_primitives)) layer_emit_primitives();
+        if (event_source == __event__(layer_emit_pruned)) layer_emit_pruned();
 #endif
 #ifdef MOD_LAYERS
         if (event_source == __event__(layer_load)) layer_load();

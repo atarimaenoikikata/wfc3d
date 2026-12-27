@@ -29,9 +29,24 @@
   }
 
   // CSG geometry presets apply to primitives/pruned only; hybrid uses the
-  // WFC/canopy layers for its geometry.
+  // WFC/canopy layers for its geometry.  Each mode has its own preset set.
+  const CSG_PRESETS_BY_MODE = {
+    primitives: ['garden', 'spires', 'caverns', 'crystals'],
+    pruned: ['lattice', 'roots', 'coral', 'ruins'],
+  };
+
   function modeUsesCsgPreset(mode) {
     return mode === 'primitives' || mode === 'pruned';
+  }
+
+  function csgPresetsForMode(mode) {
+    const list = CSG_PRESETS_BY_MODE[mode];
+    return list ? list.slice() : [];
+  }
+
+  function defaultCsgPreset(mode) {
+    const list = CSG_PRESETS_BY_MODE[mode];
+    return list ? list[0] : 'garden';
   }
 
   function validVector(v) {
@@ -601,5 +616,6 @@
   }
 
   return { createController, decodeChunk, formatBytes, formatDuration, keyOf,
-           modeUsesWfc, modeUsesCsgPreset, formatLocation, parseLocation };
+           modeUsesWfc, modeUsesCsgPreset, csgPresetsForMode,
+           defaultCsgPreset, formatLocation, parseLocation };
 });

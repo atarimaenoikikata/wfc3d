@@ -5,7 +5,9 @@ import math
 from dataclasses import dataclass, field as dc_field
 from pathlib import Path
 
-from wfc3d.layers import CSG_PRESETS
+from wfc3d.layers import (
+    ALL_CSG_PRESETS, csg_presets_for_mode, default_csg_preset,
+)
 
 # Settings that define a world and can be changed by the admin panel.  They are
 # persisted in the SQLite store so a restart without world flags resumes the
@@ -29,7 +31,7 @@ GENERATION_KEYS = ("preset", "field", "mode", "seed", "solidity", "attempts",
 # Version of the LNH/CSG primitive geometry.  Bump when a CSG preset's output
 # changes so old cached layer-mode chunks are not reused; WFC/hybrid identities
 # stay byte-compatible with existing databases.
-CSG_GEOMETRY_VERSION = 3
+CSG_GEOMETRY_VERSION = 4
 RUNTIME_KEYS = ("view_radius", "memory_chunks", "lnh_chunks")
 WORLD_KEYS = GENERATION_KEYS + RUNTIME_KEYS
 
@@ -49,12 +51,12 @@ def world_identity_for(settings: dict) -> dict:
     if s["mode"] != "wfc":
         identity["mode"] = s["mode"]
     if s["mode"] in ("primitives", "pruned"):
-        # csg_preset only affects primitives/pruned; keep default identities
-        # minimal while still distinguishing non-default presets.
-        if s["csg_preset"] != WORLD_DEFAULTS["csg_preset"]:
+        # csg_preset only affects primitives/pruned; keep each mode's default
+        # identity minimal while still distinguishing non-default presets.
+        if s["csg_preset"] != default_csg_preset(s["mode"]):
             identity["csg_preset"] = s["csg_preset"]
         # All CSG presets are seeded hashed geometry; version every layer-mode
-        # identity so old cached fixed-periodic chunks are rejected.
+        # identity so old cached geometry is rejected when presets change.
         identity["csg_version"] = CSG_GEOMETRY_VERSION
     return identity
 
@@ -70,8 +72,11 @@ def resolve_world_settings(cli: dict, db_meta: dict | None) -> dict:
     """
     cli = {k: cli.get(k) for k in WORLD_KEYS}
     if db_meta is None:
-        return {k: (cli[k] if cli[k] is not None else WORLD_DEFAULTS[k])
-                for k in WORLD_KEYS}
+        out = {k: (cli[k] if cli[k] is not None else WORLD_DEFAULTS[k])
+               for k in WORLD_KEYS}
+        if cli["csg_preset"] is None:
+            out["csg_preset"] = default_csg_preset(out["mode"])
+        return out
     db_settings = {**WORLD_DEFAULTS,
                    **{k: v for k, v in db_meta.get("settings", {}).items()
                       if k in WORLD_KEYS}}
@@ -79,6 +84,10 @@ def resolve_world_settings(cli: dict, db_meta: dict | None) -> dict:
     gen_cli = {k: cli[k] for k in GENERATION_KEYS if cli[k] is not None}
     if gen_cli:
         candidate = {**db_settings, **gen_cli}
+        if ("mode" in gen_cli and "csg_preset" not in gen_cli and
+                candidate["csg_preset"] not in csg_presets_for_mode(
+                    candidate["mode"])):
+            candidate["csg_preset"] = default_csg_preset(candidate["mode"])
         if world_identity_for(candidate) != db_identity:
             raise ValueError(
                 "the database belongs to a different world configuration "
@@ -88,6 +97,9 @@ def resolve_world_settings(cli: dict, db_meta: dict | None) -> dict:
         base = candidate
     else:
         base = db_settings
+        if (base["mode"] in ("primitives", "pruned") and
+                base["csg_preset"] not in csg_presets_for_mode(base["mode"])):
+            base["csg_preset"] = default_csg_preset(base["mode"])
     for k in RUNTIME_KEYS:
         if cli[k] is not None:
             base[k] = cli[k]
@@ -116,7 +128,7 @@ class Config:
     seed: int = 20260214
     solidity: float = 0.30
     attempts: int = 4
-    csg_preset: str = "garden"
+    csg_preset: str | None = None
 
     # View and storage limits.
     view_radius: float = 5.0
@@ -146,9 +158,16 @@ class Config:
         self.kernel_dir = Path(self.kernel_dir)
         if self.mode not in WORLD_MODES:
             raise ValueError("mode must be one of: " + ", ".join(WORLD_MODES))
-        if self.csg_preset not in CSG_PRESETS:
+        if self.csg_preset is None:
+            self.csg_preset = default_csg_preset(self.mode)
+        allowed = csg_presets_for_mode(self.mode)
+        if self.csg_preset not in allowed:
+            raise ValueError(
+                f"csg_preset for mode {self.mode} must be one of: " +
+                ", ".join(allowed))
+        if self.csg_preset not in ALL_CSG_PRESETS:
             raise ValueError("csg_preset must be one of: " +
-                             ", ".join(CSG_PRESETS))
+                             ", ".join(ALL_CSG_PRESETS))
         if not self.password:
             raise ValueError("a server password is required")
         if self.admin_password and self.admin_password == self.password:

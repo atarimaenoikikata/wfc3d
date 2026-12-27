@@ -1083,23 +1083,9 @@ static uint32_t emit_spires_chunk(int64_t cx, int64_t cy, int64_t cz,
                 eval_spires(wx, wy, wz, ground_h[lx * 16 + lz], sc,
                             base_hit, top_hit, carve_hit, detail_hit,
                             base_mat);
-                const uint128_t key = voxel_key(cx, cy, cz, lx, ly, lz);
-                if (base_hit) {
-                    lnh_ins_async(S_BASE, key, base_mat);
-                    ++counts[0];
-                }
-                if (top_hit) {
-                    lnh_ins_async(S_TOP, key, MAT_GRASS);
-                    ++counts[1];
-                }
-                if (carve_hit) {
-                    lnh_ins_async(S_CARVE, key, 1);
-                    ++counts[2];
-                }
-                if (detail_hit) {
-                    lnh_ins_async(S_DETAIL, key, MAT_MOSS);
-                    ++counts[3];
-                }
+                emit_voxel_layers(cx, cy, cz, lx, ly, lz,
+                                  base_hit, base_mat, top_hit,
+                                  carve_hit, detail_hit, counts);
             }
         }
     }
@@ -1149,23 +1135,9 @@ static uint32_t emit_caverns_chunk(int64_t cx, int64_t cy, int64_t cz,
                 eval_caverns(wx, wy, wz, ground_h[lx * 16 + lz], cc,
                              base_hit, top_hit, carve_hit, detail_hit,
                              base_mat);
-                const uint128_t key = voxel_key(cx, cy, cz, lx, ly, lz);
-                if (base_hit) {
-                    lnh_ins_async(S_BASE, key, base_mat);
-                    ++counts[0];
-                }
-                if (top_hit) {
-                    lnh_ins_async(S_TOP, key, MAT_GRASS);
-                    ++counts[1];
-                }
-                if (carve_hit) {
-                    lnh_ins_async(S_CARVE, key, 1);
-                    ++counts[2];
-                }
-                if (detail_hit) {
-                    lnh_ins_async(S_DETAIL, key, MAT_MOSS);
-                    ++counts[3];
-                }
+                emit_voxel_layers(cx, cy, cz, lx, ly, lz,
+                                  base_hit, base_mat, top_hit,
+                                  carve_hit, detail_hit, counts);
             }
         }
     }
@@ -1215,23 +1187,9 @@ static uint32_t emit_crystals_chunk(int64_t cx, int64_t cy, int64_t cz,
                 eval_crystals(wx, wy, wz, ground_h[lx * 16 + lz], cc,
                               base_hit, top_hit, carve_hit, detail_hit,
                               base_mat);
-                const uint128_t key = voxel_key(cx, cy, cz, lx, ly, lz);
-                if (base_hit) {
-                    lnh_ins_async(S_BASE, key, base_mat);
-                    ++counts[0];
-                }
-                if (top_hit) {
-                    lnh_ins_async(S_TOP, key, MAT_GRASS);
-                    ++counts[1];
-                }
-                if (carve_hit) {
-                    lnh_ins_async(S_CARVE, key, 1);
-                    ++counts[2];
-                }
-                if (detail_hit) {
-                    lnh_ins_async(S_DETAIL, key, MAT_MOSS);
-                    ++counts[3];
-                }
+                emit_voxel_layers(cx, cy, cz, lx, ly, lz,
+                                  base_hit, base_mat, top_hit,
+                                  carve_hit, detail_hit, counts);
             }
         }
     }
@@ -1279,23 +1237,9 @@ static uint32_t emit_garden_chunk(int64_t cx, int64_t cy, int64_t cz,
                 uint8_t base_mat = MAT_STONE;
                 eval_garden(wx, wy, wz, ground_h[lx * 16 + lz], gc,
                             base_hit, top_hit, carve_hit, detail_hit, base_mat);
-                const uint128_t key = voxel_key(cx, cy, cz, lx, ly, lz);
-                if (base_hit) {
-                    lnh_ins_async(S_BASE, key, base_mat);
-                    ++counts[0];
-                }
-                if (top_hit) {
-                    lnh_ins_async(S_TOP, key, MAT_GRASS);
-                    ++counts[1];
-                }
-                if (carve_hit) {
-                    lnh_ins_async(S_CARVE, key, 1);
-                    ++counts[2];
-                }
-                if (detail_hit) {
-                    lnh_ins_async(S_DETAIL, key, MAT_MOSS);
-                    ++counts[3];
-                }
+                emit_voxel_layers(cx, cy, cz, lx, ly, lz,
+                                  base_hit, base_mat, top_hit,
+                                  carve_hit, detail_hit, counts);
             }
         }
     }

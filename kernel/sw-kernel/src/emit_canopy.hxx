@@ -8,7 +8,7 @@ namespace layers {
 
 // Materialise the deterministic canopy overlay into the DETAIL layer.
 static uint32_t emit_canopy_chunk(int64_t cx, int64_t cy, int64_t cz, uint64_t seed) {
-    static uint64_t mask[canopy::MASK_WORDS];
+    uint64_t mask[canopy::MASK_WORDS];
     canopy::compute_chunk(cx, cy, cz, seed, mask);
     uint32_t count = 0;
     for (int lx = 0; lx < 16; ++lx) {

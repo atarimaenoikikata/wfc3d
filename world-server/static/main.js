@@ -34,6 +34,21 @@
   const gotoCancelBtn = $('goto-cancel');
   const gotoStatus = $('goto-status');
 
+  const CSG_PRESET_LABELS = {
+    primitives: {
+      garden: 'garden — rooted blobs + floating rocks',
+      spires: 'spires — tall towers, stone ring + debris',
+      caverns: 'caverns — deep strata, tunnels, pillars + debris',
+      crystals: 'crystals — chalk crystal clusters + debris',
+    },
+    pruned: {
+      lattice: 'lattice — carved space-frame + severed nodes',
+      roots: 'roots — rooted tendrils + severed bulbs',
+      coral: 'coral — branching chalk coral + cut heads',
+      ruins: 'ruins — eroded wall panels, columns + beams',
+    },
+  };
+
   let viewer = null;
   let toastTimer = 0;
   let currentWorld = null;
@@ -102,7 +117,8 @@
       const radius = Number(world.view_radius);
       worldSub.textContent = (usesWfc
         ? 'seed ' + world.seed
-        : 'csg ' + (world.csg_preset || 'garden') + ' · seed ' + world.seed) +
+        : 'csg ' + (world.csg_preset || WFCApp.defaultCsgPreset(mode)) +
+          ' · seed ' + world.seed) +
         ' · view radius ' +
         (Number.isFinite(radius) ? radius : world.view_radius) +
         ' · chunk ' + world.chunk_size + '³ voxels' +
@@ -240,12 +256,31 @@
   function setVal(id, v) {
     if (v !== undefined && v !== null) $(id).value = String(v);
   }
+  function fillCsgPresets(mode, selected) {
+    const sel = $('admin-csg-preset');
+    if (!sel) return;
+    const names = WFCApp.csgPresetsForMode(mode);
+    const labels = CSG_PRESET_LABELS[mode] || {};
+    sel.innerHTML = '';
+    for (const name of names) {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = labels[name] || name;
+      sel.appendChild(opt);
+    }
+    if (names.length) {
+      const want = names.includes(selected) ? selected
+        : WFCApp.defaultCsgPreset(mode);
+      sel.value = want;
+    }
+  }
   function populateGenForm(world) {
     if (!world) return;
     setVal('admin-preset', world.preset);
     setVal('admin-field', world.field);
-    setVal('admin-mode', world.mode || 'wfc');
-    setVal('admin-csg-preset', world.csg_preset || 'garden');
+    const mode = world.mode || 'wfc';
+    setVal('admin-mode', mode);
+    fillCsgPresets(mode, world.csg_preset);
     setVal('admin-seed', world.seed);
     setVal('admin-solidity', world.solidity);
     setVal('admin-attempts', world.attempts);
@@ -255,6 +290,7 @@
     const mode = $('admin-mode').value;
     const showWfc = WFCApp.modeUsesWfc(mode);
     const showCsg = WFCApp.modeUsesCsgPreset(mode);
+    if (showCsg) fillCsgPresets(mode, $('admin-csg-preset').value);
     for (const el of genForm.querySelectorAll('[data-wfc-only]')) {
       el.classList.toggle('hidden', !showWfc);
       if ('disabled' in el) el.disabled = !showWfc;
@@ -267,7 +303,9 @@
     if (note) {
       note.textContent = showWfc
         ? 'CSG preset applies only to primitives/pruned. WFC modes generate geometry from WFC + canopy.'
-        : 'primitives/pruned use the CSG preset above and the seed (garden is seeded); field, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.';
+        : (mode === 'pruned'
+          ? 'pruned uses its own CSG presets (lattice/roots/coral/ruins), seed, erosion and LNH BFS pruning; field, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.'
+          : 'primitives uses its own CSG presets (garden/spires/caverns/crystals) and the seed; field, solidity and attempts are WFC-only and are not sent. Preset still selects the palette and atmosphere.');
     }
   }
   function gotoModalOpen() {

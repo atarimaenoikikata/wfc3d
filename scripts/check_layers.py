@@ -12,8 +12,8 @@ sys.path.insert(0, str(ROOT))
 from wfc3d.gpc import Kernel
 from wfc3d.tileset import get as get_tileset
 from wfc3d.layers import (
-    CSG_PRESETS, LayeredWorld, S_BASE, S_TOP, S_CARVE, S_DETAIL, S_FINAL,
-    reference_reachable, reference_reachable_chunk,
+    CSG_PRESETS, PRUNED_PRESETS, LayeredWorld, S_BASE, S_TOP, S_CARVE,
+    S_DETAIL, S_FINAL, reference_reachable, reference_reachable_chunk,
 )
 from wfc3d.world import chunks_around
 
@@ -299,50 +299,147 @@ def main() -> int:
         if not ext_ok:
             fails += 1
 
-        # 8. Primitives + LNH BFS mode: seeded floating debris is removed while
-        #    grounded structures survive (matches the NumPy reference).  Debris
-        #    is hash-placed per 48x48 macro-cell, so find a chunk per preset
-        #    that actually contains detached interior debris.
-        debris_chunks = {name: find_debris_chunk(k, ts, seed, name)
-                         for name in SEEDED_PRESETS}
-        print(f"debris chunks: {debris_chunks}", flush=True)
-        pruning_ok = True
-        for name in SEEDED_PRESETS:
-            c = debris_chunks[name]
-            region = [(0, 0, 0), c]
-            raw_p = LayeredWorld(k, ts, seed=seed, mode="primitives",
-                                 csg_preset=name)
-            raw_p.generate_region(region)
-            raw_chunks = {x: raw_p.voxels(x).copy() for x in region}
+        # 8. Pruned mode: its own seeded candidate-scaffold presets are
+        #    carved/eroded and then LNH BFS pruning deletes severed islands.
+        #    Cover determinism, seed variation, order/chunk independence,
+        #    streaming, cross-face seams, reference match, a meaningful pruned
+        #    fraction, distinct shapes, vertical coverage and the empty-DETAIL
+        #    CSG quirk chunk.
+        mode_val_ok = True
+        try:
+            LayeredWorld(k, ts, mode="pruned", csg_preset="garden")
+            mode_val_ok = False
+        except ValueError:
+            pass
+        try:
+            LayeredWorld(k, ts, mode="primitives", csg_preset="lattice")
+            mode_val_ok = False
+        except ValueError:
+            pass
+        if LayeredWorld(k, ts, mode="pruned").csg_preset != PRUNED_PRESETS[0]:
+            mode_val_ok = False
+        if LayeredWorld(k, ts, mode="primitives").csg_preset != CSG_PRESETS[0]:
+            mode_val_ok = False
+        print(f"mode-dependent csg_preset validation: ok={mode_val_ok}",
+              flush=True)
+        if not mode_val_ok:
+            fails += 1
+
+        pruned_region = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 2, 0)]
+        pruned_shapes = {}
+        pruned_ok = True
+        for name in PRUNED_PRESETS:
+            raw_p = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                                 csg_preset=name, prune=False)
+            raw_p.generate_region(pruned_region)
+            raw_chunks = {x: raw_p.voxels(x).copy() for x in pruned_region}
+
+            # CSG quirk chunk: high chunk with no ground and empty DETAIL.
+            qc = (0, 2, 0)
+            base_q = raw_p.layer_voxels(S_BASE, qc).copy()
+            top_q = raw_p.layer_voxels(S_TOP, qc).copy()
+            carve_q = raw_p.layer_voxels(S_CARVE, qc).copy()
+            detail_q = raw_p.layer_voxels(S_DETAIL, qc).copy()
+            exp_q = np.where(top_q != 0, top_q, base_q)
+            exp_q = np.where(carve_q != 0, 0, exp_q)
+            exp_q = np.where(exp_q != 0, exp_q, detail_q)
+            quirk_ok = (np.array_equal(raw_chunks[qc], exp_q)
+                        and not detail_q.any()
+                        and bool(raw_chunks[qc].any()))
+
             pr_p = LayeredWorld(k, ts, seed=seed, mode="pruned",
                                 csg_preset=name)
-            pr_p.generate_region(region)
-            pr_chunks = {x: pr_p.voxels(x).copy() for x in region}
+            pr_p.generate_region(pruned_region)
+            pr_chunks = {x: pr_p.voxels(x).copy() for x in pruned_region}
             ref_pr = reference_reachable(raw_chunks, seed_y=2, boundary=True)
             match = all(
                 np.array_equal(pr_chunks[x],
                                np.where(ref_pr[x], raw_chunks[x], 0))
-                for x in region)
+                for x in pruned_region)
             raw_total = sum(int((v != 0).sum()) for v in raw_chunks.values())
             kept_total = sum(int((v != 0).sum()) for v in pr_chunks.values())
             pruned_total = raw_total - kept_total
-            debris_raw = int((raw_chunks[c] != 0).sum())
-            debris_kept = int((pr_chunks[c] != 0).sum())
-            ok = (match and pruned_total > 0 and kept_total > 0
-                  and debris_kept < debris_raw)
+            frac = pruned_total / max(raw_total, 1)
+
+            # Determinism / order independence / chunk independence / streaming.
+            raw_rev = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                                   csg_preset=name, prune=False)
+            raw_rev.generate_region(list(reversed(pruned_region)))
+            order_ok = all(
+                np.array_equal(raw_chunks[x], raw_rev.voxels(x))
+                for x in pruned_region)
+            repro_ok = np.array_equal(raw_chunks[(0, 0, 0)],
+                                      raw_rev.voxels((0, 0, 0)))
+            raw_single = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                                      csg_preset=name, prune=False)
+            raw_single.generate_chunk(qc)
+            chunk_indep = np.array_equal(raw_chunks[qc],
+                                         raw_single.voxels(qc))
+            pr_single = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                                     csg_preset=name)
+            pr_single.generate_chunk(qc)
+            stream_ok = np.array_equal(pr_chunks[qc], pr_single.voxels(qc))
+            diff_p = LayeredWorld(k, ts, seed=(seed + 1) & 0xFFFFFFFFFFFFFFFF,
+                                  mode="pruned", csg_preset=name, prune=False)
+            diff_p.generate_region([(0, 0, 0)])
+            diff_ok = not np.array_equal(raw_chunks[(0, 0, 0)],
+                                         diff_p.voxels((0, 0, 0)))
+
+            # Cross-face seam pair with actual contacts; solo chunks must match
+            # the pair-generated chunks (pure function of world coords).
+            seam_pair = None
+            contacts = 0
+            for a, b in (((0, 0, 0), (1, 0, 0)),
+                         ((0, 0, 0), (0, 1, 0)),
+                         ((0, 1, 0), (0, 2, 0))):
+                va = raw_chunks[a]
+                vb = raw_chunks[b]
+                if a[0] + 1 == b[0]:
+                    c = int(((va[15] != 0) & (vb[0] != 0)).sum())
+                elif a[1] + 1 == b[1]:
+                    c = int(((va[:, 15, :] != 0) & (vb[:, 0, :] != 0)).sum())
+                else:
+                    c = int(((va[:, :, 15] != 0) & (vb[:, :, 0] != 0)).sum())
+                if c > 0:
+                    seam_pair, contacts = (a, b), c
+                    break
+            seam_indep = False
+            if seam_pair is not None:
+                a, b = seam_pair
+                sa = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                                  csg_preset=name, prune=False)
+                sa.generate_chunk(a)
+                solo_a = sa.voxels(a).copy()
+                sb = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                                  csg_preset=name, prune=False)
+                sb.generate_chunk(b)
+                solo_b = sb.voxels(b).copy()
+                seam_indep = (np.array_equal(raw_chunks[a], solo_a)
+                              and np.array_equal(raw_chunks[b], solo_b))
+
+            pruned_shapes[name] = pr_chunks[(0, 0, 0)].tobytes()
+            vertical_ok = bool(raw_chunks[(0, 2, 0)].any())
+            ok = (match and quirk_ok and order_ok and repro_ok
+                  and chunk_indep and stream_ok and diff_ok and seam_indep
+                  and vertical_ok and contacts > 0 and kept_total > 0
+                  and pruned_total > 0 and frac >= 0.12)
             if not ok:
-                pruning_ok = False
-            print(f"primitives + LNH BFS pruning {name}: match={ok} "
+                pruned_ok = False
+            print(f"pruned {name}: ok={ok} match={match} quirk={quirk_ok} "
                   f"raw={raw_total} kept={kept_total} pruned={pruned_total} "
-                  f"debris_chunk={c} debris={debris_raw}->{debris_kept}",
-                  flush=True)
-        if not pruning_ok:
+                  f"frac={frac:.3f} seam={seam_pair}:{contacts} "
+                  f"indep={seam_indep} order={order_ok} chunk={chunk_indep} "
+                  f"stream={stream_ok} repro={repro_ok} seed={diff_ok} "
+                  f"vertical={vertical_ok}", flush=True)
+        pruned_distinct = len(set(pruned_shapes.values())) == len(PRUNED_PRESETS)
+        print(f"pruned presets {PRUNED_PRESETS}: distinct={pruned_distinct}",
+              flush=True)
+        if not (pruned_ok and pruned_distinct):
             fails += 1
 
-        # 8b. Seeded CSG presets: same seed reproduces bit-identically, a
-        #     different seed changes the chunk, independently generated
-        #     adjacent chunks seam together (a feature crosses the face), and
-        #     chunks are independent of region/order/streaming.
+        # 8b. Seeded primitive CSG presets: same seed reproduces
+        #     bit-identically, a different seed changes the chunk, adjacent
+        #     chunks seam together, and chunks are region/order independent.
         seeded_ok = True
         for name in SEEDED_PRESETS:
             pair, lw_ab, contacts = find_seam_pair(k, ts, seed, name)
@@ -355,8 +452,8 @@ def main() -> int:
             seam_reg = {a: lw_ab.voxels(a).copy(),
                         b: lw_ab.voxels(b).copy()}
 
-            def gen(coords, s=seed):
-                lw = gen_primitives(k, ts, s, name, coords)
+            def gen(coords, s=seed, n=name):
+                lw = gen_primitives(k, ts, s, n, coords)
                 return {c: lw.voxels(c).copy() for c in coords}
 
             rev_ab = gen([b, a])
@@ -382,32 +479,30 @@ def main() -> int:
         if not seeded_ok:
             fails += 1
 
-        # 9. CSG geometry presets: distinct shapes, non-empty chunks, pruning
-        #    still matches the NumPy reference, and tall/deep presets populate
-        #    chunks far from y=0 (not just a single slab height).
+        # 9. Primitive CSG geometry presets: distinct shapes, non-empty chunks,
+        #    CSG reference match, and tall/deep presets populate chunks far
+        #    from y=0 (not just a single slab height).
         shapes = {}
         presets_ok = True
         for name in CSG_PRESETS:
             lw = LayeredWorld(k, ts, seed=seed, mode="primitives",
                               csg_preset=name)
-            lw.generate_region([(0, 0, 0)])
+            lw.generate_region([(0, 0, 0), (0, 1, 0)])
             v0 = lw.voxels((0, 0, 0)).copy()
             shapes[name] = v0.tobytes()
-
-            raw_p = LayeredWorld(k, ts, seed=seed, mode="primitives",
-                                 csg_preset=name)
-            raw_p.generate_region([(0, 1, 0)])
-            rv = raw_p.voxels((0, 1, 0)).copy()
-            pr_p = LayeredWorld(k, ts, seed=seed, mode="pruned",
-                                csg_preset=name)
-            pr_p.generate_region([(0, 1, 0)])
-            pv = pr_p.voxels((0, 1, 0)).copy()
-            ref = reference_reachable({(0, 1, 0): rv}, seed_y=2,
-                                      boundary=True)[(0, 1, 0)]
-            if not (np.array_equal(pv, np.where(ref, rv, 0))
-                    and int((v0 != 0).sum()) > 0):
+            qc = (0, 1, 0)
+            base_q = lw.layer_voxels(S_BASE, qc).copy()
+            top_q = lw.layer_voxels(S_TOP, qc).copy()
+            carve_q = lw.layer_voxels(S_CARVE, qc).copy()
+            detail_q = lw.layer_voxels(S_DETAIL, qc).copy()
+            exp_q = np.where(top_q != 0, top_q, base_q)
+            exp_q = np.where(carve_q != 0, 0, exp_q)
+            exp_q = np.where(exp_q != 0, exp_q, detail_q)
+            if not (np.array_equal(lw.voxels(qc), exp_q) and bool(v0.any())):
                 presets_ok = False
         distinct_ok = len(set(shapes.values())) == len(CSG_PRESETS)
+        cross_distinct = not (set(pruned_shapes.values()) & set(shapes.values()))
+
         def cell_band_chunks(first, cy, cells=2):
             out = [first]
             for cell_x in range(cells):
@@ -438,9 +533,11 @@ def main() -> int:
             vertical_hits[name] = hit
             if hit is None:
                 vertical_ok = False
-        presets_all_ok = presets_ok and distinct_ok and vertical_ok
+        presets_all_ok = (presets_ok and distinct_ok and vertical_ok
+                          and cross_distinct)
         print(f"CSG presets {CSG_PRESETS}: distinct={distinct_ok} "
-              f"reference_pruning={presets_ok} vertical={vertical_ok} "
+              f"csg_reference={presets_ok} vertical={vertical_ok} "
+              f"pruned_distinct_from_primitives={cross_distinct} "
               f"vertical_chunks={vertical_hits}", flush=True)
         if not presets_all_ok:
             fails += 1
@@ -449,6 +546,9 @@ def main() -> int:
         #     DETAIL layer used to lose most records on real hardware (self-AND
         #     copy into a lower structure index).  CSG output must match the
         #     set algebra over the raw layers on these chunks too.
+        debris_chunks = {name: find_debris_chunk(k, ts, seed, name)
+                         for name in SEEDED_PRESETS}
+        print(f"debris chunks: {debris_chunks}", flush=True)
         quirk_ok = True
         for name in SEEDED_PRESETS:
             c = debris_chunks[name]

@@ -55,7 +55,7 @@ static uint32_t n_buckets = 1;
 static uint64_t full_mask = 0;
 
 // --- working state -------------------------------------------------------
-static uint64_t dom[NC];       // domains of the chunk being solved
+static uint64_t *dom = nullptr;  // domains of the chunk being solved (stack buffer)
 static uint8_t  pcache[NC];    // cached popcount of dom[] (MRV needs it often)
 static uint64_t dirty[NW];     // cells to propagate in this wave
 static uint64_t next_dirty[NW];

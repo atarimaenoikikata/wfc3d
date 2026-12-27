@@ -342,6 +342,23 @@ class Kernel:
         status, b, t, c, d = (int(v) for v in self._recv_words(5))
         return status, b, t, c, d
 
+    def layer_emit_pruned(self, cx: int, cy: int, cz: int,
+                          seed: int = 0, preset: int = 0
+                          ) -> tuple[int, int, int, int, int]:
+        """Emit pruned-mode candidate geometry into layers 2..5.
+
+        ``preset`` selects the pruned geometry preset (0=lattice, 1=roots,
+        2=coral, 3=ruins).  The caller then composes and runs LNH BFS pruning
+        on FINAL.  Returns (status, base, top, carve, detail) record counts.
+        """
+        self._require_modules("primitives", "layers")
+        self._start("layer_emit_pruned")
+        self._send_words([MAGIC, cx, cy, cz,
+                          int(seed) & 0xFFFFFFFFFFFFFFFF, int(preset)])
+        self._finish()
+        status, b, t, c, d = (int(v) for v in self._recv_words(5))
+        return status, b, t, c, d
+
     def layer_load(self, struct: int, cx: int, cy: int, cz: int,
                    vox: np.ndarray) -> tuple[int, int]:
         """Upload a host-provided (16,16,16) material array into one layer."""

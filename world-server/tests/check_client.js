@@ -166,6 +166,20 @@ check('modeUsesWfc identifies WFC-backed generation modes', () => {
   assert.strictEqual(App.modeUsesCsgPreset('pruned'), true);
 });
 
+check('CSG preset options depend on mode', () => {
+  assert.deepStrictEqual(App.csgPresetsForMode('primitives'),
+    ['garden', 'spires', 'caverns', 'crystals']);
+  assert.deepStrictEqual(App.csgPresetsForMode('pruned'),
+    ['lattice', 'roots', 'coral', 'ruins']);
+  assert.deepStrictEqual(App.csgPresetsForMode('wfc'), []);
+  assert.deepStrictEqual(App.csgPresetsForMode('hybrid'), []);
+  assert.strictEqual(App.defaultCsgPreset('primitives'), 'garden');
+  assert.strictEqual(App.defaultCsgPreset('pruned'), 'lattice');
+  const list = App.csgPresetsForMode('pruned');
+  list.push('extra');
+  assert.strictEqual(App.csgPresetsForMode('pruned').length, 4);
+});
+
 check('location format includes position and rotation and parses back', () => {
   const text = App.formatLocation({
     eye: [8.123, 26, 8], forward: [0, 0, 2],

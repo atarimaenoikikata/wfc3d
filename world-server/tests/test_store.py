@@ -92,6 +92,13 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Config(password="same", admin_password="same")
         cfg = Config(password="user", admin_password="admin")
+        self.assertEqual(cfg.csg_preset, "garden")
+        self.assertEqual(Config(password="user", mode="pruned").csg_preset,
+                         "lattice")
+        with self.assertRaises(ValueError):
+            Config(password="user", mode="pruned", csg_preset="garden")
+        with self.assertRaises(ValueError):
+            Config(password="user", mode="primitives", csg_preset="lattice")
         new = apply_patch(cfg, {"seed": 5, "preset": "islands", "view_radius": 1.5})
         self.assertEqual((new.seed, new.preset, new.view_radius), (5, "islands", 1.5))
         self.assertEqual((new.password, new.admin_password), ("user", "admin"))
@@ -113,9 +120,11 @@ class StoreTests(unittest.TestCase):
                          CSG_GEOMETRY_VERSION)
         pruned = apply_patch(cfg, {"mode": "pruned"})
         self.assertEqual(pruned.mode, "pruned")
+        self.assertEqual(pruned.csg_preset, "lattice")
         self.assertEqual(pruned.world_identity()["mode"], "pruned")
         self.assertEqual(pruned.world_identity()["csg_version"],
                          CSG_GEOMETRY_VERSION)
+        self.assertNotIn("csg_preset", pruned.world_identity())
         spires = apply_patch(cfg, {"mode": "primitives", "csg_preset": "spires"})
         self.assertEqual(spires.csg_preset, "spires")
         self.assertEqual(spires.world_identity()["csg_preset"], "spires")
@@ -123,6 +132,18 @@ class StoreTests(unittest.TestCase):
         # identities carry the geometry version.
         self.assertEqual(spires.world_identity()["csg_version"],
                          CSG_GEOMETRY_VERSION)
+        roots = apply_patch(cfg, {"mode": "pruned", "csg_preset": "roots"})
+        self.assertEqual(roots.csg_preset, "roots")
+        self.assertEqual(roots.world_identity()["csg_preset"], "roots")
+        self.assertEqual(roots.world_identity()["csg_version"],
+                         CSG_GEOMETRY_VERSION)
+        # Mode-specific preset validation: primitives/pruned lists are disjoint.
+        for bad in ({"mode": "pruned", "csg_preset": "garden"},
+                    {"mode": "primitives", "csg_preset": "lattice"},
+                    {"mode": "pruned", "csg_preset": "spires"},
+                    {"mode": "primitives", "csg_preset": "roots"}):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                apply_patch(cfg, bad)
         default_layer = apply_patch(cfg, {"mode": "primitives"})
         self.assertEqual(default_layer.csg_preset, "garden")
         self.assertNotIn("csg_preset", default_layer.world_identity())
@@ -208,9 +229,16 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(resolved["preset"], "arches")
             with self.assertRaises(ValueError):
                 resolve_world_settings({**empty_cli, "preset": "caves"}, meta)
-            # Without a DB, built-in defaults + flags are used.
+            # Without a DB, built-in defaults + flags are used; the CSG
+            # preset default follows the selected mode.
             fresh = resolve_world_settings(empty_cli, None)
             self.assertEqual((fresh["preset"], fresh["field"]), ("caves", "caverns"))
+            self.assertEqual(fresh["csg_preset"], "garden")
+            fresh_pruned = resolve_world_settings({**empty_cli, "mode": "pruned"}, None)
+            self.assertEqual(fresh_pruned["csg_preset"], "lattice")
+            fresh_pruned_explicit = resolve_world_settings(
+                {**empty_cli, "mode": "pruned", "csg_preset": "coral"}, None)
+            self.assertEqual(fresh_pruned_explicit["csg_preset"], "coral")
             # Legacy DBs (identity only, no settings meta) still resolve.
             legacy = ChunkStore(path.with_name("legacy.sqlite3"),
                                 {"preset": "spires", "field": "spires", "seed": 3,

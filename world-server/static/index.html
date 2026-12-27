@@ -126,7 +126,7 @@
           <option value="wfc">wfc — standard WFC + canopy</option>
           <option value="hybrid">hybrid — WFC + canopy via LNH CSG</option>
           <option value="primitives">primitives — LNH only (no WFC)</option>
-          <option value="pruned">pruned — primitives + LNH BFS debris pruning</option>
+          <option value="pruned">pruned — carved candidate scaffold + LNH BFS pruning</option>
         </select>
         <label for="admin-csg-preset" data-csg-only>CSG preset</label>
         <select id="admin-csg-preset" data-csg-only>
@@ -142,10 +142,10 @@
         <label for="admin-attempts" data-wfc-only>Attempts</label>
         <input id="admin-attempts" type="number" step="1" min="1" max="32" required data-wfc-only>
       </div>
-      <p id="gen-mode-note" class="muted">primitives/pruned use the CSG preset
-        above and the seed (garden is seeded); field, solidity and attempts are
-        WFC-only and are not sent. Preset still selects the palette and
-        atmosphere.</p>
+      <p id="gen-mode-note" class="muted">primitives and pruned each have their
+        own CSG preset list (the options update with the mode) and use the seed;
+        field, solidity and attempts are WFC-only and are not sent. Preset still
+        selects the palette and atmosphere.</p>
       <div class="modal-actions">
         <button id="gen-apply" type="submit">Apply &amp; Reset</button>
         <button id="gen-cancel" type="button" class="secondary">Cancel</button>

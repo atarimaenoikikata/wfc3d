@@ -104,10 +104,14 @@ LNH — это главный «движок» проекта: разрежен�
   и парящие обломки; есть также `spires`, `caverns`, `crystals`), а всё
   остальное — хранение, композиция и извлечение — делает LNH (демонстрация
   «только LNH»);
-* `pruned` — то же, что `primitives`, плюс LNH BFS достижимости: обход
-  разреженных ключей `FINAL` от земли/опор (и, при поточном режиме, от границ
-  чанка) с очередью-фронтиром в `SCRATCH`; недостижимые парящие обломки
-  удаляются. Есть NumPy-эталон `reference_reachable`;
+* `pruned` — собственный набор пресетов плотных затравленных каркасов
+  (`lattice`, `roots`, `coral`, `ruins`, отдельно от CSG-пресетов
+  `primitives`), которые вырезаются/эродируются (туннели, пустоты, «рвы» вокруг
+  узлов) и затем чистятся LNH BFS достижимости: обход разреженных ключей
+  `FINAL` от земли/опор (и, при поточном режиме, от границ чанка) с очередью-
+  фронтиром в `SCRATCH`; отрезанные недостижимые части удаляются, а связанные с
+  землёй/границами арки, мосты, колонны и отростки остаются. Есть NumPy-эталон
+  `reference_reachable`;
 * `external` — слои загружает хост (`layer_load`), ядро только хранит,
   компонует, при необходимости чистит BFS и извлекает.
 
@@ -180,21 +184,22 @@ WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
 WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   python3 world-server/server.py --allow-insecure --preset grove --field canopy \
   --mode primitives
-# то же + LNH BFS-чистка парящих обломков
+# собственный пресет pruned + эрозия + LNH BFS-чистка отрезанных частей
 WFC_SERVER_PASSWORD=secret WFC_ADMIN_PASSWORD=admin-secret \
   python3 world-server/server.py --allow-insecure --preset grove --field canopy \
-  --mode pruned
+  --mode pruned --csg-preset lattice
 ```
 
 В браузере режим выбирается флагом `--mode` (`primitives`, `pruned`, `hybrid`,
 `wfc`) или переключателем **Mode** в админ-панели (смена режима сбрасывает
-мир). `primitives` — абляция без WFC/canopy, где всё делает LNH, `pruned`
-добавляет к ней LNH BFS и удаляет парящие обломки, `hybrid` собирает WFC +
-canopy слоями LNH и аппаратным CSG, а `wfc` — базовый WFC-режим по умолчанию.
-Для `primitives`/`pruned` есть отдельный **CSG preset**
-(`--csg-preset garden|spires|caverns|crystals`), независимый от WFC-пресета; в
-панели статистики видны режим, число записей слоёв, такты CSG и BFS, число
-удалённых вокселей.
+мир). `primitives` — абляция без WFC/canopy, где всё делает LNH, `pruned` —
+отдельный генератор: плотный каркас/сеть из пресетов `lattice`, `roots`,
+`coral`, `ruins`, вырезание/эрозия и LNH BFS, удаляющий отрезанные части;
+`hybrid` собирает WFC + canopy слоями LNH и аппаратным CSG, а `wfc` — базовый
+WFC-режим по умолчанию. У `primitives` и `pruned` **разные наборы CSG-пресетов**
+(независимые от WFC-пресета): `garden|spires|caverns|crystals` для `primitives`
+и `lattice|roots|coral|ruins` для `pruned`; в панели статистики видны режим,
+число записей слоёв, такты CSG и BFS, число удалённых вокселей.
 
 ## Модули ядра и профили
 
@@ -240,15 +245,16 @@ k.close()
 | шагов распространения на чанк | ~24 тыс. |
 | LNH: вставка / поиск | ~300 / ~93 такта |
 | тактовая частота ядра (по TSC) | ~145 МГц |
-| RAM ядра | full ~47 КБ, wfc ~29 КБ, primitives ~13 КБ из 64 КБ |
+| RAM ядра | full ~54 КБ, wfc ~25 КБ, primitives ~26 КБ, pruned ~28 КБ из 64 КБ |
 
 ## Бенчмарк генераторов: GPC против gpc-emu
 
 `scripts/bench_generators.py` измеряет `world_server.generator.GpcGenerator`
 напрямую, без HTTP-сервера, SQLite и записей чанков на диск (только
-необязательный один JSON через `--out`). По умолчанию берутся 8 именованных
+необязательный один JSON через `--out`). По умолчанию берутся 11 именованных
 конфигураций: `wfc-caves`, `wfc-grove-canopy`, `hybrid-grove`,
-`primitives-{garden,spires,caverns,crystals}` и `pruned-garden`. Время —
+`primitives-{garden,spires,caverns,crystals}` и
+`pruned-{lattice,roots,coral,ruins}`. Время —
 только вызов `generator.generate()` (в слоёвых режимах включает извлечение
 payload из LNH); загрузка ядра и тайлсета считается отдельно.
 
@@ -303,7 +309,8 @@ NumPy-эталоном бит в бит, включая переходы чер�
 ### Совпадение генерации на GPC и gpc-emu
 
 `scripts/check_emu_parity.py` прогоняет детерминированный набор чанков в
-LNH-режимах (`primitives` и `pruned` по всем CSG-пресетам, плюс `hybrid`) и
+LNH-режимах (`primitives` по всем его пресетам, `pruned` по всем его пресетам,
+плюс `hybrid`) и
 сохраняет SHA-256 4096-байтового payload-а каждого чанка и сырых слоёв LNH
 (`BASE`/`TOP`/`CARVE`/`DETAIL`/`FINAL`). Снимки с реального GPC и из `gpc-emu`
 сравниваются побитово; любое расхождение payload-а или слоёв — ошибка.

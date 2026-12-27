@@ -63,9 +63,21 @@ DEFAULT_CONFIGS = {
         "preset": "grove", "field": "canopy", "mode": "primitives",
         "csg_preset": "crystals",
     },
-    "pruned-garden": {
+    "pruned-lattice": {
         "preset": "grove", "field": "canopy", "mode": "pruned",
-        "csg_preset": "garden",
+        "csg_preset": "lattice",
+    },
+    "pruned-roots": {
+        "preset": "grove", "field": "canopy", "mode": "pruned",
+        "csg_preset": "roots",
+    },
+    "pruned-coral": {
+        "preset": "grove", "field": "canopy", "mode": "pruned",
+        "csg_preset": "coral",
+    },
+    "pruned-ruins": {
+        "preset": "grove", "field": "canopy", "mode": "pruned",
+        "csg_preset": "ruins",
     },
 }
 

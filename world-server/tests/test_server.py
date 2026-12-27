@@ -839,6 +839,15 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                         self.assertIn('id="admin-mode"', text)
                         self.assertIn('value="primitives"', text)
                         self.assertIn('value="pruned"', text)
+                        self.assertIn("own CSG preset list", text)
+                    async with s.get(http + "/static/main.js") as r:
+                        js = await r.text()
+                        self.assertIn("CSG_PRESET_LABELS", js)
+                        for name in ("lattice", "roots", "coral", "ruins"):
+                            self.assertIn(name, js)
+                    async with s.get(http + "/static/app.js") as r:
+                        app_js = await r.text()
+                        self.assertIn("csgPresetsForMode", app_js)
                 admin = await connect(ws_url, "admin")
                 seen = await admin.wait_for(
                     lambda it: it[0] == "json" and it[1].get("type") == "welcome")
@@ -886,7 +895,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(service.store.get_payload((0, 0, 0)),
                                  chunks[0][1])
 
-                # Switch to pruned (primitives + LNH BFS debris pruning).
+                # Switch to pruned (own carved candidate presets + LNH BFS
+                # pruning).  Omitting csg_preset picks the pruned default.
                 await admin.send({"type": "admin", "action": "set_settings",
                                   "settings": {"mode": "pruned"}})
                 seen = await admin.wait_for(
@@ -895,7 +905,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 seen = await admin.wait_for(
                     lambda it: it[0] == "json" and it[1].get("type") == "welcome")
                 self.assertEqual(seen[-1][1]["world"]["mode"], "pruned")
+                self.assertEqual(seen[-1][1]["world"]["csg_preset"], "lattice")
                 self.assertEqual(gen.reconfigures[-1]["mode"], "pruned")
+                self.assertEqual(gen.reconfigures[-1]["csg_preset"], "lattice")
                 self.assertEqual(service.store.stats()["chunks"], 0)
                 self.assertEqual(service.lnh_stats()["mode"], "pruned")
                 await admin.send({"type": "camera", "chunk": [0, 0, 0]})
@@ -907,17 +919,30 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(st["prune_cycles"], 99)
                 self.assertEqual(st["pruned"], 7)
 
-                # Changing the CSG preset resets the layer-mode world too.
+                # A primitives preset name is rejected in pruned mode without
+                # touching the current world.
+                before_reconfig = len(gen.reconfigures)
                 await admin.send({"type": "admin", "action": "set_settings",
                                   "settings": {"mode": "pruned",
                                                "csg_preset": "spires"}})
                 seen = await admin.wait_for(
                     lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
+                self.assertFalse(seen[-1][1]["ok"])
+                self.assertIn("csg_preset", seen[-1][1]["error"])
+                self.assertEqual(len(gen.reconfigures), before_reconfig)
+                self.assertEqual(service.store.stats()["chunks"], 1)
+
+                # Changing the pruned CSG preset resets the layer-mode world.
+                await admin.send({"type": "admin", "action": "set_settings",
+                                  "settings": {"mode": "pruned",
+                                               "csg_preset": "roots"}})
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
                 self.assertTrue(seen[-1][1]["ok"])
                 seen = await admin.wait_for(
                     lambda it: it[0] == "json" and it[1].get("type") == "welcome")
-                self.assertEqual(seen[-1][1]["world"]["csg_preset"], "spires")
-                self.assertEqual(gen.reconfigures[-1]["csg_preset"], "spires")
+                self.assertEqual(seen[-1][1]["world"]["csg_preset"], "roots")
+                self.assertEqual(gen.reconfigures[-1]["csg_preset"], "roots")
                 self.assertEqual(service.store.stats()["chunks"], 0)
 
                 # The seed is part of layer-mode identity too (all CSG
@@ -925,7 +950,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 # and reaches the generator.
                 await admin.send({"type": "admin", "action": "set_settings",
                                   "settings": {"mode": "pruned",
-                                               "csg_preset": "garden",
+                                               "csg_preset": "lattice",
                                                "seed": 123}})
                 seen = await admin.wait_for(
                     lambda it: it[0] == "json" and it[1].get("type") == "admin_result")
@@ -933,7 +958,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 seen = await admin.wait_for(
                     lambda it: it[0] == "json" and it[1].get("type") == "welcome")
                 self.assertEqual(seen[-1][1]["world"]["seed"], 123)
-                self.assertEqual(seen[-1][1]["world"]["csg_preset"], "garden")
+                self.assertEqual(seen[-1][1]["world"]["csg_preset"], "lattice")
                 self.assertEqual(gen.reconfigures[-1]["seed"], 123)
                 self.assertEqual(service.store.stats()["chunks"], 0)
                 await admin.close()

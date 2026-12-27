@@ -17,7 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from wfc3d.gpc import Kernel
-from wfc3d.layers import LayeredWorld
+from wfc3d.layers import LayeredWorld, default_csg_preset
 from wfc3d.profiles import PROFILE_MODULES, profile_for
 from wfc3d.world import World
 
@@ -26,7 +26,7 @@ class GpcGenerator:
     def __init__(self, tileset, *, kernel_dir: str | Path, device: str | None,
                  build: bool, seed: int, field: str, field_args: dict,
                  attempts: int, lnh_chunks: int, mode: str = "wfc",
-                 csg_preset: str = "garden"):
+                 csg_preset: str | None = None):
         self.profile = profile_for(mode, field)
         self.kernel = Kernel(kernel_dir, device=device, profile=self.profile)
         if build:
@@ -41,7 +41,7 @@ class GpcGenerator:
 
     def _setup(self, tileset, *, seed: int, field: str, field_args: dict,
                attempts: int, lnh_chunks: int, mode: str,
-               csg_preset: str = "garden") -> None:
+               csg_preset: str | None = None) -> None:
         if mode not in ("wfc", "hybrid", "primitives", "pruned"):
             raise ValueError(f"unknown mode {mode!r}")
         self.tileset = tileset
@@ -50,6 +50,8 @@ class GpcGenerator:
         self.field = field
         self.field_args = dict(field_args)
         self.attempts = int(attempts)
+        if csg_preset is None:
+            csg_preset = default_csg_preset(mode)
         self.csg_preset = str(csg_preset)
         self.lnh_limit = int(lnh_chunks)
         self._last_layer_meta: dict = {}
@@ -97,7 +99,7 @@ class GpcGenerator:
 
     def reconfigure(self, tileset, *, seed: int, field: str, field_args: dict,
                     attempts: int, lnh_chunks: int, mode: str = "wfc",
-                    csg_preset: str = "garden") -> None:
+                    csg_preset: str | None = None) -> None:
         """Apply new world settings: reload the tileset and clear LNH.
 
         If the new mode/field requires a different set of kernel modules, the
