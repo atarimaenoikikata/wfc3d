@@ -14,5 +14,8 @@
 #define WFC3D_MOD_PRUNE       (1u << 6)
 #define WFC3D_MOD_MORTON      (1u << 7)
 #define WFC3D_MOD_WFC_HIER    (1u << 8)
+#define WFC3D_MOD_GRAPH       (1u << 9)
+#define WFC3D_MOD_PERC        (1u << 10)
+#define WFC3D_MOD_REGIONS     (1u << 11)
 
 #endif

@@ -36,6 +36,12 @@ else ifeq ($(PROFILE),layers)
 PROFILE_DEFS = -DMOD_LAYERS
 else ifeq ($(PROFILE),morton)
 PROFILE_DEFS = -DMOD_LAYERS -DMOD_MORTON
+else ifeq ($(PROFILE),graph)
+PROFILE_DEFS = -DMOD_LAYERS -DMOD_MORTON -DMOD_GRAPH
+else ifeq ($(PROFILE),percolation)
+PROFILE_DEFS = -DMOD_LAYERS -DMOD_MORTON -DMOD_PERC
+else ifeq ($(PROFILE),regions)
+PROFILE_DEFS = -DMOD_LAYERS -DMOD_MORTON -DMOD_REGIONS
 else
 $(error unknown PROFILE '$(PROFILE)')
 endif

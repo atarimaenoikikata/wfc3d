@@ -18,10 +18,21 @@ MODULE_BITS = {
     "prune": 1 << 6,
     "morton": 1 << 7,
     "wfc_hier": 1 << 8,
+    "graph": 1 << 9,
+    "perc": 1 << 10,
+    "regions": 1 << 11,
 }
 
+# ``full`` is the legacy all-in-one image.  The experimental graph-native
+# modules live in their own minimal profiles so ``full`` stays within the
+# 64 KB program RAM budget.
+_LEGACY_MODULES = frozenset({
+    "wfc", "canopy", "layers", "emit_wfc", "emit_canopy", "primitives",
+    "prune", "morton", "wfc_hier",
+})
+
 PROFILE_MODULES = {
-    "full": frozenset(MODULE_BITS),
+    "full": _LEGACY_MODULES,
     "wfc": frozenset({"wfc"}),
     "wfc_canopy": frozenset({"wfc", "canopy"}),
     "hier": frozenset({"wfc", "wfc_hier"}),
@@ -36,6 +47,9 @@ PROFILE_MODULES = {
         {"layers", "primitives", "prune", "canopy", "emit_canopy"}),
     "layers": frozenset({"layers"}),
     "morton": frozenset({"layers", "morton"}),
+    "graph": frozenset({"layers", "morton", "graph"}),
+    "percolation": frozenset({"layers", "morton", "perc"}),
+    "regions": frozenset({"layers", "morton", "regions"}),
 }
 
 PROFILE_NAMES = tuple(PROFILE_MODULES)
@@ -62,6 +76,12 @@ def profile_for(mode: str, field: str, format: str = "chunks",
     if mode == "hierarchical":
         return "hier"
     if format == "morton":
+        if mode == "graph":
+            return "graph"
+        if mode == "percolation":
+            return "percolation"
+        if mode == "regions":
+            return "regions"
         return "morton"
     use_canopy = bool(canopy) or bool(use_canopy) or field == "canopy"
     if mode == "wfc":

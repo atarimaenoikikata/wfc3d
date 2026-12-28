@@ -553,6 +553,52 @@ class Kernel:
             16, 16, 16).copy()
         return status, emit_total, final_count, csg_cycles, vox
 
+    # -- Graph-native Morton modes (experimental profiles) ------------------
+    def _graph_generate_chunk(self, handler: str, module: str,
+                              cx: int, cy: int, cz: int, seed: int,
+                              preset: int, solidity_q: int = 300
+                              ) -> tuple[int, int, int, int, np.ndarray]:
+        """Uniform request/reply for the graph-native Morton generators.
+
+        Request: MAGIC, cx, cy, cz, seed, preset, solidity_q, flags.
+        Reply: status, stat0, stat1, stat2, 512 packed voxel words.
+        """
+        self._require_modules("layers", "morton", module)
+        self._start(handler)
+        self._send_words([MAGIC, cx, cy, cz,
+                          int(seed) & 0xFFFFFFFFFFFFFFFF,
+                          int(preset), int(solidity_q), 0])
+        self._finish()
+        status, s0, s1, s2 = (int(v) for v in self._recv_words(4))
+        packed = self._recv_words(CANOPY_MASK_WORDS * 4)
+        vox = np.frombuffer(packed.tobytes(), dtype=np.uint8).reshape(
+            16, 16, 16).copy()
+        return status, s0, s1, s2, vox
+
+    def graph_generate_chunk(self, cx: int, cy: int, cz: int, seed: int,
+                             preset: int, solidity_q: int = 300
+                             ) -> tuple[int, int, int, int, np.ndarray]:
+        """Generate one chunk with the A-minimal graph generator."""
+        return self._graph_generate_chunk(
+            "graph_generate_chunk", "graph", cx, cy, cz, seed, preset,
+            solidity_q)
+
+    def perc_generate_chunk(self, cx: int, cy: int, cz: int, seed: int,
+                            preset: int, solidity_q: int = 300
+                            ) -> tuple[int, int, int, int, np.ndarray]:
+        """Generate one chunk with the percolation graph generator."""
+        return self._graph_generate_chunk(
+            "perc_generate_chunk", "perc", cx, cy, cz, seed, preset,
+            solidity_q)
+
+    def regions_generate_chunk(self, cx: int, cy: int, cz: int, seed: int,
+                               preset: int, solidity_q: int = 300
+                               ) -> tuple[int, int, int, int, np.ndarray]:
+        """Generate one chunk with the region-graph generator."""
+        return self._graph_generate_chunk(
+            "regions_generate_chunk", "regions", cx, cy, cz, seed, preset,
+            solidity_q)
+
 
 CHUNK_CELLS = 8          # cells per chunk side
 N_CELLS = CHUNK_CELLS ** 3

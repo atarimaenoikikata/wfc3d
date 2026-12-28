@@ -1,5 +1,11 @@
 # TODO
 
+- **Graph-native Morton generators (A graph / C percolation / E regions).**
+  Experimental Morton-format modes in `kernel/sw-kernel/src/{graph,perc,regions}.hxx`
+  and `wfc3d/{graph_a,percolation,regions}.py`.  Chunk seams are not required
+  to be bit-exact in the first pass; if any generator needs follow-up seam
+  work, record the concrete limitation here.
+
 - **Primitives high-altitude floating structures (hardware AND / LNH BFS
   pruning).** `garden`, `spires` and `crystals` currently build their elaborate
   upward-continuing floating sky structures (hashed 48×48×48 macro-cells,

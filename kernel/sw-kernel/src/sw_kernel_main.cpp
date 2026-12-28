@@ -20,6 +20,15 @@
 #ifdef MOD_MORTON
 #include "morton.hxx"
 #endif
+#ifdef MOD_GRAPH
+#include "graph.hxx"
+#endif
+#ifdef MOD_PERC
+#include "perc.hxx"
+#endif
+#ifdef MOD_REGIONS
+#include "regions.hxx"
+#endif
 #ifdef MOD_EMIT_WFC
 #include "emit_wfc.hxx"
 #endif
@@ -67,6 +76,15 @@ static const uint64_t MODULE_MASK =
 #ifdef MOD_MORTON
     WFC3D_MOD_MORTON |
 #endif
+#ifdef MOD_GRAPH
+    WFC3D_MOD_GRAPH |
+#endif
+#ifdef MOD_PERC
+    WFC3D_MOD_PERC |
+#endif
+#ifdef MOD_REGIONS
+    WFC3D_MOD_REGIONS |
+#endif
     0ull;
 
 // ---------------------------------------------------------------------------
@@ -99,6 +117,55 @@ static void send_chunk() {
 #endif
 
 }  // namespace wire
+
+#if defined(MOD_GRAPH) || defined(MOD_PERC) || defined(MOD_REGIONS)
+// Shared request/reply framing for the graph-native Morton modes:
+//   request: MAGIC, cx, cy, cz, seed, preset, solidity_q, flags (8 words)
+//   reply:   status, stat0, stat1, stat2, 512 packed voxel words
+// The 512-word payload uses the same layout as morton_generate_chunk; the
+// output layer is struct 6 (layers::S_FINAL), so morton_extract_chunk can
+// also retrieve a stored chunk later.
+typedef bool (*chunk_gen_fn)(int64_t, int64_t, int64_t, uint64_t, uint32_t,
+                             int64_t, uint8_t *, uint32_t *);
+
+static void run_chunk_generator(chunk_gen_fn fn) {
+    wire::read(8);
+    uint32_t stats[4] = {0, 0, 0, 0};
+    uint8_t out[layers::NV];
+    bool ok = false;
+    if (wire::words[0] == MAGIC) {
+        const int64_t cx = wire::i32(1), cy = wire::i32(2), cz = wire::i32(3);
+        const uint64_t seed = wire::words[4];
+        const uint32_t preset = (uint32_t)wire::words[5];
+        int64_t sq = (int64_t)wire::words[6];
+        if (sq < 0) sq = 0;
+        if (sq > 1000) sq = 1000;
+        if (morton::valid_chunk(cx, cy, cz)) {
+            ok = fn(cx, cy, cz, seed, preset, sq, out, stats);
+        } else {
+            mq_send(3u);
+            for (int i = 0; i < 3; ++i) mq_send(0u);
+            for (uint32_t w = 0; w < layers::WORDS; ++w) mq_send(0ull);
+            return;
+        }
+    } else {
+        mq_send(3u);
+        for (int i = 0; i < 3; ++i) mq_send(0u);
+        for (uint32_t w = 0; w < layers::WORDS; ++w) mq_send(0ull);
+        return;
+    }
+    mq_send(ok ? 0u : 1u);
+    mq_send(stats[0]);
+    mq_send(stats[1]);
+    mq_send(stats[2]);
+    for (uint32_t w = 0; w < layers::WORDS; ++w) {
+        uint64_t word = 0;
+        for (int b = 0; b < 8; ++b)
+            word |= (uint64_t)out[w * 8 + b] << (8 * b);
+        mq_send(word);
+    }
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // Handlers
@@ -768,6 +835,15 @@ void morton_generate_chunk() {
 }
 
 #endif
+#ifdef MOD_GRAPH
+void graph_generate_chunk() { run_chunk_generator(graph::generate_chunk); }
+#endif
+#ifdef MOD_PERC
+void perc_generate_chunk() { run_chunk_generator(perc::generate_chunk); }
+#endif
+#ifdef MOD_REGIONS
+void regions_generate_chunk() { run_chunk_generator(regions::generate_chunk); }
+#endif
 // Kernel ABI version and compiled module bitmask.
 void kernel_info() {
     wire::read(1);
@@ -825,6 +901,15 @@ int main() {
         if (event_source == __event__(morton_emit_chunk)) morton_emit_chunk();
         if (event_source == __event__(morton_extract_chunk)) morton_extract_chunk();
         if (event_source == __event__(morton_generate_chunk)) morton_generate_chunk();
+#endif
+#ifdef MOD_GRAPH
+        if (event_source == __event__(graph_generate_chunk)) graph_generate_chunk();
+#endif
+#ifdef MOD_PERC
+        if (event_source == __event__(perc_generate_chunk)) perc_generate_chunk();
+#endif
+#ifdef MOD_REGIONS
+        if (event_source == __event__(regions_generate_chunk)) regions_generate_chunk();
 #endif
         if (event_source == __event__(kernel_info)) kernel_info();
         set_gpc_state(READY);

@@ -58,4 +58,9 @@ DECLARE_EVENT_HANDLER(morton_generate_chunk);
 DECLARE_EVENT_HANDLER(init_macro_tileset);
 DECLARE_EVENT_HANDLER(generate_hier_chunk);
 
+// Graph-native Morton-format terrain generators (experimental).
+DECLARE_EVENT_HANDLER(graph_generate_chunk);
+DECLARE_EVENT_HANDLER(perc_generate_chunk);
+DECLARE_EVENT_HANDLER(regions_generate_chunk);
+
 #endif
