@@ -222,9 +222,9 @@
     },
     setAdmin(isAdmin, world) {
       adminPanel.classList.toggle('hidden', !isAdmin);
+      pendingAdminSource = null;
       if (!isAdmin) {
         adminStatus.textContent = '';
-        pendingAdminSource = null;
         closeGenModal();
         return;
       }
@@ -544,8 +544,15 @@
   function adminFailed(target) {
     (target || adminStatus).textContent = 'Not connected as admin.';
   }
+  function adminBusy(target) {
+    if (!pendingAdminSource) return false;
+    (target || adminStatus).textContent =
+      'An admin operation is still in progress…';
+    return true;
+  }
   adminForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (adminBusy(adminStatus)) return;
     pendingAdminSource = 'main';
     if (!controller.admin('set_settings', readLiveSettings())) {
       pendingAdminSource = null;
@@ -599,6 +606,7 @@
   $('admin-field').addEventListener('change', syncGenModeFields);
   genForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (adminBusy(genStatus)) return;
     pendingAdminSource = 'gen';
     if (!controller.admin('set_settings', readGenSettings(), { reset: true })) {
       pendingAdminSource = null;
@@ -621,12 +629,14 @@
     }
   });
   $('admin-reset').addEventListener('click', () => {
+    if (adminBusy(adminStatus)) return;
     if (!window.confirm('Reset the world for all users? Every generated chunk will be deleted.')) return;
     pendingAdminSource = 'main';
     if (!controller.admin('reset_world')) { pendingAdminSource = null; adminFailed(); return; }
     adminStatus.textContent = 'Resetting the world…';
   });
   $('admin-shutdown').addEventListener('click', () => {
+    if (adminBusy(adminStatus)) return;
     if (!window.confirm('Shut down the server process? All users will be disconnected.')) return;
     pendingAdminSource = 'main';
     if (!controller.admin('shutdown')) { pendingAdminSource = null; adminFailed(); return; }

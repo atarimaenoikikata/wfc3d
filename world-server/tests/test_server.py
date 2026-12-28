@@ -1455,6 +1455,21 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(payload), 4096)
                 self.assertEqual(meta["format"], "wfc-tileset")
 
+                # Preset/mode switches within the gallery reconfigure in place
+                # (and accept the shared canopy/biomes keyword arguments).
+                world = await set_settings({"preset": "grove"})
+                self.assertEqual((world["format"], world["preset"]),
+                                 ("wfc-tileset", "grove"))
+                self.assertIsInstance(service.generator,
+                                      TilesetGalleryGenerator)
+                world = await set_settings(
+                    {"mode": "macro", "preset": "caves"})
+                self.assertEqual((world["format"], world["mode"],
+                                  world["preset"]),
+                                 ("wfc-tileset", "macro", "caves"))
+                self.assertEqual(
+                    service.lnh_stats()["gallery_mode"], "macro")
+
                 world = await set_settings({"format": "chunks"})
                 self.assertEqual((world["format"], world["mode"]),
                                  ("chunks", "primitives"))

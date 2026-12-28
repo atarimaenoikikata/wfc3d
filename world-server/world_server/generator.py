@@ -72,6 +72,7 @@ class GpcGenerator:
         if build:
             self.kernel.build()
         self.kernel.load()
+        self._macro_cache: dict[str, object] = {}
         self._setup(
             tileset, seed=seed, field=field, field_args=field_args,
             attempts=attempts, lnh_chunks=lnh_chunks, mode=mode,
@@ -177,7 +178,10 @@ class GpcGenerator:
 
     def _setup_hier_tileset(self, tileset) -> None:
         if self.preset is not None:
-            _fine_ts, macro_ts = hier.learn_for_preset(self.preset)
+            macro_ts = self._macro_cache.get(self.preset)
+            if macro_ts is None:
+                _fine_ts, macro_ts = hier.learn_for_preset(self.preset)
+                self._macro_cache[self.preset] = macro_ts
         else:
             macro_ts = hier.from_fine_tileset(tileset)
         self.macro_tileset = macro_ts

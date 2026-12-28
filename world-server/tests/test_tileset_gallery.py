@@ -143,7 +143,9 @@ class TilesetGalleryTests(unittest.TestCase):
         gen.reconfigure(
             fine_ts, seed=1, field="uniform", field_args={},
             attempts=4, lnh_chunks=10, mode="fine", csg_preset=None,
-            format="wfc-tileset", preset=None)
+            format="wfc-tileset", preset=None, canopy=True, biomes=True)
+        self.assertFalse(gen.canopy)
+        self.assertFalse(gen.biomes)
         self.assertEqual(gen.mode, "fine")
         self.assertEqual(gen.lnh_stats()["gallery_mode"], "fine")
         with mock.patch(

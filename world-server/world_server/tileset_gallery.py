@@ -112,23 +112,27 @@ class TilesetGalleryGenerator:
                  field_args: dict | None = None, attempts: int = 1,
                  lnh_chunks: int = 2000, mode: str = "fine",
                  csg_preset: str | None = None, format: str = "wfc-tileset",
-                 preset: str | None = None):
+                 preset: str | None = None, canopy: bool = False,
+                 biomes: bool = False):
         if format != "wfc-tileset":
             raise ValueError("TilesetGalleryGenerator only supports format "
                              "'wfc-tileset'")
         if mode not in TILESET_GALLERY_MODES:
             raise ValueError("mode must be one of: " +
                              ", ".join(TILESET_GALLERY_MODES))
+        self._macro_cache: dict[str, object] = {}
         self._setup(
             tileset, seed=seed, field=field, field_args=field_args,
             attempts=attempts, lnh_chunks=lnh_chunks, mode=mode,
             csg_preset=csg_preset, format=format, preset=preset,
+            canopy=canopy, biomes=biomes,
         )
 
     def _setup(self, tileset, *, seed: int, field: str,
                field_args: dict | None, attempts: int, lnh_chunks: int,
                mode: str, csg_preset: str | None, format: str,
-               preset: str | None) -> None:
+               preset: str | None, canopy: bool = False,
+               biomes: bool = False) -> None:
         if format != "wfc-tileset":
             raise ValueError("TilesetGalleryGenerator only supports format "
                              "'wfc-tileset'")
@@ -145,6 +149,10 @@ class TilesetGalleryGenerator:
         self.attempts = int(attempts)
         self.lnh_limit = max(1, int(lnh_chunks))
         self.mode = mode
+        # The gallery ignores the canopy overlay and biomes; keep the shared
+        # generator attributes normalised to off like other non-WFC modes.
+        self.canopy = False
+        self.biomes = False
         # CSG presets do not apply to the gallery; keep the shared settings
         # shape with the same hidden default as other preset-less modes.
         self.csg_preset = "garden" if csg_preset is None else str(csg_preset)
@@ -153,7 +161,10 @@ class TilesetGalleryGenerator:
         self.macro_tileset = None
         if mode == "macro":
             if self.preset is not None:
-                _fine_ts, macro_ts = hier.learn_for_preset(self.preset)
+                macro_ts = self._macro_cache.get(self.preset)
+                if macro_ts is None:
+                    _fine_ts, macro_ts = hier.learn_for_preset(self.preset)
+                    self._macro_cache[self.preset] = macro_ts
             else:
                 macro_ts = hier.from_fine_tileset(tileset)
             self.macro_tileset = macro_ts
@@ -170,11 +181,13 @@ class TilesetGalleryGenerator:
                     field_args: dict, attempts: int, lnh_chunks: int,
                     mode: str = "fine", csg_preset: str | None = None,
                     format: str = "wfc-tileset",
-                    preset: str | None = None) -> None:
+                    preset: str | None = None, canopy: bool = False,
+                    biomes: bool = False) -> None:
         self._setup(
             tileset, seed=seed, field=field, field_args=field_args,
             attempts=attempts, lnh_chunks=lnh_chunks, mode=mode,
             csg_preset=csg_preset, format=format, preset=preset,
+            canopy=canopy, biomes=biomes,
         )
 
     def generate(self, coords) -> tuple[bytes, dict]:
