@@ -13,6 +13,14 @@
     12-voxel margin, so output is deterministic/order-independent, but there is
     no global cross-region feature list and no bit-exact shared-face notion
     (voxel chunks partition space; adjacent face stats are informational).
+  - **C percolation seams:** chunks inside one 2x2x2-chunk region (8^3 graph
+    cells + 1-cell halo, 4^3-voxel cells) are bit-identical because every
+    chunk rebuilds the same region graph/BFS. Across region boundaries the
+    region-local BFS/open set differs, so cave faces can mismatch (measured
+    adjacent-face occupancy diff ~0.46 for `caverns` and ~0.11 for `channels`
+    on the sample pair in `scripts/check_percolation.py`); larger regions or
+    a globally consistent component/seed scheme would be needed for exact
+    cross-region seams.
 
 - **Primitives high-altitude floating structures (hardware AND / LNH BFS
   pruning).** `garden`, `spires` and `crystals` currently build their elaborate
