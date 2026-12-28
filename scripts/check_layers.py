@@ -462,6 +462,90 @@ def main() -> int:
         if not (pruned_ok and pruned_distinct):
             fails += 1
 
+        # 7c. Infinite upward pruned scaffolds: vertical spines have no
+        #     ceiling, high branches are ground-connected, and BFS still
+        #     removes cut interior islands at arbitrary altitude.
+        pruned_sky_ok = True
+        for name in PRUNED_PRESETS:
+            far_c = (1, 79, 1)
+            far_up = (1, 80, 1)
+            higher_c = (1, 124, 1)
+            raw_far_lw = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                                      csg_preset=name, prune=False)
+            raw_far_lw.generate_chunk(far_c)
+            raw_far = raw_far_lw.voxels(far_c).copy()
+            base_f = raw_far_lw.layer_voxels(S_BASE, far_c).copy()
+            top_f = raw_far_lw.layer_voxels(S_TOP, far_c).copy()
+            carve_f = raw_far_lw.layer_voxels(S_CARVE, far_c).copy()
+            detail_f = raw_far_lw.layer_voxels(S_DETAIL, far_c).copy()
+            exp_f = np.where(top_f != 0, top_f, base_f)
+            exp_f = np.where(carve_f != 0, 0, exp_f)
+            exp_f = np.where(exp_f != 0, exp_f, detail_f)
+            csg_far = np.array_equal(raw_far, exp_f)
+            ref_far = reference_reachable_chunk(raw_far, far_c, seed_y=2,
+                                                boundary=True)
+            pr_far_lw = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                                     csg_preset=name)
+            pr_far_lw.generate_chunk(far_c)
+            pr_far = pr_far_lw.voxels(far_c).copy()
+            match_far = np.array_equal(pr_far,
+                                       np.where(ref_far, raw_far, 0))
+            raw_n = int((raw_far != 0).sum())
+            kept_n = int((pr_far != 0).sum())
+            pruned_n = raw_n - kept_n
+
+            raw_hi_lw = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                                     csg_preset=name, prune=False)
+            raw_hi_lw.generate_chunk(higher_c)
+            hi_any = bool(raw_hi_lw.voxels(higher_c).any())
+
+            pair_lw = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                                   csg_preset=name, prune=False)
+            pair_lw.generate_region([far_c, far_up])
+            pair_far = pair_lw.voxels(far_c).copy()
+            pair_up = pair_lw.voxels(far_up).copy()
+            solo_up_lw = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                                      csg_preset=name, prune=False)
+            solo_up_lw.generate_chunk(far_up)
+            solo_up = solo_up_lw.voxels(far_up).copy()
+            seam_ok = (np.array_equal(pair_far, raw_far)
+                       and np.array_equal(pair_up, solo_up))
+            contacts = int(((raw_far[:, 15, :] != 0) &
+                            (pair_up[:, 0, :] != 0)).sum())
+
+            # Ground-only whole-region BFS: the high chunk must stay connected
+            # to the surface through its spine, while detached islands prune.
+            region = [(1, cy, 1) for cy in range(0, 5)]
+            raw_g_lw = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                                    csg_preset=name, prune=False)
+            raw_g_lw.generate_region(region)
+            raw_g = {c: raw_g_lw.voxels(c).copy() for c in region}
+            ref_g = reference_reachable(raw_g, seed_y=2)
+            pr_g_lw = LayeredWorld(k, ts, seed=seed, mode="pruned",
+                                   csg_preset=name, prune_boundary=False)
+            pr_g_lw.generate_region(region)
+            ground_match = all(
+                np.array_equal(pr_g_lw.voxels(c),
+                               np.where(ref_g[c], raw_g[c], 0))
+                for c in region)
+            high_c = (1, 4, 1)
+            high_kept = bool(pr_g_lw.voxels(high_c).any())
+
+            ok = (match_far and csg_far and raw_n > 0 and kept_n > 0
+                  and pruned_n > 0 and bool(carve_f.any()) and hi_any
+                  and seam_ok and contacts > 0 and ground_match
+                  and high_kept)
+            if not ok:
+                pruned_sky_ok = False
+            print(f"infinite pruned {name}: ok={ok} raw={raw_n} "
+                  f"kept={kept_n} pruned={pruned_n} match={match_far} "
+                  f"csg={csg_far} carve={bool(carve_f.any())} "
+                  f"far={bool(raw_n)} higher={hi_any} seam={seam_ok}:"
+                  f"{contacts} ground_match={ground_match} "
+                  f"ground_kept={high_kept}", flush=True)
+        if not pruned_sky_ok:
+            fails += 1
+
         # 8b. Seeded primitive CSG presets: same seed reproduces
         #     bit-identically, a different seed changes the chunk, adjacent
         #     chunks seam together, and chunks are region/order independent.

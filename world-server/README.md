@@ -111,8 +111,10 @@ LNH-centric modes are listed first; `primitives` is the default:
   in place, grows a frontier queue in SCRATCH from ground/support seeds (and
   chunk-boundary seeds when streaming one chunk at a time) using sparse key
   arithmetic, and deletes the severed unreachable islands while grounded/bridge
-  structures survive.  The stats panel shows BFS cycles and pruned voxel
-  counts.
+  structures survive.  A narrow erosion-protected trunk continues upward from
+  the ground without a ceiling, with hashed preset-specific branches attached
+  in every high-altitude chunk (all strictly chunk-local, so seams and streaming
+  stay exact).  The stats panel shows BFS cycles and pruned voxel counts.
 - `hybrid` — WFC (and the optional canopy overlay when `canopy` is enabled)
   is materialised into sparse LNH layers (struct 2–7) and composed by the
   kernel's hardware CSG (`layer_csg`); chunks are bit-identical to `wfc` for
@@ -400,7 +402,7 @@ worlds the identity keeps the
 legacy fields (`preset`, `field`, `seed`, `solidity`, `attempts`, plus
 `canopy: true` when the overlay is enabled for any `chunks` mode, `biomes:
 true` when biomes are enabled for `wfc`/`hybrid`, `mode`
-unless it is the legacy baseline `wfc`, `csg_version` (currently 5; bumping
+unless it is the legacy baseline `wfc`, `csg_version` (currently 6; bumping
 `CSG_GEOMETRY_VERSION` changes the identity so old cached seeded-preset chunks
 are not reused) for all seeded presets in `primitives`/`pruned`, and
 `csg_preset` when it is not the

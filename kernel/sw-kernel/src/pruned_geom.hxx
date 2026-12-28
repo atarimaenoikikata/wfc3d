@@ -22,9 +22,11 @@ namespace layers {
 // world coordinates: macro-cell features are hashed per 48x48 cell and culled
 // to the chunk bounds; per-chunk interior islands stay strictly inside local
 // coordinates 1..14 (solid shape plus erosion moat) so they never affect a
-// shared chunk face; the vertical spine is a function of (seed, cx, cz) and
-// spans whole vertical chunk faces identically on both sides.  Math is
-// integer-only (no FPU) and all feature lists live in one small stack struct.
+// shared chunk face; the legacy surface spine is a function of (seed, cx, cz)
+// and spans whole vertical chunk faces identically on both sides, while a
+// separate erosion-protected trunk continues upward forever and carries
+// hashed high-altitude branches above PRUNED_SKY_START.  Math is integer-only
+// (no FPU) and all feature lists live in one small stack struct.
 
 static const uint32_t PRUNED_LATTICE = 0;
 static const uint32_t PRUNED_ROOTS   = 1;
@@ -34,6 +36,7 @@ static const uint32_t PRUNED_PRESET_COUNT = 4;
 
 static const int32_t PRUNED_CELL = 48;
 static const int32_t PRUNED_MARGIN = 16;
+static const int32_t PRUNED_SKY_START = 64;  // high scaffold chunks start here
 
 static const int32_t PRUNED_MAX_CAPS = 24;
 static const int32_t PRUNED_MAX_SPHS = 10;
@@ -50,6 +53,7 @@ struct PrunedChunk {
     int32_t nccap, ncsph;
     int32_t nisph;
     int32_t spine_x, spine_z, spine_r, spine_top;
+    int32_t trunk_x, trunk_z, trunk_r;
     int32_t moss_phase;
     Capsule caps[PRUNED_MAX_CAPS];
     Sphere sphs[PRUNED_MAX_SPHS];
@@ -61,6 +65,7 @@ struct PrunedChunk {
 
 static const uint64_t SALT_PR_SPINE      = 0xC801ull;
 static const uint64_t SALT_PR_ISLAND     = 0xC802ull;
+static const uint64_t SALT_PR_HIGH       = 0xC810ull;
 
 // --- shared helpers --------------------------------------------------------
 static inline void add_pbox(PrunedBox* arr, int32_t& n, int32_t maxn,
@@ -466,6 +471,82 @@ static void pruned_gather_cell(uint64_t seed, int64_t ix, int64_t iz,
     pruned_gather_erosion(seed, ix, iz, preset, x0, x1, y0, y1, z0, z1, pc);
 }
 
+// --- infinite upward high-altitude scaffold --------------------------------
+// Every chunk owns a vertical spine rooted in the ground and continuing
+// upward without a ceiling.  Above PRUNED_SKY_START each vertical chunk adds
+// hashed branches attached to that spine, all strictly inside local 1..14 so
+// independently streamed chunks seam.  Cut islands are still placed by
+// pruned_gather_islands(); BFS deletes them at every altitude.
+__attribute__((noinline))
+static void pruned_gather_high(uint64_t seed, int64_t cx, int64_t cy,
+                               int64_t cz, uint32_t preset,
+                               PrunedChunk& pc) {
+    const int32_t x0 = (int32_t)(cx * 16);
+    const int32_t y0 = (int32_t)(cy * 16);
+    const int32_t z0 = (int32_t)(cz * 16);
+    const int64_t xb0 = x0, xb1 = x0 + 15;
+    const int64_t yb0 = y0, yb1 = y0 + 15;
+    const int64_t zb0 = z0, zb1 = z0 + 15;
+    const int32_t sx = pc.trunk_x - x0;
+    const int32_t sz = pc.trunk_z - z0;
+    const uint64_t salt = SALT_PR_HIGH + (uint64_t)preset * 0x40ull;
+    int32_t ex[3], ey[3], ez[3];
+
+    for (int slot = 0; slot < 3; ++slot) {
+        const uint64_t h = hash_cell(seed, cx, cy, cz,
+                                     salt + (uint64_t)slot);
+        const int32_t ay = 3 + (int32_t)((h >> 0) % 10);
+        ex[slot] = 3 + (int32_t)((h >> 8) % 10);
+        ey[slot] = 3 + (int32_t)((h >> 16) % 10);
+        ez[slot] = 3 + (int32_t)((h >> 24) % 10);
+        const int32_t r = (preset == PRUNED_CORAL) ? 2 : 1;
+        pruned_capsule(pc,
+                       pc.trunk_x, y0 + ay, pc.trunk_z,
+                       x0 + ex[slot], y0 + ey[slot], z0 + ez[slot], r,
+                       xb0, xb1, yb0, yb1, zb0, zb1);
+        const int32_t sr = (preset == PRUNED_CORAL) ? 2 :
+                           (preset == PRUNED_LATTICE) ? 2 : 1;
+        pruned_sphere(pc, x0 + ex[slot], y0 + ey[slot], z0 + ez[slot],
+                      sr, xb0, xb1, yb0, yb1, zb0, zb1);
+    }
+    // Bridge two branch tips; both are already attached to the spine.
+    pruned_capsule(pc,
+                   x0 + ex[0], y0 + ey[0], z0 + ez[0],
+                   x0 + ex[1], y0 + ey[1], z0 + ez[1], 1,
+                   xb0, xb1, yb0, yb1, zb0, zb1);
+
+    if (preset == PRUNED_RUINS) {
+        const uint64_t h = hash_cell(seed, cx, cy, cz, salt + 8ull);
+        const int32_t w = 1 + (int32_t)((h >> 0) & 1);
+        int32_t lx0 = sx < ex[2] ? sx : ex[2];
+        int32_t lx1 = sx > ex[2] ? sx : ex[2];
+        int32_t lz0 = sz - w;
+        int32_t lz1 = sz + w;
+        if (lx0 < 1) lx0 = 1;
+        if (lx1 > 14) lx1 = 14;
+        if (lz0 < 1) lz0 = 1;
+        if (lz1 > 14) lz1 = 14;
+        const int32_t ly0 = 3 + (int32_t)((h >> 8) % 4);
+        const int32_t ly1 = 8 + (int32_t)((h >> 12) % 5);
+        pruned_box(pc, x0 + lx0, y0 + ly0, z0 + lz0,
+                   x0 + lx1, y0 + ly1, z0 + lz1,
+                   xb0, xb1, yb0, yb1, zb0, zb1);
+        pruned_capsule(pc,
+                       x0 + lx0, y0 + ly1, z0 + sz,
+                       x0 + lx1, y0 + ly1, z0 + sz, 1,
+                       xb0, xb1, yb0, yb1, zb0, zb1);
+    }
+
+    // A carve pocket offset away from the trunk; it never severs the trunk.
+    const uint64_t hc = hash_cell(seed, cx, cy, cz, salt + 16ull);
+    const int32_t px = sx + (sx <= 7 ? 4 : -4);
+    const int32_t pz = sz + (sz <= 7 ? 4 : -4);
+    const int32_t py = 3 + (int32_t)((hc >> 0) % 10);
+    const int32_t pr = 1 + (int32_t)((hc >> 8) & 1);
+    pruned_csphere(pc, x0 + px, y0 + py, z0 + pz, pr,
+                   xb0, xb1, yb0, yb1, zb0, zb1);
+}
+
 // --- per-chunk detachable islands (strictly local 1..14) -------------------
 // Candidate islands are placed inside a chunk's interior and connected to the
 // vertical spine by a thin tether, so the candidate scaffold is connected by
@@ -490,7 +571,7 @@ static void pruned_add_island_sphere(PrunedChunk& pc, uint64_t seed,
     const int32_t ly = lo + (int32_t)((h >> 4) % (uint64_t)span);
     const int32_t lz = lo + (int32_t)((h >> 8) % (uint64_t)span);
     const int32_t wy = (int32_t)(cy * 16) + ly;
-    if (wy < 0 || wy > pc.spine_top) return;
+    if (wy < 0) return;
     const int32_t wx = (int32_t)(cx * 16) + lx;
     const int32_t wz = (int32_t)(cz * 16) + lz;
     const int32_t sx = (int32_t)(cx * 16) + slx;
@@ -506,10 +587,12 @@ static void pruned_add_island_sphere(PrunedChunk& pc, uint64_t seed,
 
 __attribute__((noinline))
 static void pruned_gather_islands(uint64_t seed, int64_t cx, int64_t cy,
-                                  int64_t cz, uint32_t preset,
+                                  int64_t cz, uint32_t preset, bool high,
                                   PrunedChunk& pc) {
-    const int32_t slx = pc.spine_x - (int32_t)(cx * 16);
-    const int32_t slz = pc.spine_z - (int32_t)(cz * 16);
+    const int32_t slx = (high ? pc.trunk_x : pc.spine_x) -
+                        (int32_t)(cx * 16);
+    const int32_t slz = (high ? pc.trunk_z : pc.spine_z) -
+                        (int32_t)(cz * 16);
     for (int slot = 0; slot < 3; ++slot) {
         const uint64_t h = hash_cell(seed, cx, cy, cz,
                                      SALT_PR_ISLAND + (uint64_t)slot);
@@ -542,6 +625,10 @@ static void pruned_eval(int64_t wx, int64_t wy, int64_t wz,
                                uint8_t& base_mat) {
     base_mat = MAT_STONE;
     const bool ground = (wy >= 0 && wy <= ground_h);
+    const int64_t tdx = wx - pc.trunk_x;
+    const int64_t tdz = wz - pc.trunk_z;
+    const bool on_trunk = wy >= 0 &&
+        tdx * tdx + tdz * tdz <= (int64_t)pc.trunk_r * pc.trunk_r;
 
     bool feat = false;
     for (int i = 0; i < pc.ncap && !feat; ++i)
@@ -553,11 +640,12 @@ static void pruned_eval(int64_t wx, int64_t wy, int64_t wz,
     for (int i = 0; i < pc.nisph && !feat; ++i)
         if (sphere_hit(pc.isph[i].s, wx, wy, wz)) feat = true;
     if (!feat && wy >= 0 && wy <= pc.spine_top) {
-        const int64_t dx = wx - pc.spine_x;
-        const int64_t dz = wz - pc.spine_z;
-        if (dx * dx + dz * dz <= (int64_t)pc.spine_r * pc.spine_r)
+        const int64_t sdx = wx - pc.spine_x;
+        const int64_t sdz = wz - pc.spine_z;
+        if (sdx * sdx + sdz * sdz <= (int64_t)pc.spine_r * pc.spine_r)
             feat = true;
     }
+    if (!feat && on_trunk) feat = true;
 
     bool carve = false;
     for (int i = 0; i < pc.nccap && !carve; ++i)
@@ -576,6 +664,10 @@ static void pruned_eval(int64_t wx, int64_t wy, int64_t wz,
         const int64_t d2 = dx * dx + dy * dy + dz * dz;
         if (d2 > r * r && d2 <= (r + 1) * (r + 1)) carve = true;
     }
+    // The trunk is the permanent ground connection for the infinite
+    // high-altitude scaffold; erosion must never sever it.  The legacy
+    // surface spine remains carveable as before.
+    if (on_trunk) carve = false;
     base_hit = ground || feat;
     if (feat) base_mat = pruned_solid_mat(preset);
     top_hit = ground && (wy == ground_h);
@@ -593,8 +685,9 @@ static uint32_t emit_pruned_chunk(int64_t cx, int64_t cy, int64_t cz,
     const int64_t x0 = cx * 16, x1 = x0 + 15;
     const int64_t y0 = cy * 16, y1 = y0 + 15;
     const int64_t z0 = cz * 16, z1 = z0 + 15;
-    // Ground is y=0..2; tallest macro features reach ~55, spine top <= 63.
-    if (y1 < 0 || y0 > 64) return 0;
+    // Ground is y=0..2; surface features reach ~55, and the vertical spine
+    // plus hashed high-altitude branches continue upward without a ceiling.
+    if (y1 < 0) return 0;
 
     PrunedChunk pc;
     pc.ncap = pc.nsph = pc.nbox = 0;
@@ -610,18 +703,31 @@ static uint32_t emit_pruned_chunk(int64_t cx, int64_t cy, int64_t cz,
         pc.spine_z = (int32_t)(cz * 16) + slz;
         pc.spine_r = 1 + (int32_t)((hs >> 16) & 1);         // 1..2
         pc.spine_top = 48 + (int32_t)((hs >> 20) % 16);     // 48..63
+
+        // Separate narrow trunk from ground to arbitrarily high altitude.
+        // It is placed away from the legacy spine and protected from carving.
+        const int32_t tlx = (slx <= 7) ? 12 : 3;
+        const int32_t tlz = (slz <= 7) ? 12 : 3;
+        pc.trunk_x = (int32_t)(cx * 16) + tlx;
+        pc.trunk_z = (int32_t)(cz * 16) + tlz;
+        pc.trunk_r = 1;
     }
 
-    const int64_t ix_min = floor_div(x0 - PRUNED_MARGIN, PRUNED_CELL);
-    const int64_t ix_max = floor_div(x1 + PRUNED_MARGIN, PRUNED_CELL);
-    const int64_t iz_min = floor_div(z0 - PRUNED_MARGIN, PRUNED_CELL);
-    const int64_t iz_max = floor_div(z1 + PRUNED_MARGIN, PRUNED_CELL);
-    for (int64_t ix = ix_min; ix <= ix_max; ++ix)
-        for (int64_t iz = iz_min; iz <= iz_max; ++iz)
-            pruned_gather_cell(seed, ix, iz, preset,
-                               x0, x1, y0, y1, z0, z1, pc);
+    if (y0 < PRUNED_SKY_START) {
+        const int64_t ix_min = floor_div(x0 - PRUNED_MARGIN, PRUNED_CELL);
+        const int64_t ix_max = floor_div(x1 + PRUNED_MARGIN, PRUNED_CELL);
+        const int64_t iz_min = floor_div(z0 - PRUNED_MARGIN, PRUNED_CELL);
+        const int64_t iz_max = floor_div(z1 + PRUNED_MARGIN, PRUNED_CELL);
+        for (int64_t ix = ix_min; ix <= ix_max; ++ix)
+            for (int64_t iz = iz_min; iz <= iz_max; ++iz)
+                pruned_gather_cell(seed, ix, iz, preset,
+                                   x0, x1, y0, y1, z0, z1, pc);
+    } else {
+        pruned_gather_high(seed, cx, cy, cz, preset, pc);
+    }
 
-    pruned_gather_islands(seed, cx, cy, cz, preset, pc);
+    pruned_gather_islands(seed, cx, cy, cz, preset,
+                          y0 >= PRUNED_SKY_START, pc);
 
     int8_t ground_h[256];
     const uint64_t gsalt = pruned_ground_salt(preset);

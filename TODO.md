@@ -9,4 +9,7 @@
   intentionally skipped for now. Consider adding a meaningful hardware AND CSG
   step and/or LNH BFS pruning later. Practical "infinite" bound: LNH keys encode
   chunk coordinates in 16 bits (~±524288 voxels); `caverns` goes downward
-  without upward floating islands.
+  without upward floating islands.  `pruned` now also continues infinitely
+  upward via an erosion-protected ground trunk with hashed high-altitude
+  branches and BFS-pruned detached islands, bounded by the same LNH coordinate
+  range.

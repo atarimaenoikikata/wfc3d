@@ -106,6 +106,7 @@ DEFAULT_COORDS = (
     (1, 6, 1),    # first spires sky cell
     (1, 5, 1),    # first crystals sky cell
     (1, -20, 0),  # deep infinite caverns
+    (1, 79, 1),   # high infinite pruned scaffold
 )
 
 LAYER_STRUCTS = (
