@@ -100,15 +100,19 @@
     const format = world.format || 'chunks';
     const mode = world.mode || (format === 'morton' ? 'fields'
       : format === 'wfc-tileset' ? 'fine' : 'primitives');
+    // Version the gallery key so stale far-away saved cameras from older
+    // defaults do not override the closer gallery spawn.
+    const galleryTag = format === 'wfc-tileset' ? 'gallery-cam-v2' : '';
     return 'wfc-eye:' + [format, world.preset, world.field,
       world.canopy ? 'canopy' : '', world.biomes ? 'biomes' : '', mode,
       world.csg_preset || '', world.seed, world.solidity,
-      world.attempts].join('|');
+      world.attempts, galleryTag].join('|');
   }
   function tilesetCamera(world) {
     if (!world || world.format !== 'wfc-tileset') return null;
-    // Frame both side-by-side 8x8 boards (fine at x~1..30, macro at x~52..90).
-    return { eye: [68, 30, 72], forward: [-23, -22, -54] };
+    // Closer view centered on both side-by-side 8x8 boards (fine x~1..30,
+    // macro x~52..90, center around (45, 8, 18)).
+    return { eye: [45, 44, 46], forward: [0, -36, -28] };
   }
   function savedEye(world) {
     try {
@@ -124,9 +128,12 @@
     if (cam) return cam.eye;
     return [8, 26, 8];
   }
-  function tilesetWelcomeCamera(world, prevWorld, hadViewer) {
+  function tilesetWelcomeCamera(world, prevWorld, hadViewer, msg) {
     const cam = tilesetCamera(world);
     if (!cam) return null;
+    // Any admin world reset (including switching to another preset) respawns
+    // at the close gallery camera.
+    if (msg && msg.reset) return cam;
     const same = prevWorld && prevWorld.format === 'wfc-tileset' &&
       prevWorld.mode === world.mode && prevWorld.preset === world.preset;
     if (hadViewer && same) return null;

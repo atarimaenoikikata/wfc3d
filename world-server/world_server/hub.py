@@ -212,8 +212,8 @@ class WorldHub:
         if not self._closed:
             self.broadcast_status()
 
-    def welcome_payload(self, session: Session) -> dict:
-        return {
+    def welcome_payload(self, session: Session, *, reset: bool = False) -> dict:
+        payload = {
             "type": "welcome",
             "protocol": 1,
             "role": session.role,
@@ -222,6 +222,9 @@ class WorldHub:
             "palette": self.world_palette,
             "env": self.world_env,
         }
+        if reset:
+            payload["reset"] = True
+        return payload
 
     def send_welcome(self, session: Session) -> None:
         session.send_json(self.welcome_payload(session))
@@ -447,7 +450,7 @@ class WorldHub:
         self._admin_result(session, action, True, message=message)
         for s in self.sessions.values():
             if not s.closed:
-                s.send_json(self.welcome_payload(s))
+                s.send_json(self.welcome_payload(s, reset=True))
         self.broadcast_status()
         self.broadcast_stats()
 

@@ -489,6 +489,38 @@ check('wfc-tileset hides GPC loading overlay and pending placeholders', () => {
     switched.ui.calls.loading.length - 1], '');
 });
 
+check('welcomeCamera receives the reset flag on world resets', () => {
+  const seen = [];
+  const timers = makeTimers();
+  const ui = makeUI();
+  const viewers = [];
+  const controller = App.createController({
+    WebSocketImpl: FakeWS, url: 'ws://test/ws', ui, setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout, reconnectDelayMs: 100, maxReconnectDelayMs: 400,
+    now: () => 0,
+    viewerFactory: (palette, env) => { const v = new FakeViewer(palette, env); viewers.push(v); return v; },
+    initialEye: () => [8, 26, 8],
+    welcomeCamera: (world, prev, hadViewer, msg) => {
+      seen.push({ world, prev, hadViewer, reset: !!(msg && msg.reset) });
+      return null;
+    },
+  });
+  controller.start('pw');
+  const ws = () => FakeWS.instances[FakeWS.instances.length - 1];
+  ws().open(); ws().receive(WELCOME);
+  const resetWorld = Object.assign({}, JSON.parse(WELCOME).world,
+    { format: 'wfc-tileset', preset: 'grove', mode: 'fine' });
+  const resetWelcome = JSON.stringify(Object.assign(JSON.parse(WELCOME),
+    { reset: true, world: resetWorld }));
+  ws().receive(resetWelcome);
+  assert.strictEqual(seen.length, 2);
+  assert.strictEqual(seen[0].reset, false);
+  assert.strictEqual(seen[1].reset, true);
+  assert.strictEqual(seen[1].hadViewer, true);
+  assert.strictEqual(seen[1].prev.preset, 'caves');
+  assert.strictEqual(seen[1].world.preset, 'grove');
+});
+
 check('binary chunks, stats, removal, camera changes and errors', () => {
   const { controller, ui, viewers, ws } = setup();
   controller.start('pw'); ws().open(); ws().receive(WELCOME);

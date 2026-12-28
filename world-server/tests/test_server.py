@@ -804,8 +804,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(seen[-1][1]["ok"])
                 self.assertEqual(seen[-1][1]["message"],
                                  "Settings applied; world reset.")
-                await admin.wait_for(
+                welcome = await admin.wait_for(
                     lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertTrue(welcome[-1][1].get("reset"))
                 self.assertEqual(service.store.stats()["chunks"], 0)
                 self.assertEqual(service.memory_stats()["chunks"], 0)
                 self.assertEqual(len(gen.reconfigures), 1)

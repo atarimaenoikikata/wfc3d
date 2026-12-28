@@ -482,7 +482,7 @@
       if (typeof viewer.setCameraLookListener === 'function')
         viewer.setCameraLookListener(() => { sendCamera(false); });
       const welcomeCamera = typeof opts.welcomeCamera === 'function'
-        ? opts.welcomeCamera(world, prevWorld, hadViewer) : null;
+        ? opts.welcomeCamera(world, prevWorld, hadViewer, msg) : null;
       if (welcomeCamera && Array.isArray(welcomeCamera.eye)) {
         viewer.setEye(welcomeCamera.eye);
         if (Array.isArray(welcomeCamera.forward) &&
