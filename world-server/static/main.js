@@ -56,6 +56,18 @@
       garden: 'garden — Morton CSG garden',
       spires: 'spires — Morton CSG spires',
     },
+    graph: {
+      chambers: 'chambers — graph chambers and halls',
+      bridges: 'bridges — graph bridges and spans',
+    },
+    percolation: {
+      caverns: 'caverns — percolation cave network',
+      channels: 'channels — connected percolation channels',
+    },
+    regions: {
+      hills: 'hills — region-graph rolling hills',
+      caverns: 'caverns — region-graph cave systems',
+    },
   };
 
   const MODE_LABELS = {
@@ -66,6 +78,9 @@
     pruned: 'pruned — carved candidate scaffold + LNH BFS pruning',
     fields: 'fields — Morton fields world',
     csg: 'csg — Morton CSG world',
+    graph: 'graph — persistent feature-graph terrain',
+    percolation: 'percolation — connected-component caves',
+    regions: 'regions — region-graph macro terrain',
     fine: 'fine — 2³ tile board',
     macro: 'macro — 4³ macro tile board',
   };
@@ -450,8 +465,14 @@
       } else if (format === 'morton') {
         if (mode === 'hierarchical') {
           note.textContent = 'morton hierarchical runs two-level WFC on the GPC: 4³ macro tiles first, then macro-constrained 2³ fine tiles, with fine and macro domains in Morton-keyed LNH structure 1. field, biomes, solidity and attempts apply; field mixed forces biomes on; canopy and CSG presets do not apply. Preset selects the fine tileset, palette and macro tileset.';
+        } else if (mode === 'graph') {
+          note.textContent = 'morton graph runs the A-minimal persistent feature-graph generator on the GPC with its own preset list (chambers/bridges). seed and solidity apply; field, canopy, biomes and attempts are hidden and not sent. Other morton modes are fields (hills/caverns), csg (garden/spires), percolation (caverns/channels), regions (hills/caverns) and hierarchical. Preset still selects the palette and atmosphere.';
+        } else if (mode === 'percolation') {
+          note.textContent = 'morton percolation runs the connected-component cave generator on the GPC with its own preset list (caverns/channels). seed and solidity apply; field, canopy, biomes and attempts are hidden and not sent. Other morton modes are fields (hills/caverns), csg (garden/spires), graph (chambers/bridges), regions (hills/caverns) and hierarchical. Preset still selects the palette and atmosphere.';
+        } else if (mode === 'regions') {
+          note.textContent = 'morton regions runs the region-graph macro-structure generator on the GPC with its own preset list (hills/caverns). seed and solidity apply; field, canopy, biomes and attempts are hidden and not sent. Other morton modes are fields (hills/caverns), csg (garden/spires), graph (chambers/bridges), percolation (caverns/channels) and hierarchical. Preset still selects the palette and atmosphere.';
         } else {
-          note.textContent = 'morton builds a global Morton-key LNH world from the seed and solidity. fields uses hills/caverns and csg uses garden/spires (own CSG preset list); field, canopy, biomes and attempts are hidden and not sent. Preset still selects the palette and atmosphere.';
+          note.textContent = 'morton builds a global Morton-key LNH world from the seed and solidity. fields uses hills/caverns and csg uses garden/spires; graph (chambers/bridges), percolation (caverns/channels) and regions (hills/caverns) are the graph-native modes (each has its own CSG preset list), and hierarchical uses two-level WFC. For non-hierarchical modes field, canopy, biomes and attempts are hidden and not sent. Preset still selects the palette and atmosphere.';
         }
       } else if (showWfc) {
         note.textContent = 'chunks WFC modes generate geometry from WFC, with optional sweeping canopy overlay and biomes; field, canopy, biomes, solidity and attempts apply; field mixed switches terrain families across biomes and forces biomes on. CSG preset applies only to primitives/pruned. Preset still selects the palette and atmosphere.';

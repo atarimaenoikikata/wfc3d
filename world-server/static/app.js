@@ -24,7 +24,7 @@
   const FORMATS = ['chunks', 'morton', 'wfc-tileset'];
   const MODES_BY_FORMAT = {
     chunks: ['wfc', 'hybrid', 'primitives', 'pruned'],
-    morton: ['fields', 'csg', 'hierarchical'],
+    morton: ['fields', 'csg', 'graph', 'percolation', 'regions', 'hierarchical'],
     'wfc-tileset': ['fine', 'macro'],
   };
 
@@ -34,12 +34,13 @@
   }
 
   // WFC-only world settings apply to chunks wfc/hybrid and to Morton
-  // hierarchical; primitives/pruned emit integer geometry and Morton
-  // fields/csg use their global Morton-key LNH world, so those do not use
-  // field/attempts (Morton fields/csg still use solidity).  The seed is always
-  // sent.  The canopy overlay is an optional generation flag for all chunks
-  // modes (WFC and the LNH-only CSG layer modes).  Biomes are an optional
-  // WFC-only generation flag (chunks wfc/hybrid and Morton hierarchical).
+  // hierarchical; primitives/pruned emit integer geometry and the other Morton
+  // modes (fields/csg and the graph-native graph/percolation/regions modes)
+  // use their global Morton-key LNH world, so those do not use field/attempts
+  // (all Morton modes still use solidity).  The seed is always sent.  The
+  // canopy overlay is an optional generation flag for all chunks modes (WFC
+  // and the LNH-only CSG layer modes).  Biomes are an optional WFC-only
+  // generation flag (chunks wfc/hybrid and Morton hierarchical).
   function modeUsesWfc(mode, format) {
     if ((format || 'chunks') === 'morton') return mode === 'hierarchical';
     if ((format || 'chunks') === 'wfc-tileset') return false;
@@ -59,10 +60,10 @@
     return mode === 'wfc' || mode === 'hybrid';
   }
 
-  // CSG geometry presets apply to chunks primitives/pruned and to Morton
-  // fields/csg; wfc/hybrid and Morton hierarchical use WFC layers for their
-  // geometry (all chunks modes can also enable the optional canopy overlay).
-  // Each mode has its own preset set.
+  // CSG geometry presets apply to chunks primitives/pruned and to all Morton
+  // modes except hierarchical; wfc/hybrid and Morton hierarchical use WFC
+  // layers for their geometry (all chunks modes can also enable the optional
+  // canopy overlay).  Each mode has its own preset set.
   const CSG_PRESETS_BY_MODE = {
     primitives: ['garden', 'spires', 'caverns', 'crystals'],
     pruned: ['lattice', 'roots', 'coral', 'ruins'],
@@ -70,6 +71,9 @@
   const MORTON_PRESETS_BY_MODE = {
     fields: ['hills', 'caverns'],
     csg: ['garden', 'spires'],
+    graph: ['chambers', 'bridges'],
+    percolation: ['caverns', 'channels'],
+    regions: ['hills', 'caverns'],
   };
 
   function modeUsesCsgPreset(mode, format) {

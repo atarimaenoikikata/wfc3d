@@ -427,9 +427,12 @@ class StoreTests(unittest.TestCase):
         )
         self.assertEqual(
             WORLD_MODES, ("wfc", "hybrid", "primitives", "pruned"))
-        self.assertEqual(morton_modes(), ("fields", "csg", "hierarchical"))
+        self.assertEqual(morton_modes(), (
+            "fields", "csg", "graph", "percolation", "regions",
+            "hierarchical"))
         self.assertEqual(modes_for_format("morton"),
-                         ("fields", "csg", "hierarchical"))
+                         ("fields", "csg", "graph", "percolation", "regions",
+                          "hierarchical"))
         self.assertEqual(csg_presets_for_mode_format("hierarchical", "morton"),
                          ())
         cfg = Config(password="u", admin_password="a", format="morton",
@@ -651,6 +654,112 @@ class StoreTests(unittest.TestCase):
                                        "seed": 1, "solidity": 0.3})
             self.assertEqual(norm["mode"], "fields")
             self.assertEqual(norm["csg_preset"], "hills")
+
+    def test_graph_native_morton_modes_identity_and_validation(self):
+        from world_server.config import (
+            GRAPH_WORLD_VERSION, all_csg_presets,
+            all_csg_presets_for_format, all_world_modes,
+            csg_presets_for_mode_format, default_csg_preset_for,
+            mode_uses_biomes, morton_modes, morton_presets_for_mode,
+            world_identity_for,
+        )
+        expected = {
+            "graph": ("chambers", "bridges"),
+            "percolation": ("caverns", "channels"),
+            "regions": ("hills", "caverns"),
+        }
+        self.assertEqual(morton_modes(), (
+            "fields", "csg", "graph", "percolation", "regions",
+            "hierarchical"))
+        for mode, presets in expected.items():
+            self.assertIn(mode, all_world_modes())
+            self.assertEqual(morton_presets_for_mode(mode), presets)
+            self.assertEqual(csg_presets_for_mode_format(mode, "morton"),
+                             presets)
+            self.assertEqual(default_csg_preset_for(mode, "morton"),
+                             presets[0])
+            self.assertFalse(mode_uses_biomes("morton", mode))
+            cfg = Config(password="u", admin_password="a", format="morton",
+                         mode=mode, preset="caves", seed=7, solidity=0.4,
+                         biomes=True, canopy=True, field="terrain",
+                         attempts=9)
+            self.assertEqual(cfg.mode, mode)
+            self.assertEqual(cfg.csg_preset, presets[0])
+            self.assertFalse(cfg.biomes)
+            ident = cfg.world_identity()
+            self.assertEqual(ident, {
+                "format": "morton",
+                "preset": "caves",
+                "seed": 7,
+                "field_args": {"solidity": 0.4},
+                "mode": mode,
+                "csg_preset": presets[0],
+                "graph_version": GRAPH_WORLD_VERSION,
+            })
+            self.assertNotIn("morton_version", ident)
+            self.assertNotIn("biomes", ident)
+            # Irrelevant fields do not change the identity.
+            ignored = apply_patch(cfg, {
+                "field": "caverns", "attempts": 3, "canopy": True,
+                "biomes": True,
+            })
+            self.assertEqual(ignored.world_identity(), ident)
+            # Preset and mode distinguish identities; default and explicit
+            # presets differ.
+            other_preset = apply_patch(cfg, {"csg_preset": presets[1]})
+            self.assertEqual(other_preset.csg_preset, presets[1])
+            self.assertEqual(other_preset.world_identity()["csg_preset"],
+                             presets[1])
+            self.assertNotEqual(other_preset.world_identity(), ident)
+            # Invalid presets from another mode are rejected.
+            with self.assertRaises(ValueError):
+                Config(password="u", admin_password="a", format="morton",
+                       mode=mode, csg_preset="garden")
+            with self.assertRaises(ValueError):
+                apply_patch(cfg, {"csg_preset": "garden"})
+        # All three modes are distinct worlds even with the same settings.
+        identities = [
+            Config(password="u", admin_password="a", format="morton",
+                   mode=mode, preset="caves", seed=1, solidity=0.3
+                   ).world_identity()
+            for mode in expected
+        ]
+        self.assertEqual(len({repr(sorted(i.items()))
+                              for i in identities}), 3)
+        # New presets are exposed in the union for CLI choices.
+        union = all_csg_presets_for_format("morton")
+        for presets in expected.values():
+            for preset in presets:
+                self.assertIn(preset, union)
+        for preset in ("chambers", "bridges", "channels"):
+            self.assertIn(preset, all_csg_presets())
+        # CLI/default resolution accepts new modes and their default presets.
+        empty_cli = {k: None for k in
+                     ("format", "preset", "field", "canopy", "biomes", "mode",
+                      "seed", "solidity", "attempts", "csg_preset",
+                      "view_radius", "view_height", "memory_chunks",
+                      "lnh_chunks")}
+        for mode, presets in expected.items():
+            resolved = resolve_world_settings(
+                {**empty_cli, "format": "morton", "mode": mode}, None)
+            self.assertEqual((resolved["format"], resolved["mode"],
+                              resolved["csg_preset"]),
+                             ("morton", mode, presets[0]))
+            self.assertFalse(resolved["biomes"])
+            with self.assertRaises(ValueError):
+                resolve_world_settings(
+                    {**empty_cli, "format": "morton", "mode": mode,
+                     "csg_preset": "garden"}, None)
+        with self.assertRaises(ValueError):
+            resolve_world_settings(
+                {**empty_cli, "format": "morton", "mode": "bogus"}, None)
+        # world_identity_for normalises invalid/omitted presets.
+        ident = world_identity_for({
+            "format": "morton", "mode": "graph", "preset": "caves",
+            "seed": 2, "solidity": 0.5, "csg_preset": "garden",
+        })
+        self.assertEqual(ident["csg_preset"], "chambers")
+        self.assertEqual(ident["graph_version"], GRAPH_WORLD_VERSION)
 
     def test_wfc_tileset_config_identity_settings_and_store(self):
         from world_server.config import (

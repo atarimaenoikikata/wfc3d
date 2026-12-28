@@ -167,11 +167,13 @@
         update with the mode), use the seed and support the optional canopy
         overlay; field, biomes, solidity and attempts are WFC-only and are not
         sent for them. morton builds a global Morton-key LNH world from the
-        seed and solidity: fields (hills/caverns) and csg (garden/spires) each
-        have their own CSG preset list and ignore field/canopy/biomes/attempts.
-        morton hierarchical (4³ macro + 2³ fine WFC) uses field, biomes,
-        solidity and attempts with fine and macro domains in Morton-keyed LNH
-        and no CSG preset. wfc-tileset shows the
+        seed and solidity: fields (hills/caverns), csg (garden/spires),
+        graph (chambers/bridges), percolation (caverns/channels) and
+        regions (hills/caverns) each have their own CSG preset list and
+        ignore field/canopy/biomes/attempts. morton hierarchical
+        (4³ macro + 2³ fine WFC) uses field, biomes, solidity and attempts with
+        fine and macro domains in Morton-keyed LNH and no CSG preset.
+        wfc-tileset shows the
         preset's fine (2³) and macro (4³) tilesets together as two floating 8×8
         boards side-by-side, separated by one empty chunk, in an empty world
         with no GPC/kernel. Only preset applies; mode, seed, field, canopy,

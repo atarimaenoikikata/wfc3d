@@ -32,21 +32,27 @@ world-server (aiohttp)
 - `chunks` (default) — per-chunk WFC / LNH-layer chunk sources.  `--mode`
   selects one of `wfc`, `hybrid`, `primitives` or `pruned` (below).
 - `morton` — Morton-keyed LNH worlds generated on the GPC.  `--mode` selects
-  `fields`, `csg` or `hierarchical`; all produce final 4096-byte voxel
-  payloads.  `fields` and `csg` ignore the WFC `field`, `canopy`, `biomes` and
-  `attempts` settings (stored but hidden in the admin panel) and each has its own CSG preset list:
-  `fields` uses `hills` (default) and `caverns`; `csg` uses `garden` (default)
-  and `spires`.  `hierarchical` uses two-level WFC: 4×4×4 macro tiles first,
-  then macro-constrained 2×2×2 fine tiles, with fine and macro domains stored
-  in Morton-keyed LNH structure 1; `field`, `biomes`, `solidity`, `attempts`
-  and the `preset`-selected macro tileset apply, while `canopy` and CSG
-  presets do not.  Switching
+  `fields`, `csg`, `graph`, `percolation`, `regions` or `hierarchical`; all
+  produce final 4096-byte voxel payloads.  `fields`, `csg` and the
+  graph-native modes `graph` (persistent feature-graph terrain, presets
+  `chambers`/`bridges`), `percolation` (connected-component caves, presets
+  `caverns`/`channels`) and `regions` (region-graph macro terrain, presets
+  `hills`/`caverns`) ignore the WFC `field`, `canopy`, `biomes` and `attempts`
+  settings (stored but hidden in the admin panel) and each has its own CSG
+  preset list: `fields` uses `hills` (default) and `caverns`; `csg` uses
+  `garden` (default) and `spires`; `graph`, `percolation` and `regions` use
+  their first preset by default.  `hierarchical` uses two-level WFC: 4×4×4
+  macro tiles first, then macro-constrained 2×2×2 fine tiles, with fine and
+  macro domains stored in Morton-keyed LNH structure 1; `field`, `biomes`,
+  `solidity`, `attempts` and the `preset`-selected macro tileset apply, while
+  `canopy` and CSG presets do not.  Switching
   format or mode resets the world; the `fields`/`csg` identity records
   `format`, `preset`, `seed`, `field_args.solidity`, `mode`, `csg_preset` and
-  `morton_version`; the `hierarchical` identity records `format`, `preset`,
-  `field`, `seed`, `field_args.solidity`, `attempts`, `mode` and
-  `hier_version` (1) with no `csg_preset`, plus `"biomes": true` only when
-  biomes are enabled.
+  `morton_version`; the graph-native modes record the same fields plus
+  `graph_version` (1) instead of `morton_version`; the `hierarchical` identity
+  records `format`, `preset`, `field`, `seed`, `field_args.solidity`,
+  `attempts`, `mode` and `hier_version` (1) with no `csg_preset`, plus
+  `"biomes": true` only when biomes are enabled.
 - `wfc-tileset` — CPU-only floating WFC tileset gallery (no GPC or kernel
   needed).  It always shows both the preset's fine 2×2×2 tiles and the 4×4×4
   hierarchical macro tiles from
@@ -336,11 +342,13 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   option list: `primitives`: `garden`, `spires`, `caverns`, `crystals`;
   `pruned`: `lattice`, `roots`, `coral`, `ruins`) and hide/omit the WFC-only
   fields (`field`, `solidity`, `attempts`).
-  In the `morton` format, `mode` lists `fields`, `csg` and `hierarchical`.
-  For `fields`/`csg`, `seed` and `solidity` are shown/sent,
-  `field`/`canopy`/`attempts` are hidden and omitted, and `csg_preset` is shown
-  with the morton list (`fields`: `hills`, `caverns`; `csg`: `garden`,
-  `spires`).  For `hierarchical`, `field`, `biomes`, `solidity` and
+  In the `morton` format, `mode` lists `fields`, `csg`, `graph`,
+  `percolation`, `regions` and `hierarchical`.  For all non-hierarchical
+  modes, `seed` and `solidity` are shown/sent, `field`/`canopy`/`attempts` are
+  hidden and omitted, and `csg_preset` is shown with the mode-specific morton
+  list (`fields`: `hills`, `caverns`; `csg`: `garden`, `spires`; `graph`:
+  `chambers`, `bridges`; `percolation`: `caverns`, `channels`; `regions`:
+  `hills`, `caverns`).  For `hierarchical`, `field`, `biomes`, `solidity` and
   `attempts` are shown/sent and `canopy`/`csg_preset` are hidden/omitted.
   `preset` remains because it still selects
   the palette/atmosphere.  **Apply & Reset** always resets the world, even if no
@@ -368,14 +376,14 @@ shared world):
 |---|---|---|
 | `--format` | `chunks` | chunk-source format (`chunks` per-chunk WFC/LNH layers, `morton` global Morton-key LNH world, `wfc-tileset` CPU-only floating WFC tileset gallery) |
 | `--preset` | `grove` | tileset preset (`caves`, `islands`, `terrain`, `spires`, `arches`, `grove`); selects the tileset shown by `wfc-tileset` |
-| `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `plateaus`, `mixed`); `mixed` switches terrain families across biome regions and forces `biomes` on; ignored by `morton` `fields`/`csg` and `wfc-tileset`, used by `morton` `hierarchical` |
+| `--field` | `caverns` | density field (`uniform`, `terrain`, `caverns`, `islands`, `spires`, `plateaus`, `mixed`); `mixed` switches terrain families across biome regions and forces `biomes` on; ignored by `morton` `fields`/`csg`/`graph`/`percolation`/`regions` and `wfc-tileset`, used by `morton` `hierarchical` |
 | `--canopy` / `--no-canopy` | off | enable/disable the sweeping canopy overlay for all `chunks` modes (`wfc`, `hybrid`, `primitives`, `pruned`); independent of the density field (ignored by `morton` and `wfc-tileset`) |
-| `--biomes` / `--no-biomes` | off (or stored world) | enable/disable regional biome variation of the density field for WFC-backed generators (`chunks` `wfc`/`hybrid`, `morton` `hierarchical`); ignored and normalised to false by `chunks` `primitives`/`pruned`, `morton` `fields`/`csg` and `wfc-tileset` |
-| `--mode` | `primitives` (`chunks`) / `fields` (`morton`) / `fine` (`wfc-tileset`) | `chunks`: `wfc`, `hybrid`, `primitives`, `pruned`; `morton`: `fields`, `csg`, `hierarchical`; `wfc-tileset`: `fine`, `macro` |
+| `--biomes` / `--no-biomes` | off (or stored world) | enable/disable regional biome variation of the density field for WFC-backed generators (`chunks` `wfc`/`hybrid`, `morton` `hierarchical`); ignored and normalised to false by `chunks` `primitives`/`pruned`, `morton` `fields`/`csg`/`graph`/`percolation`/`regions` and `wfc-tileset` |
+| `--mode` | `primitives` (`chunks`) / `fields` (`morton`) / `fine` (`wfc-tileset`) | `chunks`: `wfc`, `hybrid`, `primitives`, `pruned`; `morton`: `fields`, `csg`, `graph`, `percolation`, `regions`, `hierarchical`; `wfc-tileset`: `fine`, `macro` |
 | `--seed` | `20260214` | world seed (WFC/canopy, seeded CSG presets and morton worlds); ignored by `wfc-tileset` |
 | `--solidity` | `0.30` | density field solidity (also morton solidity); ignored by `wfc-tileset` |
-| `--attempts` | `4` | attempts per seam-tolerance step; ignored by `morton` `fields`/`csg` and `wfc-tileset`, used by `morton` `hierarchical` |
-| `--csg-preset` | `spires` for `primitives`, otherwise mode default | `chunks` `primitives`: `spires` (default), `garden`, `caverns`, `crystals`; `chunks` `pruned`: `lattice` (default), `roots`, `coral`, `ruins`; `morton` `fields`: `hills` (default), `caverns`; `morton` `csg`: `garden` (default), `spires`; ignored by `morton` `hierarchical` and `wfc-tileset` |
+| `--attempts` | `4` | attempts per seam-tolerance step; ignored by `morton` `fields`/`csg`/`graph`/`percolation`/`regions` and `wfc-tileset`, used by `morton` `hierarchical` |
+| `--csg-preset` | `spires` for `primitives`, otherwise mode default | `chunks` `primitives`: `spires` (default), `garden`, `caverns`, `crystals`; `chunks` `pruned`: `lattice` (default), `roots`, `coral`, `ruins`; `morton` `fields`: `hills` (default), `caverns`; `morton` `csg`: `garden` (default), `spires`; `morton` `graph`: `chambers` (default), `bridges`; `morton` `percolation`: `caverns` (default), `channels`; `morton` `regions`: `hills` (default), `caverns`; ignored by `morton` `hierarchical` and `wfc-tileset` |
 | `--view-radius` | `5` | horizontal (XZ) chunk radius around each camera, `0..12`; fractional values allowed (with height 5: radius 0 = 11 chunks, 1 = 55, 2 = 143, 5 = 891) |
 | `--view-height` | `5` | vertical (Y) chunk half-height around each camera, `0..12`; fractional values allowed (with radius 0: height 0 = 1 chunk, 2 = 5) |
 | `--memory-chunks` | `2000` | hot voxel payloads kept in server RAM |
@@ -411,7 +419,9 @@ baseline preset for its mode (`garden` for `primitives`, `lattice` for
 explicitly)) with no `format` key, so existing databases resume unchanged as
 `chunks`.  For `morton` `fields`/`csg` worlds the identity records
 `format: "morton"`, `preset`, `seed`, `field_args.solidity`, `mode`,
-`csg_preset` and `morton_version`; for `morton` `hierarchical` it records
+`csg_preset` and `morton_version`; for `morton` `graph`/`percolation`/`regions`
+it records the same fields with `graph_version` (1) instead of
+`morton_version`; for `morton` `hierarchical` it records
 `format: "morton"`, `preset`, `field`, `seed`, `field_args.solidity`,
 `attempts`, `mode: "hierarchical"` and `hier_version` (1), without
 `csg_preset`, plus `biomes: true` only when biomes are enabled.  For
@@ -515,7 +525,10 @@ Client -> server JSON:
   `"csg_preset": "garden"|"spires"|"caverns"|"crystals"`; for `pruned`, pass
   `"csg_preset": "lattice"|"roots"|"coral"|"ruins"`; for `morton` `fields`,
   pass `"csg_preset": "hills"|"caverns"`; for `morton` `csg`, pass
-  `"csg_preset": "garden"|"spires"`.  Pass
+  `"csg_preset": "garden"|"spires"`; for `morton` `graph`, pass
+  `"csg_preset": "chambers"|"bridges"`; for `morton` `percolation`, pass
+  `"csg_preset": "caverns"|"channels"`; for `morton` `regions`, pass
+  `"csg_preset": "hills"|"caverns"`.  Pass
   `"format": "chunks"|"morton"|"wfc-tileset"` to switch formats; when
   format/mode changes without `csg_preset`, the new format/mode default is
   selected.  For `wfc-tileset`, pass `"preset"` (and optionally legacy

@@ -16,6 +16,7 @@ from wfc3d.layers import (
 WORLD_MODES = ("wfc", "hybrid", "primitives", "pruned")
 WORLD_FORMATS = ("chunks", "morton", "wfc-tileset")
 MORTON_WORLD_VERSION = 1
+GRAPH_WORLD_VERSION = 1
 HIER_VERSION = 1
 MORTON_HIER_MODE = "hierarchical"
 TILESET_GALLERY_VERSION = 1
@@ -50,27 +51,54 @@ WORLD_KEYS = GENERATION_KEYS + RUNTIME_KEYS
 # Fallback copies of the tiny wfc3d.morton contract.  They are only used when
 # wfc3d.morton is not importable yet (e.g. lightweight unit tests that use fake
 # generators); the real module is imported lazily whenever available.
-_MORTON_FALLBACK_MODES = ("fields", "csg", MORTON_HIER_MODE)
+_MORTON_FALLBACK_BASE_MODES = ("fields", "csg")
+_GEN_MODE_FALLBACK_MODES = ("graph", "percolation", "regions")
+_MORTON_FALLBACK_MODES = (_MORTON_FALLBACK_BASE_MODES +
+                          _GEN_MODE_FALLBACK_MODES + (MORTON_HIER_MODE,))
 _MORTON_FALLBACK_PRESETS = {
     "fields": ("hills", "caverns"),
     "csg": ("garden", "spires"),
+    "graph": ("chambers", "bridges"),
+    "percolation": ("caverns", "channels"),
+    "regions": ("hills", "caverns"),
 }
 
 
 def morton_modes() -> tuple[str, ...]:
+    modes: list[str] = []
     try:
         from wfc3d import morton
+        modes.extend(morton.MORTON_MODES)
     except ImportError:
-        return _MORTON_FALLBACK_MODES
-    modes = tuple(morton.MORTON_MODES)
+        modes.extend(_MORTON_FALLBACK_BASE_MODES)
+    try:
+        from wfc3d import gen_modes
+        modes.extend(gen_modes.MORTON_MODES)
+    except ImportError:
+        modes.extend(_GEN_MODE_FALLBACK_MODES)
     if MORTON_HIER_MODE not in modes:
-        modes += (MORTON_HIER_MODE,)
-    return modes
+        modes.append(MORTON_HIER_MODE)
+    # Preserve order while removing duplicates.
+    return tuple(dict.fromkeys(modes))
+
+
+def _is_gen_mode(mode: str) -> bool:
+    try:
+        from wfc3d import gen_modes
+    except ImportError:
+        return mode in _GEN_MODE_FALLBACK_MODES
+    return gen_modes.is_generated_mode(mode)
 
 
 def morton_presets_for_mode(mode: str) -> tuple[str, ...]:
     if mode == MORTON_HIER_MODE:
         return ()
+    if _is_gen_mode(mode):
+        try:
+            from wfc3d import gen_modes
+            return tuple(gen_modes.presets_for_mode(mode))
+        except ImportError:
+            return tuple(_MORTON_FALLBACK_PRESETS.get(mode, ()))
     try:
         from wfc3d import morton
     except ImportError:
@@ -140,6 +168,13 @@ def default_csg_preset_for(mode: str, format_: str = "chunks") -> str:
             # Hierarchical Morton mode has no CSG preset; keep a hidden
             # default for the shared persisted settings shape.
             return "garden"
+        if _is_gen_mode(mode):
+            try:
+                from wfc3d import gen_modes
+                return str(gen_modes.default_preset(mode))
+            except ImportError:
+                presets = morton_presets_for_mode(mode)
+                return presets[0] if presets else "hills"
         try:
             from wfc3d import morton
         except ImportError:
@@ -214,15 +249,21 @@ def world_identity_for(settings: dict) -> dict:
         csg_preset = s.get("csg_preset")
         if csg_preset not in allowed:
             csg_preset = default_csg_preset_for(mode, "morton")
-        return {
+        identity = {
             "format": "morton",
             "preset": s["preset"],
             "seed": int(s["seed"]),
             "field_args": {"solidity": float(s["solidity"])},
             "mode": mode,
             "csg_preset": csg_preset,
-            "morton_version": MORTON_WORLD_VERSION,
         }
+        if _is_gen_mode(mode):
+            # Experimental graph-native modes have their own versioned
+            # identity; fields/csg keep their byte-compatible identity.
+            identity["graph_version"] = GRAPH_WORLD_VERSION
+        else:
+            identity["morton_version"] = MORTON_WORLD_VERSION
+        return identity
     identity = {
         "preset": s["preset"],
         "field": s["field"],
@@ -308,8 +349,17 @@ def resolve_world_settings(cli: dict, db_meta: dict | None) -> dict:
             raise ValueError(
                 "mode must be one of: " +
                 ", ".join(modes_for_format(out["format"])))
-        if cli["csg_preset"] is None:
-            out["csg_preset"] = default_csg_preset_for(out["mode"], out["format"])
+        allowed = csg_presets_for_mode_format(out["mode"], out["format"])
+        if not allowed:
+            out["csg_preset"] = default_csg_preset_for(
+                out["mode"], out["format"])
+        elif cli["csg_preset"] is None:
+            out["csg_preset"] = default_csg_preset_for(
+                out["mode"], out["format"])
+        elif out["csg_preset"] not in allowed:
+            raise ValueError(
+                f"csg_preset for mode {out['mode']} must be one of: " +
+                ", ".join(allowed))
         if not mode_uses_biomes(out["format"], out["mode"]):
             out["biomes"] = False
         elif field_forces_biomes(out["field"]):

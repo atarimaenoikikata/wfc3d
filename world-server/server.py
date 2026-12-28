@@ -140,10 +140,13 @@ def parse_args(argv=None):
                          "presets, optional --canopy overlay), pruned (seeded "
                          "candidate scaffolds + erosion + LNH BFS pruning, "
                          "optional --canopy overlay); morton uses "
-                         "fields, csg or hierarchical (4³ macro + 2³ fine WFC "
-                         "in Morton-keyed LNH); wfc-tileset uses fine (2³ tile "
-                         "board) or macro (4³ macro tile board) (default: "
-                         "stored, else wfc/fields/fine)")
+                         "fields, csg, graph (persistent feature-graph), "
+                         "percolation (connected-component caves), regions "
+                         "(region-graph macro terrain) or hierarchical "
+                         "(4³ macro + 2³ fine WFC in Morton-keyed LNH); "
+                         "wfc-tileset uses fine (2³ tile board) or macro "
+                         "(4³ macro tile board) (default: stored, else "
+                         "wfc/fields/fine)")
     ap.add_argument("--seed", type=int, default=None,
                     help="world seed (ignored by wfc-tileset; default: stored world, else 20260214)")
     ap.add_argument("--solidity", type=float, default=None,
@@ -154,10 +157,13 @@ def parse_args(argv=None):
                     help="CSG geometry preset: chunks primitives uses "
                          "garden|spires|caverns|crystals, pruned uses "
                          "lattice|roots|coral|ruins; morton fields uses "
-                         "hills|caverns, morton csg uses garden|spires; "
-                         "morton hierarchical and wfc-tileset ignore it "
-                         "(default: stored world, else spires for primitives, "
-                         "otherwise the mode's first preset)")
+                         "hills|caverns, morton csg uses garden|spires, "
+                         "morton graph uses chambers|bridges, morton "
+                         "percolation uses caverns|channels, morton regions "
+                         "uses hills|caverns; morton hierarchical and "
+                         "wfc-tileset ignore it (default: stored world, else "
+                         "spires for primitives, otherwise the mode's first "
+                         "preset)")
     ap.add_argument("--view-radius", type=float, default=None,
                     help="horizontal (XZ) chunk radius around each camera (0..12); "
                          "fractional values allowed (default: stored, else 5)")

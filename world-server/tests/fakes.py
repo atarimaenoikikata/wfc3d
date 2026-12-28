@@ -11,6 +11,7 @@ import numpy as np
 from aiohttp import WSMsgType, web
 
 from world_server.app import create_app
+from world_server.config import default_csg_preset_for
 from world_server.protocol import unpack_chunk
 
 
@@ -36,10 +37,16 @@ class FakeGenerator:
         self.preset = preset
         self.canopy = bool(canopy)
         self.biomes = bool(biomes)
-        self.csg_preset = csg_preset if csg_preset is not None else (
-            "hills" if format == "morton" and mode == "fields" else "garden")
+        self.csg_preset = (csg_preset if csg_preset is not None else
+                           self._default_csg_preset(format, mode))
         self.reconfigures: list[dict] = []
         self._last_morton_meta: dict = {}
+
+    @staticmethod
+    def _default_csg_preset(format, mode):
+        if format == "morton":
+            return default_csg_preset_for(mode, "morton")
+        return "garden"
 
     def reconfigure(self, tileset, *, seed, field, field_args, attempts, lnh_chunks,
                     mode="wfc", csg_preset=None, format="chunks", preset=None,
@@ -53,8 +60,7 @@ class FakeGenerator:
         self.canopy = bool(canopy)
         self.biomes = bool(biomes)
         if csg_preset is None:
-            csg_preset = ("hills" if format == "morton" and mode == "fields"
-                          else "garden")
+            csg_preset = self._default_csg_preset(format, mode)
         self.csg_preset = csg_preset
         self._last_morton_meta = {}
         self.reconfigures.append({
@@ -143,8 +149,10 @@ class FakeGenerator:
             return out
         if self.format == "morton":
             meta = self._last_morton_meta
+            mode_out = (self.mode if self.mode in (
+                "graph", "percolation", "regions") else "morton")
             return {"chunks": 0, "limit": self.lnh_limit, "cells": 0,
-                    "mode": "morton", "format": "morton",
+                    "mode": mode_out, "format": "morton",
                     "csg_preset": self.csg_preset,
                     "layer_records": int(meta.get("final_count", 0)),
                     "emit_records": int(meta.get("emit_total", 0)),
