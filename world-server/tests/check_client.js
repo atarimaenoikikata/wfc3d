@@ -2,7 +2,9 @@
 //   node world-server/tests/check_client.js
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const assert = require('assert');
 const App = require(path.join(__dirname, '..', 'static', 'app.js'));
 
@@ -624,6 +626,58 @@ check('auth failure stops and returns to login without reconnecting', () => {
   assert.strictEqual(controller.getState().stopped, true);
 });
 
+check('auth_error shows the login error immediately without waiting for close', () => {
+  const { controller, ui, timers, ws } = setup();
+  controller.start('wrong'); ws().open();
+  ws().receive(JSON.stringify({ type: 'auth_error', message: 'Incorrect password.' }));
+  assert.strictEqual(ui.calls.login[ui.calls.login.length - 1], 'Incorrect password.');
+  assert.strictEqual(ui.calls.conn[ui.calls.conn.length - 1][0], 'offline');
+  assert.strictEqual(timers.pending(), 0);
+  assert.strictEqual(controller.getState().stopped, true);
+  assert.strictEqual(controller.getState().authenticated, false);
+});
+
+check('rate-limit and timeout auth failures keep their visible messages', () => {
+  {
+    const { controller, ui, timers, ws } = setup();
+    controller.start('wrong'); ws().open();
+    ws().receive(JSON.stringify({ type: 'auth_error',
+      message: 'Too many failed attempts. Try again in 5s.' }));
+    assert.strictEqual(ui.calls.login[ui.calls.login.length - 1],
+      'Too many failed attempts. Try again in 5s.');
+    assert.strictEqual(timers.pending(), 0);
+    assert.strictEqual(controller.getState().stopped, true);
+  }
+  {
+    const { controller, ui, timers, ws } = setup();
+    controller.start('wrong'); ws().open();
+    ws().serverClose(4429);
+    assert.strictEqual(ui.calls.login[ui.calls.login.length - 1],
+      'Too many failed attempts. Try again later.');
+    assert.strictEqual(timers.pending(), 0);
+    assert.strictEqual(controller.getState().stopped, true);
+  }
+  {
+    const { controller, ui, timers, ws } = setup();
+    controller.start('wrong'); ws().open();
+    ws().serverClose(4408);
+    assert.strictEqual(ui.calls.login[ui.calls.login.length - 1],
+      'Authentication timed out.');
+    assert.strictEqual(timers.pending(), 0);
+    assert.strictEqual(controller.getState().stopped, true);
+  }
+});
+
+check('auth_error followed by an abnormal close still shows the error', () => {
+  const { controller, ui, timers, ws } = setup();
+  controller.start('wrong'); ws().open();
+  ws().receive(JSON.stringify({ type: 'auth_error', message: 'Incorrect password.' }));
+  ws().serverClose(1006);
+  assert.strictEqual(ui.calls.login[ui.calls.login.length - 1], 'Incorrect password.');
+  assert.strictEqual(timers.pending(), 0);
+  assert.strictEqual(controller.getState().stopped, true);
+});
+
 check('unexpected disconnect reconnects, re-authenticates and resyncs the view', () => {
   const { controller, ui, viewers, timers, ws } = setup();
   controller.start('pw'); const first = ws(); first.open(); first.receive(WELCOME);
@@ -730,6 +784,129 @@ check('stop disconnects, clears the view and shows login', () => {
   assert(ui.calls.login.length > 0);
   assert.strictEqual(timers.pending(), 0);
   assert.strictEqual(controller.getState().authenticated, false);
+});
+
+function makeBootstrapDOM() {
+  class ClassList {
+    constructor() { this.items = new Set(); }
+    add(...names) { for (const n of names) this.items.add(n); }
+    remove(...names) { for (const n of names) this.items.delete(n); }
+    contains(name) { return this.items.has(name); }
+    toggle(name, force) {
+      if (force === undefined) force = !this.items.has(name);
+      if (force) this.items.add(name); else this.items.delete(name);
+      return force;
+    }
+    toString() { return Array.from(this.items).join(' '); }
+  }
+  class Element {
+    constructor(id, tag) {
+      this.id = id || ''; this.tagName = String(tag || 'div').toUpperCase();
+      this.classList = new ClassList();
+      this.textContent = ''; this.value = ''; this.disabled = false;
+      this.checked = false; this.dataset = {}; this.style = {}; this.attrs = {};
+      this.listeners = {}; this.children = []; this.focused = 0; this.innerHTML = '';
+    }
+    addEventListener(type, fn) {
+      (this.listeners[type] = this.listeners[type] || []).push(fn);
+    }
+    dispatch(type, ev) {
+      for (const fn of (this.listeners[type] || [])) fn(ev || {});
+    }
+    setAttribute(name, value) { this.attrs[name] = String(value); }
+    getAttribute(name) { return this.attrs[name]; }
+    appendChild(child) { this.children.push(child); return child; }
+    querySelectorAll() { return []; }
+    focus() { this.focused++; }
+    remove() {}
+    select() {}
+  }
+  const elements = new Map();
+  const byId = (id) => {
+    if (!elements.has(id)) {
+      const el = new Element(id);
+      if (id === 'login') el.classList.add('overlay');
+      if (id === 'login-error') el.classList.add('error');
+      elements.set(id, el);
+    }
+    return elements.get(id);
+  };
+  const document = {
+    getElementById: byId,
+    createElement: (tag) => new Element('', tag),
+    addEventListener() {},
+    body: new Element('body', 'body'),
+    execCommand() { return false; },
+  };
+  const window = {
+    innerHeight: 800,
+    addEventListener() {},
+    confirm() { return false; },
+    WebSocket: FakeWS,
+  };
+  const ctx = {
+    window, document, self: null,
+    location: { href: 'http://test/', protocol: 'http:' },
+    navigator: {}, localStorage: { getItem() { return null; }, setItem() {} },
+    console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {},
+    URL, WebSocket: FakeWS, performance,
+    WFC: { createViewer() { return {}; } },
+  };
+  ctx.self = ctx;
+  ctx.globalThis = ctx;
+  return { elements, byId, ctx };
+}
+
+function loadBootstrap() {
+  FakeWS.instances = [];
+  const dom = makeBootstrapDOM();
+  const context = vm.createContext(dom.ctx);
+  const staticDir = path.join(__dirname, '..', 'static');
+  vm.runInContext(fs.readFileSync(path.join(staticDir, 'app.js'), 'utf8'),
+    context, { filename: 'app.js' });
+  vm.runInContext(fs.readFileSync(path.join(staticDir, 'main.js'), 'utf8'),
+    context, { filename: 'main.js' });
+  return Object.assign(dom, { controller: dom.ctx.window.__wfcController });
+}
+
+check('browser bootstrap makes wrong-password errors visible on the login form', () => {
+  const { byId, controller } = loadBootstrap();
+  const form = byId('login-form');
+  const login = byId('login');
+  const error = byId('login-error');
+  const password = byId('password');
+  const submit = byId('login-submit');
+  const submitPassword = (pw) => {
+    password.value = pw;
+    form.dispatch('submit', { preventDefault() {} });
+    const ws = FakeWS.instances[FakeWS.instances.length - 1];
+    ws.open();
+    assert.deepStrictEqual(ws.sent[0], { type: 'auth', password: pw });
+    return ws;
+  };
+
+  const ws = submitPassword('wrong');
+  ws.receive(JSON.stringify({ type: 'auth_error', message: 'Incorrect password.' }));
+  assert.strictEqual(error.textContent, 'Incorrect password.');
+  assert.strictEqual(login.classList.contains('hidden'), false);
+  assert.strictEqual(error.classList.contains('hidden'), false);
+  assert.strictEqual(submit.disabled, false);
+  assert.strictEqual(password.value, '');
+  assert(password.focused > 0, 'password field was not refocused');
+  assert.strictEqual(controller.getState().stopped, true);
+
+  // Rate-limit and timeout failures also show a message and re-enable the form.
+  const ws2 = submitPassword('wrong2');
+  ws2.receive(JSON.stringify({ type: 'auth_error',
+    message: 'Too many failed attempts. Try again in 5s.' }));
+  assert.strictEqual(error.textContent, 'Too many failed attempts. Try again in 5s.');
+  assert.strictEqual(submit.disabled, false);
+
+  const ws3 = submitPassword('wrong3');
+  ws3.serverClose(4408);
+  assert.strictEqual(error.textContent, 'Authentication timed out.');
+  assert.strictEqual(submit.disabled, false);
+  assert(password.focused >= 3, 'password field was not refocused after timeout');
 });
 
 if (failures) {

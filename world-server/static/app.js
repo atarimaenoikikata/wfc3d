@@ -362,22 +362,30 @@
       };
     }
 
+    function failAuth(message) {
+      stopped = true;
+      password = null;
+      lastLoading = null;
+      clearReconnect();
+      closeSocket();
+      call('showLoading', '');
+      call('setConnection', 'offline', 'Disconnected');
+      call('showLogin', message);
+    }
+
     function handleClose(ev) {
       if (stopped) return;
       const code = Number(ev.code) || 0;
-      if (code === 4401 || code === 4403 || code === 4400 || code === 4408) {
-        stopped = true; password = null; lastLoading = null;
-        call('showLoading', '');
-        call('setConnection', 'offline', 'Disconnected');
-        call('showLogin', authError || (code === 4408
+      // Any close after an auth_error is an authentication failure even if the
+      // browser/proxy reports a generic abnormal-close code such as 1006.
+      if (authError || code === 4401 || code === 4403 || code === 4400 ||
+          code === 4408) {
+        failAuth(authError || (code === 4408
           ? 'Authentication timed out.' : 'Incorrect password.'));
         return;
       }
       if (code === 4429) {
-        stopped = true; password = null; lastLoading = null;
-        call('showLoading', '');
-        call('setConnection', 'offline', 'Disconnected');
-        call('showLogin', authError || 'Too many failed attempts. Try again later.');
+        failAuth(authError || 'Too many failed attempts. Try again later.');
         return;
       }
       lastLoading = null;
@@ -429,6 +437,9 @@
         }
         case 'auth_error':
           authError = String(msg.message || 'Authentication failed.');
+          // Show the rejection immediately instead of waiting for the close
+          // event (whose code/order can vary across browsers and proxies).
+          if (!authenticated) failAuth(authError);
           break;
         case 'admin_result':
           call('showAdminResult', msg);
