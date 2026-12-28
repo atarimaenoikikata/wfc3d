@@ -1162,6 +1162,131 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotEqual(st.get("format"), "morton")
                 await admin.close()
 
+    async def test_graph_native_morton_mode_switch_and_presets(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = make_config(td, view_radius=0, stats_interval=0.05)
+            gen = FakeGenerator()
+            async with run_server(cfg, gen) as (http, ws_url, app):
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(http + "/") as r:
+                        html = await r.text()
+                    for token in ("graph (chambers/bridges)",
+                                  "percolation (caverns/channels)",
+                                  "regions (hills/caverns)"):
+                        self.assertIn(token, html)
+                    async with s.get(http + "/static/main.js") as r:
+                        js = await r.text()
+                    for token in ("graph — persistent feature-graph terrain",
+                                  "percolation — connected-component caves",
+                                  "regions — region-graph macro terrain",
+                                  "chambers — graph chambers and halls",
+                                  "channels — connected percolation channels",
+                                  "hills — region-graph rolling hills"):
+                        self.assertIn(token, js)
+                    async with s.get(http + "/static/app.js") as r:
+                        app_js = await r.text()
+                    for token in ("'graph'", "'percolation'", "'regions'",
+                                  "'chambers'", "'bridges'", "'channels'"):
+                        self.assertIn(token, app_js)
+                service = app[SERVICE_KEY]
+                admin = await connect(ws_url, "admin")
+                seen = await admin.wait_for(
+                    lambda it: it[0] == "json" and it[1].get("type") == "welcome")
+                self.assertEqual(seen[-1][1]["world"]["mode"], "wfc")
+
+                async def get_chunk():
+                    await admin.send({"type": "camera", "chunk": [0, 0, 0]})
+                    chunks, _ = await admin.collect_until(
+                        lambda chunks, statuses, last: len(chunks) == 1
+                        and statuses and statuses[-1]["pending"] == 0)
+                    return chunks[0][1]
+
+                async def set_settings(settings):
+                    await admin.send({"type": "admin", "action": "set_settings",
+                                      "settings": settings})
+                    res = await admin.wait_for(
+                        lambda it: it[0] == "json"
+                        and it[1].get("type") == "admin_result")
+                    self.assertTrue(res[-1][1]["ok"], res[-1][1])
+                    welcome = await admin.wait_for(
+                        lambda it: it[0] == "json"
+                        and it[1].get("type") == "welcome")
+                    return welcome[-1][1]["world"]
+
+                modes = {
+                    "graph": ("chambers", "bridges"),
+                    "percolation": ("caverns", "channels"),
+                    "regions": ("hills", "caverns"),
+                }
+                payloads = {}
+                for mode, presets in modes.items():
+                    world = await set_settings({
+                        "format": "morton", "mode": mode})
+                    self.assertEqual((world["format"], world["mode"],
+                                      world["csg_preset"]),
+                                     ("morton", mode, presets[0]))
+                    self.assertFalse(world["biomes"])
+                    rec = gen.reconfigures[-1]
+                    self.assertEqual((rec["format"], rec["mode"],
+                                      rec["csg_preset"]),
+                                     ("morton", mode, presets[0]))
+                    self.assertEqual(service.store.stats()["chunks"], 0)
+                    st = service.lnh_stats()
+                    self.assertEqual((st["format"], st["mode"],
+                                      st["csg_preset"]),
+                                     ("morton", mode, presets[0]))
+                    payload = await get_chunk()
+                    self.assertEqual(len(payload), 4096)
+                    self.assertEqual(service.store.get_payload((0, 0, 0)),
+                                     payload)
+                    st = service.lnh_stats()
+                    self.assertEqual(st["layer_records"], 42)
+                    self.assertEqual(st["emit_records"], 64)
+                    self.assertEqual(st["csg_cycles"], 1234)
+                    payloads[(mode, presets[0])] = payload
+
+                    # Switching the mode-specific preset resets the world and
+                    # changes the generated payload.
+                    world = await set_settings({"csg_preset": presets[1]})
+                    self.assertEqual(world["csg_preset"], presets[1])
+                    self.assertEqual(gen.reconfigures[-1]["csg_preset"],
+                                     presets[1])
+                    self.assertEqual(service.store.stats()["chunks"], 0)
+                    payload2 = await get_chunk()
+                    self.assertEqual(len(payload2), 4096)
+                    self.assertNotEqual(payload2, payload)
+                    payloads[(mode, presets[1])] = payload2
+
+                    # A preset from another mode is rejected without touching
+                    # the current world.
+                    before = len(gen.reconfigures)
+                    await admin.send({
+                        "type": "admin", "action": "set_settings",
+                        "settings": {"mode": mode, "csg_preset": "garden"},
+                    })
+                    res = await admin.wait_for(
+                        lambda it: it[0] == "json"
+                        and it[1].get("type") == "admin_result")
+                    self.assertFalse(res[-1][1]["ok"])
+                    self.assertIn("csg_preset", res[-1][1]["error"])
+                    self.assertEqual(len(gen.reconfigures), before)
+
+                # Every mode/preset combination yields a distinct payload.
+                self.assertEqual(len(set(payloads.values())), len(payloads))
+                # Invalid mode is rejected without touching the world.
+                before = len(gen.reconfigures)
+                await admin.send({
+                    "type": "admin", "action": "set_settings",
+                    "settings": {"format": "morton", "mode": "bogus"},
+                })
+                res = await admin.wait_for(
+                    lambda it: it[0] == "json"
+                    and it[1].get("type") == "admin_result")
+                self.assertFalse(res[-1][1]["ok"])
+                self.assertIn("mode", res[-1][1]["error"])
+                self.assertEqual(len(gen.reconfigures), before)
+                await admin.close()
+
     async def test_morton_hierarchical_mode_switch_and_preset(self):
         with tempfile.TemporaryDirectory() as td:
             cfg = make_config(td, view_radius=0, stats_interval=0.05)

@@ -110,9 +110,10 @@ class GpcGenerator:
         self._last_layer_meta: dict = {}
         self.macro_tileset = None
         self.macro_allowed_mask = 0
+        self.graph_world = None
         self._hier_chunks: "OrderedDict[tuple[int,int,int], None]" = OrderedDict()
         if format == "morton":
-            from wfc3d import morton
+            from wfc3d import gen_modes, morton
             mode = str(mode)
             if mode == "hierarchical":
                 self.mode = mode
@@ -123,10 +124,31 @@ class GpcGenerator:
                 self._setup_hier_tileset(tileset)
                 self.world = None
                 self.layers = None
+                self.graph_world = None
+                return
+            if gen_modes.is_generated_mode(mode):
+                if csg_preset is None:
+                    csg_preset = gen_modes.default_preset(mode)
+                csg_preset = str(csg_preset)
+                allowed = tuple(gen_modes.presets_for_mode(mode))
+                if csg_preset not in allowed:
+                    raise ValueError(
+                        f"csg_preset for mode {mode} must be one of: " +
+                        ", ".join(allowed))
+                self.mode = mode
+                self.csg_preset = csg_preset
+                self._morton_mode_idx = 0
+                self._morton_preset_idx = 0
+                self.world = None
+                self.layers = None
+                self.graph_world = gen_modes.make_world(
+                    self.kernel, mode=mode, seed=self.seed,
+                    preset=csg_preset, solidity=self.solidity)
                 return
             if mode not in morton.MORTON_MODES:
                 raise ValueError("mode must be one of: " +
                                  ", ".join(morton.MORTON_MODES) +
+                                 ", " + ", ".join(gen_modes.MORTON_MODES) +
                                  ", hierarchical")
             if csg_preset is None:
                 csg_preset = morton.default_morton_preset(mode)
@@ -142,6 +164,7 @@ class GpcGenerator:
             self._morton_preset_idx = int(morton.preset_index(mode, csg_preset))
             self.world = None
             self.layers = None
+            self.graph_world = None
             return
         if mode not in ("wfc", "hybrid", "primitives", "pruned"):
             raise ValueError(f"unknown mode {mode!r}")
@@ -216,11 +239,30 @@ class GpcGenerator:
         self._last_layer_meta = dict(meta)
         return payload, meta
 
+    def _generate_graph(self, coords) -> tuple[bytes, dict]:
+        world = self.graph_world
+        if world is None:
+            raise RuntimeError(f"graph world for mode {self.mode!r} is missing")
+        vox = world.generate_chunk(coords)
+        payload = np.ascontiguousarray(vox, dtype=np.uint8).reshape(-1).tobytes()
+        last = getattr(world, "last_meta", None)
+        last = dict(last) if isinstance(last, dict) else {}
+        meta = {
+            "mode": self.mode,
+            "format": "morton",
+            "csg_preset": self.csg_preset,
+            **last,
+        }
+        self._last_layer_meta = dict(meta)
+        return payload, meta
+
     def generate(self, coords) -> tuple[bytes, dict]:
         coords = tuple(int(c) for c in coords)
         if self.format == "morton":
             if self.mode == "hierarchical":
                 return self._generate_hier(coords)
+            if self.graph_world is not None:
+                return self._generate_graph(coords)
             status, emit_total, final_count, csg_cycles, vox = (
                 self.kernel.morton_generate_chunk(
                     coords[0], coords[1], coords[2], self.seed,
@@ -341,6 +383,32 @@ class GpcGenerator:
             return out
         if self.format == "morton":
             meta = self._last_layer_meta
+            if self.graph_world is not None:
+                layer_records = meta.get("final_count")
+                if layer_records is None:
+                    layer_records = 0
+                    try:
+                        counts = self.graph_world.stats()
+                        if len(counts) >= 7:
+                            # LNH structures 1..7; FINAL is structure 6.
+                            layer_records = int(counts[5])
+                    except Exception:
+                        layer_records = 0
+                out = {
+                    "chunks": 0,
+                    "limit": self.lnh_limit,
+                    "cells": 0,
+                    "mode": self.mode,
+                    "format": "morton",
+                    "csg_preset": self.csg_preset,
+                    "layer_records": int(layer_records),
+                    "emit_records": int(meta.get(
+                        "emit_total", meta.get("stat0", 0))),
+                    "csg_cycles": int(meta.get(
+                        "csg_cycles", meta.get("stat2", 0))),
+                    "csg_steps": 3,
+                }
+                return out
             return {
                 "chunks": 0,
                 "limit": self.lnh_limit,

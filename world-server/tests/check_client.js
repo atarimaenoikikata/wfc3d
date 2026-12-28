@@ -196,7 +196,7 @@ check('format-aware helpers expose chunks, morton and wfc-tileset formats', () =
   assert.deepStrictEqual(App.modesForFormat('chunks'),
     ['wfc', 'hybrid', 'primitives', 'pruned']);
   assert.deepStrictEqual(App.modesForFormat('morton'),
-    ['fields', 'csg', 'hierarchical']);
+    ['fields', 'csg', 'graph', 'percolation', 'regions', 'hierarchical']);
   assert.deepStrictEqual(App.modesForFormat('wfc-tileset'),
     ['fine', 'macro']);
   assert.deepStrictEqual(App.modesForFormat('nope'), []);
@@ -236,6 +236,19 @@ check('format-aware helpers expose chunks, morton and wfc-tileset formats', () =
   assert.strictEqual(App.modeUsesCanopy('hierarchical', 'morton'), false);
   assert.strictEqual(App.modeUsesCsgPreset('hierarchical', 'morton'), false);
   assert.deepStrictEqual(App.csgPresetsForMode('hierarchical', 'morton'), []);
+  // Graph-native Morton modes have their own presets and no WFC/biomes/canopy.
+  for (const [mode, presets] of [
+    ['graph', ['chambers', 'bridges']],
+    ['percolation', ['caverns', 'channels']],
+    ['regions', ['hills', 'caverns']],
+  ]) {
+    assert.strictEqual(App.modeUsesWfc(mode, 'morton'), false);
+    assert.strictEqual(App.modeUsesBiomes(mode, 'morton'), false);
+    assert.strictEqual(App.modeUsesCanopy(mode, 'morton'), false);
+    assert.strictEqual(App.modeUsesCsgPreset(mode, 'morton'), true);
+    assert.deepStrictEqual(App.csgPresetsForMode(mode, 'morton'), presets);
+    assert.strictEqual(App.defaultCsgPreset(mode, 'morton'), presets[0]);
+  }
   assert.strictEqual(App.modeUsesWfc('fields'), false);
   assert.deepStrictEqual(App.csgPresetsForMode('fields', 'morton'),
     ['hills', 'caverns']);
@@ -330,6 +343,20 @@ check('genSettingsFor builds format-aware admin setting payloads', () => {
     App.genSettingsFor('morton', 'hierarchical', Object.assign({}, values, {
       csg_preset: 'spires', solidity: 0.35, biomes: false,
     })).biomes, false);
+  for (const [mode, preset] of [
+    ['graph', 'chambers'],
+    ['percolation', 'channels'],
+    ['regions', 'hills'],
+  ]) {
+    assert.deepStrictEqual(
+      App.genSettingsFor('morton', mode, Object.assign({}, values, {
+        csg_preset: preset, solidity: 0.25,
+      })),
+      {
+        format: 'morton', preset: 'caves', mode, seed: 7,
+        solidity: 0.25, csg_preset: preset,
+      });
+  }
   // wfc-tileset sends only format/preset; mode and the other generation
   // settings are hidden/irrelevant and omitted.
   assert.deepStrictEqual(
