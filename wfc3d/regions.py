@@ -6,6 +6,10 @@ Output format: ``morton`` (sparse Morton-key voxel layer in structure 6).
 The region/chunk adjacency graph carries biome/height/density attributes
 (grown and relaxed on the GPC); chunk voxels are a deterministic function of
 the interpolated region fields and the existing Morton field presets.
+``regions_generate_chunk`` rebuilds the deterministic local region graph in
+LNH structures 2..5 for each chunk (region vertices, adjacency edges, raw
+attribute index, relaxation buffer), relaxes attributes with two Laplacian
+passes and writes the chunk's sparse Morton voxels into structure 6.
 
 Contract expected by the world server:
   MODE, PRESETS, DEFAULT_PRESET, and ``World`` with
@@ -13,8 +17,6 @@ Contract expected by the world server:
   ``generate_chunk(coords) -> uint8[16,16,16]``, ``payload(coords) -> bytes``,
   ``last_meta: dict`` (includes ``mode``, ``format``, ``csg_preset``),
   ``clear()``, ``stats()``.
-
-Scaffold stub: replace with the real implementation.
 """
 from __future__ import annotations
 
@@ -54,15 +56,22 @@ class World:
         if int(status) != 0:
             raise RuntimeError(
                 f"regions_generate_chunk failed with status {int(status)}")
+        vox = np.asarray(vox, dtype=np.uint8).reshape(16, 16, 16)
         self.last_meta = {
             "mode": self.mode,
             "format": "morton",
             "csg_preset": self.preset,
+            # stats[0..2]: region vertices built, adjacency edges built,
+            # relaxation updates applied over the LNH graph.
+            "regions": int(s0),
+            "edges": int(s1),
+            "relax_updates": int(s2),
+            "solid_voxels": int(np.count_nonzero(vox)),
             "stat0": int(s0),
             "stat1": int(s1),
             "stat2": int(s2),
         }
-        return np.asarray(vox, dtype=np.uint8).reshape(16, 16, 16)
+        return vox
 
     def payload(self, coords) -> bytes:
         vox = self.generate_chunk(coords)
