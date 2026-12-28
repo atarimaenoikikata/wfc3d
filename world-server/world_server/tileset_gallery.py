@@ -1,10 +1,10 @@
 """CPU-only floating WFC tileset gallery generator.
 
-The ``wfc-tileset`` world format shows a preset's tileset directly as a
-readable 8x8 board of tiles floating in empty air.  It never touches the GPC
-or loads a kernel image: gallery chunk payloads are precomputed from the
-tileset when the tileset/mode changes and every non-gallery chunk is an
-all-zero 4096-byte voxel payload.
+The ``wfc-tileset`` world format shows a preset's fine and macro tilesets
+together as two readable 8x8 boards floating side-by-side in empty air.  It
+never touches the GPC or loads a kernel image: gallery chunk payloads are
+precomputed from the tilesets when the tileset/mode changes and every
+non-gallery chunk is an all-zero 4096-byte voxel payload.
 
 Layout (row-major: tile ``i`` at row ``i // 8`` along Z, column ``i % 8``
 along X):
@@ -12,10 +12,11 @@ along X):
 * ``fine``: 2x2x2 tiles with pitch 4 (2-voxel gap), starting at
   ``x = 1 + 4*col``, ``z = 1 + 4*row``, ``y = 6`` (tiles occupy ``y=6..7``).
   The board spans chunks ``(cx, 0, cz)`` for ``cx, cz`` in ``0..1`` (2x2).
+* one empty chunk column (``cx = 2``) separates the two boards.
 * ``macro``: 4x4x4 hierarchical macro tiles with pitch 5 (1-voxel gap),
-  starting at ``x = 4 + 5*col``, ``z = 4 + 5*row``, ``y = 6`` (tiles occupy
-  ``y=6..9``).  The board spans chunks ``(cx, 0, cz)`` for ``cx, cz`` in
-  ``0..2`` (3x3).
+  starting at ``x = 52 + 5*col``, ``z = 4 + 5*row``, ``y = 6`` (tiles occupy
+  ``y=6..9``).  The board spans chunks ``(cx, 0, cz)`` for ``cx`` in ``3..5``
+  and ``cz`` in ``0..2`` (3x3).
 
 Fine tile materials are indexed by ``lx*4 + ly*2 + lz``; macro tile materials
 are indexed by ``lx*16 + ly*4 + lz`` (``MACRO_VOXEL_XYZ`` in
@@ -43,9 +44,13 @@ FINE_GALLERY_CHUNKS = tuple(
 
 MACRO_TILE_VOX = 4
 MACRO_PITCH = 5
-MACRO_ORIGIN = (4, 6, 4)
+# The fine board occupies chunk columns 0..1; leave chunk column 2 empty so
+# the macro board (columns 3..5) sits side-by-side with a full chunk gap.
+MACRO_CHUNK_X_OFFSET = 3
+MACRO_ORIGIN = (4 + MACRO_CHUNK_X_OFFSET * CHUNK_VOX, 6, 4)
 MACRO_GALLERY_CHUNKS = tuple(
-    (cx, 0, cz) for cx in range(3) for cz in range(3))
+    (MACRO_CHUNK_X_OFFSET + cx, 0, cz)
+    for cx in range(3) for cz in range(3))
 
 
 def tile_origin(mode: str, index: int) -> tuple[int, int, int]:
@@ -158,21 +163,20 @@ class TilesetGalleryGenerator:
         self.csg_preset = "garden" if csg_preset is None else str(csg_preset)
         self.world = None
         self.layers = None
-        self.macro_tileset = None
-        if mode == "macro":
-            if self.preset is not None:
-                macro_ts = self._macro_cache.get(self.preset)
-                if macro_ts is None:
-                    _fine_ts, macro_ts = hier.learn_for_preset(self.preset)
-                    self._macro_cache[self.preset] = macro_ts
-            else:
-                macro_ts = hier.from_fine_tileset(tileset)
-            self.macro_tileset = macro_ts
-            gallery_tileset = macro_ts
-            self._gallery_chunks = macro_gallery_chunks(macro_ts)
+        if self.preset is not None:
+            macro_ts = self._macro_cache.get(self.preset)
+            if macro_ts is None:
+                _fine_ts, macro_ts = hier.learn_for_preset(self.preset)
+                self._macro_cache[self.preset] = macro_ts
         else:
-            gallery_tileset = tileset
-            self._gallery_chunks = fine_gallery_chunks(tileset)
+            macro_ts = hier.from_fine_tileset(tileset)
+        self.macro_tileset = macro_ts
+        self._fine_chunks = fine_gallery_chunks(tileset)
+        self._macro_chunks = macro_gallery_chunks(macro_ts)
+        self._gallery_chunks = {**self._fine_chunks, **self._macro_chunks}
+        # Keep reporting the selected mode's tile count for compatibility;
+        # both boards are always present in the gallery.
+        gallery_tileset = macro_ts if mode == "macro" else tileset
         mats = np.asarray(gallery_tileset.tile_materials())
         self._tile_count = int(mats.shape[0])
         self._last_layer_meta = {}

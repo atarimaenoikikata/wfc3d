@@ -107,9 +107,8 @@
   }
   function tilesetCamera(world) {
     if (!world || world.format !== 'wfc-tileset') return null;
-    return world.mode === 'macro'
-      ? { eye: [60, 24, 60], forward: [-36, -16, -36] }
-      : { eye: [44, 18, 44], forward: [-28, -12, -28] };
+    // Frame both side-by-side 8x8 boards (fine at x~1..30, macro at x~52..90).
+    return { eye: [68, 30, 72], forward: [-23, -22, -54] };
   }
   function savedEye(world) {
     try {
@@ -181,8 +180,7 @@
       const height = Number(world.view_height);
       if (format === 'wfc-tileset') {
         worldTitle.textContent = 'wfc-tileset · ' + world.preset + ' · ' + mode;
-        worldSub.textContent = 'floating 8×8 ' +
-          (mode === 'macro' ? '4³ macro tile' : '2³ tile') + ' board' +
+        worldSub.textContent = 'floating 8×8 fine 2³ + macro 4³ boards' +
           ' · view radius ' +
           (Number.isFinite(radius) ? radius : world.view_radius) +
           ' · view height ' +
@@ -441,7 +439,7 @@
     const note = $('gen-mode-note');
     if (note) {
       if (format === 'wfc-tileset') {
-        note.textContent = 'wfc-tileset shows the selected preset\'s WFC tileset directly as a floating 8×8 board in an empty world, with no GPC/kernel. fine shows the 2³ tiles; macro shows the 4³ hierarchical macro tiles. Only preset and mode apply; seed, field, canopy, biomes, solidity, attempts and CSG preset are hidden and not sent.';
+        note.textContent = 'wfc-tileset shows the selected preset\'s fine (2³) and macro (4³ hierarchical) WFC tilesets together as two floating 8×8 boards side-by-side, separated by one empty chunk, in an empty world with no GPC/kernel. Only preset and mode apply; seed, field, canopy, biomes, solidity, attempts and CSG preset are hidden and not sent.';
       } else if (format === 'morton') {
         if (mode === 'hierarchical') {
           note.textContent = 'morton hierarchical runs two-level WFC on the GPC: 4³ macro tiles first, then macro-constrained 2³ fine tiles, with fine and macro domains in Morton-keyed LNH structure 1. field, biomes, solidity and attempts apply; field mixed forces biomes on; canopy and CSG presets do not apply. Preset selects the fine tileset, palette and macro tileset.';

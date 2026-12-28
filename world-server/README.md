@@ -48,23 +48,26 @@ world-server (aiohttp)
   `hier_version` (1) with no `csg_preset`, plus `"biomes": true` only when
   biomes are enabled.
 - `wfc-tileset` — CPU-only floating WFC tileset gallery (no GPC or kernel
-  needed).  `--mode` selects `fine` (default, the preset's 2×2×2 tiles) or
-  `macro` (the 4×4×4 hierarchical macro tiles from
-  `wfc3d.hierarchical.learn_for_preset(preset)`).  The tileset is shown as a
-  readable flat 8×8 board in index order (row `i // 8` along Z, column `i % 8`
-  along X) floating in empty air:
+  needed).  It always shows both the preset's fine 2×2×2 tiles and the 4×4×4
+  hierarchical macro tiles from
+  `wfc3d.hierarchical.learn_for_preset(preset)` as two readable flat 8×8
+  boards side-by-side in index order (row `i // 8` along Z, column `i % 8`
+  along X), floating in empty air with one empty chunk column between them.
+  `--mode` (`fine` default, or `macro`) is kept for world identity/statistics
+  and selects which board's tile count is reported:
   - `fine`: pitch 4 voxels (2-voxel gap), tile `i` starts at
     `x = 1 + 4*col`, `z = 1 + 4*row`, `y = 6` (occupies `y=6..7`), spanning
     chunks `(cx,0,cz)` for `cx,cz` in `0..1` (2×2 chunks); tile materials use
     local `lx*4 + ly*2 + lz`.
+  - empty separator: chunk column `cx = 2` is all zero.
   - `macro`: pitch 5 voxels (1-voxel gap), tile `i` starts at
-    `x = 4 + 5*col`, `z = 4 + 5*row`, `y = 6` (occupies `y=6..9`), spanning
-    chunks `(cx,0,cz)` for `cx,cz` in `0..2` (3×3 chunks); tile materials use
-    local `lx*16 + ly*4 + lz`.
+    `x = 52 + 5*col`, `z = 4 + 5*row`, `y = 6` (occupies `y=6..9`), spanning
+    chunks `(cx,0,cz)` for `cx` in `3..5` and `cz` in `0..2` (3×3 chunks);
+    tile materials use local `lx*16 + ly*4 + lz`.
 
   Gallery chunk payloads are precomputed in 16³ uint8 material order
-  `x*256 + y*16 + z`; every non-gallery chunk is an all-zero 4096-byte voxel
-  payload.  `preset` selects the tileset; `field`, `seed`, `solidity`,
+  `x*256 + y*16 + z`; every non-gallery chunk (including the separator column
+  `cx = 2`) is an all-zero 4096-byte voxel payload.  `preset` selects the tileset; `field`, `seed`, `solidity`,
   `attempts`, `canopy`, `biomes` and `csg_preset` are irrelevant (stored but
   hidden in the admin panel and omitted from the browser settings payload).  The identity records
   `format: "wfc-tileset"`, `preset`, `mode` and `gallery_version` (1).

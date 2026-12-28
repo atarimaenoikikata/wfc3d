@@ -41,6 +41,24 @@ def _material_at(generator, x, y, z):
     return payload[idx]
 
 
+def _assert_board(test, generator, mode, mats):
+    for tile_index in range(len(mats)):
+        x0, y0, z0 = tile_origin(mode, tile_index)
+        tile_vox = 2 if mode == "fine" else 4
+        for local_index in range(tile_vox ** 3):
+            if mode == "fine":
+                lx = (local_index >> 2) & 1
+                ly = (local_index >> 1) & 1
+                lz = local_index & 1
+            else:
+                lx = (local_index >> 4) & 3
+                ly = (local_index >> 2) & 3
+                lz = local_index & 3
+            test.assertEqual(
+                _material_at(generator, x0 + lx, y0 + ly, z0 + lz),
+                int(mats[tile_index, local_index]))
+
+
 class TilesetGalleryTests(unittest.TestCase):
     def _fine_tileset(self):
         mats = np.array([[10 + i for i in range(8)],
@@ -56,25 +74,34 @@ class TilesetGalleryTests(unittest.TestCase):
 
     def test_fine_gallery_layout_determinism_and_zero_chunks(self):
         tileset, mats = self._fine_tileset()
-        gen = TilesetGalleryGenerator(tileset, mode="fine", preset="test")
+        macro_ts, macro_mats = self._macro_tileset()
+        with mock.patch(
+                "world_server.tileset_gallery.hier.learn_for_preset",
+                return_value=(tileset, macro_ts)):
+            gen = TilesetGalleryGenerator(tileset, mode="fine", preset="test")
         self.assertEqual(gen.mode, "fine")
         self.assertEqual(gen.format, "wfc-tileset")
         self.assertEqual(len(FINE_GALLERY_CHUNKS), 4)
-        # Every tile is placed at its expected board coordinate and material.
+        self.assertEqual(len(MACRO_GALLERY_CHUNKS), 9)
+        # The two boards sit side-by-side with one empty chunk column between.
+        self.assertEqual(
+            sorted({cx for cx, _cy, _cz in FINE_GALLERY_CHUNKS}), [0, 1])
+        self.assertEqual(
+            sorted({cx for cx, _cy, _cz in MACRO_GALLERY_CHUNKS}), [3, 4, 5])
+        self.assertNotIn((2, 0, 0), gen._gallery_chunks)
+        # Every fine and macro tile is placed at its expected coordinate.
         for tile_index in range(len(mats)):
             row, col = divmod(tile_index, 8)
-            x0, y0, z0 = tile_origin("fine", tile_index)
-            self.assertEqual((x0, y0, z0),
+            self.assertEqual(tile_origin("fine", tile_index),
                              (1 + 4 * col, 6, 1 + 4 * row))
-            for local_index in range(8):
-                lx = (local_index >> 2) & 1
-                ly = (local_index >> 1) & 1
-                lz = local_index & 1
-                self.assertEqual(
-                    _material_at(gen, x0 + lx, y0 + ly, z0 + lz),
-                    int(mats[tile_index, local_index]))
+        for tile_index in range(len(macro_mats)):
+            row, col = divmod(tile_index, 8)
+            self.assertEqual(tile_origin("macro", tile_index),
+                             (52 + 5 * col, 6, 4 + 5 * row))
+        _assert_board(self, gen, "fine", mats)
+        _assert_board(self, gen, "macro", macro_mats)
         # Gallery chunks are 4096-byte payloads; everything else is all-zero.
-        for coords in FINE_GALLERY_CHUNKS:
+        for coords in (*FINE_GALLERY_CHUNKS, *MACRO_GALLERY_CHUNKS):
             payload, meta = gen.generate(coords)
             self.assertEqual(len(payload), CHUNK_VOXELS)
             self.assertEqual(meta["mode"], "fine")
@@ -83,15 +110,19 @@ class TilesetGalleryTests(unittest.TestCase):
             self.assertEqual(meta["tiles"], 3)
             self.assertEqual(meta["attempts"], 1)
             self.assertEqual(meta["tolerance"], 0)
-        for coords in ((-1, 0, 0), (2, 0, 0), (0, 1, 0), (0, 0, 2),
-                       (100, -3, 200)):
+        for coords in ((2, 0, 0), (2, 0, 1), (-1, 0, 0), (6, 0, 0),
+                       (0, 1, 0), (0, 0, 3), (100, -3, 200)):
             payload, meta = gen.generate(coords)
             self.assertEqual(payload, bytes(CHUNK_VOXELS))
             self.assertEqual(len(payload), CHUNK_VOXELS)
             self.assertEqual(meta["mode"], "fine")
         # Deterministic and stable across instances.
-        other = TilesetGalleryGenerator(tileset, mode="fine", preset="test")
-        for coords in FINE_GALLERY_CHUNKS:
+        with mock.patch(
+                "world_server.tileset_gallery.hier.learn_for_preset",
+                return_value=(tileset, macro_ts)):
+            other = TilesetGalleryGenerator(
+                tileset, mode="fine", preset="test")
+        for coords in (*FINE_GALLERY_CHUNKS, *MACRO_GALLERY_CHUNKS):
             self.assertEqual(gen.generate(coords)[0], other.generate(coords)[0])
         self.assertEqual(gen.lnh_stats(), {
             "mode": "wfc-tileset", "format": "wfc-tileset",
@@ -105,7 +136,11 @@ class TilesetGalleryTests(unittest.TestCase):
     def test_macro_gallery_layout_and_reconfigure(self):
         fine_ts, _fine_mats = self._fine_tileset()
         macro_ts, macro_mats = self._macro_tileset()
-        gen = TilesetGalleryGenerator(fine_ts, mode="fine", preset=None)
+        with mock.patch(
+                "world_server.tileset_gallery.hier.from_fine_tileset",
+                return_value=macro_ts) as build_macro:
+            gen = TilesetGalleryGenerator(fine_ts, mode="fine", preset=None)
+            build_macro.assert_called_once_with(fine_ts)
         with mock.patch(
                 "world_server.tileset_gallery.hier.from_fine_tileset",
                 return_value=macro_ts) as build_macro:
@@ -118,32 +153,29 @@ class TilesetGalleryTests(unittest.TestCase):
         self.assertEqual(len(MACRO_GALLERY_CHUNKS), 9)
         for tile_index in range(len(macro_mats)):
             row, col = divmod(tile_index, 8)
-            x0, y0, z0 = tile_origin("macro", tile_index)
-            self.assertEqual((x0, y0, z0),
-                             (4 + 5 * col, 6, 4 + 5 * row))
-            for local_index in range(64):
-                lx = (local_index >> 4) & 3
-                ly = (local_index >> 2) & 3
-                lz = local_index & 3
-                self.assertEqual(
-                    _material_at(gen, x0 + lx, y0 + ly, z0 + lz),
-                    int(macro_mats[tile_index, local_index]))
+            self.assertEqual(tile_origin("macro", tile_index),
+                             (52 + 5 * col, 6, 4 + 5 * row))
+        _assert_board(self, gen, "macro", macro_mats)
         for coords in MACRO_GALLERY_CHUNKS:
             payload, meta = gen.generate(coords)
             self.assertEqual(len(payload), CHUNK_VOXELS)
             self.assertEqual(meta["mode"], "macro")
             self.assertEqual(meta["tiles"], 3)
-        # Non-gallery chunks (including chunks outside the 3x3 board) are zero.
-        for coords in ((-1, 0, 0), (3, 0, 0), (0, 1, 0), (2, 0, 3)):
+        # Non-gallery chunks (including the separator column) are zero.
+        for coords in ((2, 0, 0), (-1, 0, 0), (6, 0, 0), (0, 1, 0),
+                       (5, 0, 3)):
             payload, _meta = gen.generate(coords)
             self.assertEqual(payload, bytes(CHUNK_VOXELS))
         self.assertEqual(gen.lnh_stats()["gallery_mode"], "macro")
         self.assertEqual(gen.lnh_stats()["limit"], 10)
         # Back to fine, then preset-selected macro uses learn_for_preset.
-        gen.reconfigure(
-            fine_ts, seed=1, field="uniform", field_args={},
-            attempts=4, lnh_chunks=10, mode="fine", csg_preset=None,
-            format="wfc-tileset", preset=None, canopy=True, biomes=True)
+        with mock.patch(
+                "world_server.tileset_gallery.hier.from_fine_tileset",
+                return_value=macro_ts):
+            gen.reconfigure(
+                fine_ts, seed=1, field="uniform", field_args={},
+                attempts=4, lnh_chunks=10, mode="fine", csg_preset=None,
+                format="wfc-tileset", preset=None, canopy=True, biomes=True)
         self.assertFalse(gen.canopy)
         self.assertFalse(gen.biomes)
         self.assertEqual(gen.mode, "fine")
@@ -164,21 +196,25 @@ class TilesetGalleryTests(unittest.TestCase):
 
     def test_invalid_modes_and_format(self):
         tileset, _ = self._fine_tileset()
-        with self.assertRaises(ValueError):
-            TilesetGalleryGenerator(tileset, mode="wfc")
-        with self.assertRaises(ValueError):
-            TilesetGalleryGenerator(tileset, format="chunks")
-        gen = TilesetGalleryGenerator(tileset, mode="fine")
-        with self.assertRaises(ValueError):
-            gen.reconfigure(
-                tileset, seed=0, field="uniform", field_args={},
-                attempts=1, lnh_chunks=10, mode="nope",
-                csg_preset=None, format="wfc-tileset", preset=None)
-        with self.assertRaises(ValueError):
-            gen.reconfigure(
-                tileset, seed=0, field="uniform", field_args={},
-                attempts=1, lnh_chunks=10, mode="fine",
-                csg_preset=None, format="chunks", preset=None)
+        macro_ts, _ = self._macro_tileset()
+        with mock.patch(
+                "world_server.tileset_gallery.hier.from_fine_tileset",
+                return_value=macro_ts):
+            with self.assertRaises(ValueError):
+                TilesetGalleryGenerator(tileset, mode="wfc")
+            with self.assertRaises(ValueError):
+                TilesetGalleryGenerator(tileset, format="chunks")
+            gen = TilesetGalleryGenerator(tileset, mode="fine")
+            with self.assertRaises(ValueError):
+                gen.reconfigure(
+                    tileset, seed=0, field="uniform", field_args={},
+                    attempts=1, lnh_chunks=10, mode="nope",
+                    csg_preset=None, format="wfc-tileset", preset=None)
+            with self.assertRaises(ValueError):
+                gen.reconfigure(
+                    tileset, seed=0, field="uniform", field_args={},
+                    attempts=1, lnh_chunks=10, mode="fine",
+                    csg_preset=None, format="chunks", preset=None)
 
 
 if __name__ == "__main__":
