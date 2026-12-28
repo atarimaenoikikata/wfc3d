@@ -396,6 +396,8 @@
             }
             call('setWorld', world);
             call('setAdmin', isAdmin, world);
+            updateLoading();
+            applyPending();
           }
           break;
         }
@@ -547,6 +549,9 @@
 
     function loadingText() {
       if (!authenticated) return '';
+      // The tileset gallery is precomputed on the server (no GPC); keep the
+      // loading overlay hidden instead of showing GPC progress text.
+      if (world && world.format === 'wfc-tileset') return '';
       const st = lastStatus;
       if (!st) return 'Waiting for chunks…';
       const pending = Number(st.pending) || 0;
@@ -574,7 +579,8 @@
     // sent yet: the chunk on the GPC gets a stronger shade than queued ones.
     function applyPending() {
       if (!viewer || typeof viewer.setPendingChunks !== 'function') return;
-      if (!authenticated || !lastStatus) {
+      if (!authenticated || !lastStatus ||
+          (world && world.format === 'wfc-tileset')) {
         viewer.setPendingChunks([], null);
         return;
       }

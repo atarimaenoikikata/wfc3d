@@ -449,6 +449,46 @@ check('status drives pending placeholder highlights for generating and queued ch
   assert.strictEqual(viewer.current, null);
 });
 
+check('wfc-tileset hides GPC loading overlay and pending placeholders', () => {
+  const galleryWorld = {
+    format: 'wfc-tileset', mode: 'fine', preset: 'caves',
+    view_radius: 7, view_height: 7, chunk_size: 16,
+  };
+  const galleryWelcome = JSON.stringify({
+    type: 'welcome', protocol: 1, world: galleryWorld,
+    palette: [[0, 0, 0], [1, 2, 3]],
+    env: { sky: [0.1, 0.2, 0.3], fogNear: 70, fogFar: 240, drawDistance: 7 },
+  });
+  const { controller, ui, viewers, ws } = setup();
+  controller.start('pw'); ws().open(); ws().receive(galleryWelcome);
+  const viewer = viewers[0];
+  assert.strictEqual(controller.loadingText(), '');
+  assert.strictEqual(ui.calls.loading[ui.calls.loading.length - 1], '');
+  ws().receive(JSON.stringify({ type: 'status', busy: true, current: [0, 1, 0],
+    started: 1, pending: 2, pending_chunks: [[0, 1, 0], [2, 0, 0]], queue: 2,
+    generated: 0, failed: 0 }));
+  assert.strictEqual(controller.loadingText(), '');
+  assert.strictEqual(ui.calls.loading[ui.calls.loading.length - 1], '');
+  assert.deepStrictEqual(viewer.pending, []);
+  assert.strictEqual(viewer.current, null);
+
+  // Switching an existing world to the gallery also clears stale placeholders.
+  const switched = setup();
+  switched.controller.start('pw'); switched.ws().open();
+  switched.ws().receive(WELCOME);
+  switched.ws().receive(JSON.stringify({ type: 'status', busy: true,
+    current: [0, 1, 0], started: 1, pending: 2,
+    pending_chunks: [[0, 1, 0], [2, 0, 0]], queue: 2, generated: 0, failed: 0 }));
+  assert.deepStrictEqual(switched.viewers[0].pending, [[0, 1, 0], [2, 0, 0]]);
+  switched.ws().receive(JSON.stringify({ type: 'world_update',
+    world: galleryWorld }));
+  assert.deepStrictEqual(switched.viewers[0].pending, []);
+  assert.strictEqual(switched.viewers[0].current, null);
+  assert.strictEqual(switched.controller.loadingText(), '');
+  assert.strictEqual(switched.ui.calls.loading[
+    switched.ui.calls.loading.length - 1], '');
+});
+
 check('binary chunks, stats, removal, camera changes and errors', () => {
   const { controller, ui, viewers, ws } = setup();
   controller.start('pw'); ws().open(); ws().receive(WELCOME);
