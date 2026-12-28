@@ -54,7 +54,8 @@ world-server (aiohttp)
   boards side-by-side in index order (row `i // 8` along Z, column `i % 8`
   along X), floating in empty air with one empty chunk column between them.
   `--mode` (`fine` default, or `macro`) is kept for world identity/statistics
-  and selects which board's tile count is reported:
+  and selects which board's tile count is reported; it is hidden and omitted
+  in the admin UI:
   - `fine`: pitch 4 voxels (2-voxel gap), tile `i` starts at
     `x = 1 + 4*col`, `z = 1 + 4*row`, `y = 6` (occupies `y=6..7`), spanning
     chunks `(cx,0,cz)` for `cx,cz` in `0..1` (2×2 chunks); tile materials use
@@ -314,10 +315,9 @@ admin action, so hiding the panel is not the security boundary).  Admin can:
   auto-selects a compatible mode and CSG preset (`chunks`: `primitives`/`spires`;
   `morton`: `fields`/`hills`; `wfc-tileset`: `fine`/hidden `garden`) and
   updates the mode and CSG preset option lists.
-  For `wfc-tileset`, `mode` lists exactly `fine` (`2³ tile board`) and
-  `macro` (`4³ macro tile board`); `preset` and `mode` are shown/sent while
-  `seed`, `field`, `canopy`, `solidity`, `attempts` and `csg_preset` are
-  hidden and omitted from the settings payload.
+  For `wfc-tileset`, `preset` is shown/sent while `mode`, `seed`, `field`,
+  `canopy`, `solidity`, `attempts` and `csg_preset` are hidden and omitted
+  from the settings payload.
   In the `chunks` format, `wfc`/`hybrid` show `field`, `canopy`, `biomes`,
   `solidity` and `attempts` and hide/omit `csg_preset`;
   `primitives`/`pruned` show `canopy` and `csg_preset` (with a mode-dependent
@@ -504,9 +504,10 @@ Client -> server JSON:
   `"csg_preset": "garden"|"spires"`.  Pass
   `"format": "chunks"|"morton"|"wfc-tileset"` to switch formats; when
   format/mode changes without `csg_preset`, the new format/mode default is
-  selected.  For `wfc-tileset`, pass `"mode": "fine"|"macro"` and `"preset"`;
+  selected.  For `wfc-tileset`, pass `"preset"` (and optionally legacy
+  `"mode": "fine"|"macro"`; both boards are always shown);
   seed/field/solidity/attempts/csg_preset are ignored (the admin UI omits
-  them).  Pass `"biomes": true|false` to toggle biome variation for
+  them, along with mode).  Pass `"biomes": true|false` to toggle biome variation for
   `chunks` `wfc`/`hybrid` or `morton` `hierarchical`; it is normalised to
   false for other modes.  A preset from another mode/format is rejected.
 - `{"type":"admin","action":"shutdown"}` — admin only.

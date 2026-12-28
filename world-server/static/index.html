@@ -79,8 +79,8 @@
         canopy, biomes, mode, seed, solidity, attempts and CSG preset are in
         World gen settings and reset the world. Biomes applies only to chunks
         wfc/hybrid and morton hierarchical; it is hidden and omitted for other
-        modes. The wfc-tileset gallery only uses preset and mode (fine/macro);
-        its other generation fields are hidden and omitted.</p>
+        modes. The wfc-tileset gallery only uses preset; mode and its other
+        generation fields are hidden and omitted.</p>
       <p id="admin-status" class="admin-status" role="status"></p>
     </form>
   </details>
@@ -140,8 +140,8 @@
         <input id="admin-canopy" type="checkbox" data-canopy-only>
         <label for="admin-biomes" data-biomes-only>Biomes</label>
         <input id="admin-biomes" type="checkbox" data-biomes-only>
-        <label for="admin-mode">Mode</label>
-        <select id="admin-mode">
+        <label for="admin-mode" data-tileset-hide>Mode</label>
+        <select id="admin-mode" data-tileset-hide>
           <option value="wfc">wfc — standard WFC</option>
           <option value="hybrid">hybrid — WFC via LNH CSG</option>
           <option value="primitives">primitives — LNH only (no WFC)</option>
@@ -174,7 +174,7 @@
         and no CSG preset. wfc-tileset shows the
         preset's fine (2³) and macro (4³) tilesets together as two floating 8×8
         boards side-by-side, separated by one empty chunk, in an empty world
-        with no GPC/kernel. Only preset and mode apply; seed, field, canopy,
+        with no GPC/kernel. Only preset applies; mode, seed, field, canopy,
         biomes, solidity, attempts and CSG preset are hidden and not sent.
         Preset still selects the palette and atmosphere.</p>
       <div class="modal-actions">

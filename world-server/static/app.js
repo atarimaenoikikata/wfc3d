@@ -100,7 +100,8 @@
     const fmt = format || 'chunks';
     const v = values || {};
     if (fmt === 'wfc-tileset') {
-      return { format: 'wfc-tileset', preset: v.preset, mode };
+      // Both fine and macro boards are always shown; mode is hidden/omitted.
+      return { format: 'wfc-tileset', preset: v.preset };
     }
     const settings = {
       format: fmt,

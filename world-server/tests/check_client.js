@@ -330,15 +330,15 @@ check('genSettingsFor builds format-aware admin setting payloads', () => {
     App.genSettingsFor('morton', 'hierarchical', Object.assign({}, values, {
       csg_preset: 'spires', solidity: 0.35, biomes: false,
     })).biomes, false);
-  // wfc-tileset sends only format/preset/mode; seed/field/solidity/attempts/
-  // csg are irrelevant and omitted.
+  // wfc-tileset sends only format/preset; mode and the other generation
+  // settings are hidden/irrelevant and omitted.
   assert.deepStrictEqual(
     App.genSettingsFor('wfc-tileset', 'fine', values),
-    { format: 'wfc-tileset', preset: 'caves', mode: 'fine' });
+    { format: 'wfc-tileset', preset: 'caves' });
   assert.deepStrictEqual(
     App.genSettingsFor('wfc-tileset', 'macro',
       Object.assign({}, values, { preset: 'grove' })),
-    { format: 'wfc-tileset', preset: 'grove', mode: 'macro' });
+    { format: 'wfc-tileset', preset: 'grove' });
 });
 
 check('location format includes position and rotation and parses back', () => {

@@ -439,7 +439,7 @@
     const note = $('gen-mode-note');
     if (note) {
       if (format === 'wfc-tileset') {
-        note.textContent = 'wfc-tileset shows the selected preset\'s fine (2³) and macro (4³ hierarchical) WFC tilesets together as two floating 8×8 boards side-by-side, separated by one empty chunk, in an empty world with no GPC/kernel. Only preset and mode apply; seed, field, canopy, biomes, solidity, attempts and CSG preset are hidden and not sent.';
+        note.textContent = 'wfc-tileset shows the selected preset\'s fine (2³) and macro (4³ hierarchical) WFC tilesets together as two floating 8×8 boards side-by-side, separated by one empty chunk, in an empty world with no GPC/kernel. Only preset applies; mode, seed, field, canopy, biomes, solidity, attempts and CSG preset are hidden and not sent.';
       } else if (format === 'morton') {
         if (mode === 'hierarchical') {
           note.textContent = 'morton hierarchical runs two-level WFC on the GPC: 4³ macro tiles first, then macro-constrained 2³ fine tiles, with fine and macro domains in Morton-keyed LNH structure 1. field, biomes, solidity and attempts apply; field mixed forces biomes on; canopy and CSG presets do not apply. Preset selects the fine tileset, palette and macro tileset.';
