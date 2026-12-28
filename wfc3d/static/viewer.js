@@ -28,6 +28,25 @@ const WFC = (() => {
   // Baked face shading: keeps the shader tiny and the look readable.
   const SHADE = [0.86, 0.66, 1.0, 0.42, 0.78, 0.58];
 
+  // Flat copies of the face tables for the mesher hot loop (no object/array
+  // property lookups or per-face allocations).
+  const FACE_DX = new Int8Array(6);
+  const FACE_DY = new Int8Array(6);
+  const FACE_DZ = new Int8Array(6);
+  const FACE_QUAD = new Int8Array(6 * 6 * 3);
+  for (let f = 0; f < 6; f++) {
+    FACE_DX[f] = FACES[f].d[0];
+    FACE_DY[f] = FACES[f].d[1];
+    FACE_DZ[f] = FACES[f].d[2];
+    for (let v = 0; v < 6; v++) {
+      const q = FACES[f].q[v];
+      const o = (f * 6 + v) * 3;
+      FACE_QUAD[o] = q[0];
+      FACE_QUAD[o + 1] = q[1];
+      FACE_QUAD[o + 2] = q[2];
+    }
+  }
+
   // ---------------------------------------------------------------- matrices
   const M4 = {
     identity: () => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
@@ -274,75 +293,96 @@ const WFC = (() => {
     gl.cullFace(gl.BACK);
 
     let palette = opts.palette;
-    const paletteBytes = new Uint8Array(3 * 256);
+    // Pre-shaded palette: shaded[(material * 6 + face) * 3 + channel].
+    const shadedPalette = new Uint8Array(256 * 6 * 3);
     function fillPalette(pal) {
       for (let i = 0; i < 256; i++) {
         const c = pal[Math.min(i, pal.length - 1)] || [255, 0, 255];
-        paletteBytes[i * 3] = c[0]; paletteBytes[i * 3 + 1] = c[1]; paletteBytes[i * 3 + 2] = c[2];
+        for (let f = 0; f < 6; f++) {
+          const o = (i * 6 + f) * 3;
+          const s = SHADE[f];
+          shadedPalette[o] = c[0] * s | 0;
+          shadedPalette[o + 1] = c[1] * s | 0;
+          shadedPalette[o + 2] = c[2] * s | 0;
+        }
       }
     }
-    // The initial palette must be baked into paletteBytes too: otherwise the
+    // The initial palette must be baked into shadedPalette too: otherwise the
     // mesher reads all-zero colours and every block renders black.
     fillPalette(opts.palette);
     function setPalette(pal) {
       if (!Array.isArray(pal) || pal.length === 0) return;
       palette = pal;
       fillPalette(pal);
-      chunks.forEach((_, key) => rebuild(key));
+      chunks.forEach((_, key) => markDirty(key));
       dirtyView = true;
     }
 
     // ---- chunk store -----------------------------------------------------
     const chunks = new Map();   // 'cx,cy,cz' -> Uint8Array(4096)
-    const meshes = new Map();   // 'cx,cy,cz' -> {vao, buffer, count}
-    const pendingChunks = new Map(); // 'cx,cy,cz' -> 'current' | 'queued'
-    const keyOf = (c) => c[0] + ',' + c[1] + ',' + c[2];
+    const meshes = new Map();   // 'cx,cy,cz' -> {vao, buffer, count, cx, cy, cz}
+    const pendingChunks = new Map(); // 'cx,cy,cz' -> {kind, cx, cy, cz}
+    const dirtyMeshes = new Set();   // keys whose GPU mesh needs rebuilding
+    const keyOf = (c) => keyOfXYZ(c[0], c[1], c[2]);
+    const keyOfXYZ = (cx, cy, cz) => cx + ',' + cy + ',' + cz;
     const parseKey = (k) => k.split(',').map(Number);
-
-    function voxel(cx, cy, cz, x, y, z) {
-      const data = chunks.get(keyOf([cx, cy, cz]));
-      if (!data) return SOLID_UNKNOWN;
-      if (x >= 0 && x < CP && y >= 0 && y < CP && z >= 0 && z < CP)
-        return data[x * CP2 + y * CP + z];
-      // outside this chunk: look into the neighbouring chunk
-      let ncx = cx, ncy = cy, ncz = cz, lx = x, ly = y, lz = z;
-      if (x < 0) { ncx--; lx += CP; } else if (x >= CP) { ncx++; lx -= CP; }
-      if (y < 0) { ncy--; ly += CP; } else if (y >= CP) { ncy++; ly -= CP; }
-      if (z < 0) { ncz--; lz += CP; } else if (z >= CP) { ncz++; lz -= CP; }
-      const other = chunks.get(keyOf([ncx, ncy, ncz]));
-      if (!other) return SOLID_UNKNOWN;
-      return other[lx * CP2 + ly * CP + lz];
-    }
+    // One reusable vertex scratch buffer: WebGL's bufferData copies it before
+    // the next chunk is meshed, so no per-mesh allocation/GC pressure.
+    const meshScratch = new Uint8Array(CP3 * 6 * 36);
 
     function meshChunk(cx, cy, cz) {
-      const data = chunks.get(keyOf([cx, cy, cz]));
+      const data = chunks.get(keyOfXYZ(cx, cy, cz));
       if (!data) return null;
-      // Upper bound: 6 faces per solid voxel, 6 vertices, 6 bytes per vertex.
-      let cap = 0;
-      for (let i = 0; i < CP3; i++) if (data[i]) cap += 6;
-      const out = new Uint8Array(cap * 36);
+      // Fetch the six neighbour arrays once; the inner loop never touches the
+      // Map or builds key strings.
+      const neighbours = [
+        chunks.get(keyOfXYZ(cx + 1, cy, cz)),
+        chunks.get(keyOfXYZ(cx - 1, cy, cz)),
+        chunks.get(keyOfXYZ(cx, cy + 1, cz)),
+        chunks.get(keyOfXYZ(cx, cy - 1, cz)),
+        chunks.get(keyOfXYZ(cx, cy, cz + 1)),
+        chunks.get(keyOfXYZ(cx, cy, cz - 1)),
+      ];
+      const out = meshScratch;
       let o = 0;
       for (let x = 0; x < CP; x++) {
         for (let y = 0; y < CP; y++) {
           for (let z = 0; z < CP; z++) {
             const m = data[x * CP2 + y * CP + z];
             if (!m) continue;
-            const c = [paletteBytes[m * 3], paletteBytes[m * 3 + 1], paletteBytes[m * 3 + 2]];
             for (let f = 0; f < 6; f++) {
-              const F = FACES[f];
-              const nb = voxel(cx, cy, cz, x + F.d[0], y + F.d[1], z + F.d[2]);
+              const nx = x + FACE_DX[f];
+              const ny = y + FACE_DY[f];
+              const nz = z + FACE_DZ[f];
+              let nb;
+              if (nx >= 0 && nx < CP && ny >= 0 && ny < CP && nz >= 0 && nz < CP) {
+                nb = data[nx * CP2 + ny * CP + nz];
+              } else {
+                const other = neighbours[f];
+                if (!other) nb = SOLID_UNKNOWN;
+                else {
+                  let lx = nx, ly = ny, lz = nz;
+                  if (lx < 0) lx += CP; else if (lx >= CP) lx -= CP;
+                  if (ly < 0) ly += CP; else if (ly >= CP) ly -= CP;
+                  if (lz < 0) lz += CP; else if (lz >= CP) lz -= CP;
+                  nb = other[lx * CP2 + ly * CP + lz];
+                }
+              }
               if (nb !== 0 && nb !== SOLID_UNKNOWN) continue;   // hidden face
               // A frontier face (neighbour chunk missing) *is* drawn, so the
               // border of the loaded world looks like a solid wall instead of
               // letting the camera see through the terrain.
-              const s = SHADE[f];
-              const col = [c[0] * s | 0, c[1] * s | 0, c[2] * s | 0];
+              const co = (m * 6 + f) * 3;
+              const cr = shadedPalette[co];
+              const cg = shadedPalette[co + 1];
+              const cb = shadedPalette[co + 2];
+              const qo = f * 18;
               for (let v = 0; v < 6; v++) {
-                const q = F.q[v];
-                out[o++] = (x + q[0]) & 255;
-                out[o++] = (y + q[1]) & 255;
-                out[o++] = (z + q[2]) & 255;
-                out[o++] = col[0]; out[o++] = col[1]; out[o++] = col[2];
+                const q = qo + v * 3;
+                out[o++] = (x + FACE_QUAD[q]) & 255;
+                out[o++] = (y + FACE_QUAD[q + 1]) & 255;
+                out[o++] = (z + FACE_QUAD[q + 2]) & 255;
+                out[o++] = cr; out[o++] = cg; out[o++] = cb;
               }
             }
           }
@@ -360,7 +400,8 @@ const WFC = (() => {
         return;
       }
       if (!mesh) {
-        mesh = { vao: gl.createVertexArray(), buffer: gl.createBuffer(), count: 0 };
+        mesh = { vao: gl.createVertexArray(), buffer: gl.createBuffer(), count: 0,
+          cx: coords[0], cy: coords[1], cz: coords[2] };
         meshes.set(key, mesh);
         gl.bindVertexArray(mesh.vao);
         gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
@@ -376,40 +417,57 @@ const WFC = (() => {
       gl.bindVertexArray(null);
     }
 
-    function rebuild(key) { upload(key); dirtyView = true; }
+    function markDirty(key) {
+      dirtyMeshes.add(key);
+      dirtyView = true;
+    }
 
-    function remeshNeighbours(cx, cy, cz) {
-      const idx = [cx, cy, cz];
-      for (let axis = 0; axis < 3; axis++) {
-        for (const s of [1, -1]) {
-          const c = idx.slice();
-          c[axis] += s;
-          const k = keyOf(c);
-          if (chunks.has(k)) rebuild(k);
-        }
+    function markNeighboursDirty(cx, cy, cz) {
+      const dirs = [
+        [cx + 1, cy, cz], [cx - 1, cy, cz],
+        [cx, cy + 1, cz], [cx, cy - 1, cz],
+        [cx, cy, cz + 1], [cx, cy, cz - 1],
+      ];
+      for (const c of dirs) {
+        const k = keyOfXYZ(c[0], c[1], c[2]);
+        if (chunks.has(k)) markDirty(k);
       }
     }
 
+    // Rebuild at most a few milliseconds of dirty meshes per frame so a burst
+    // of incoming chunks cannot block the render loop for a whole frame.
+    function processDirtyMeshes(budgetMs = 4) {
+      if (dirtyMeshes.size === 0) return;
+      const deadline = performance.now() + budgetMs;
+      for (const key of dirtyMeshes) {
+        dirtyMeshes.delete(key);
+        if (chunks.has(key)) upload(key);
+        if (performance.now() >= deadline) break;
+      }
+      dirtyView = true;
+    }
+
     function setChunk(cx, cy, cz, data) {
-      const key = keyOf([cx, cy, cz]);
+      const key = keyOfXYZ(cx, cy, cz);
       chunks.set(key, data);
       pendingChunks.delete(key);
-      upload(key);
-      remeshNeighbours(cx, cy, cz);
+      markDirty(key);
+      markNeighboursDirty(cx, cy, cz);
       dirtyView = true;
     }
 
     function removeChunk(cx, cy, cz) {
-      const key = keyOf([cx, cy, cz]);
+      const key = keyOfXYZ(cx, cy, cz);
       chunks.delete(key);
       pendingChunks.delete(key);
+      dirtyMeshes.delete(key);
       const mesh = meshes.get(key);
       if (mesh) {
         gl.deleteBuffer(mesh.buffer);
         gl.deleteVertexArray(mesh.vao);
         meshes.delete(key);
       }
-      remeshNeighbours(cx, cy, cz);
+      markNeighboursDirty(cx, cy, cz);
       dirtyView = true;
     }
 
@@ -421,6 +479,7 @@ const WFC = (() => {
       meshes.clear();
       chunks.clear();
       pendingChunks.clear();
+      dirtyMeshes.clear();
       dirtyView = true;
     }
 
@@ -434,7 +493,10 @@ const WFC = (() => {
           if (!validCoord(c)) continue;
           const key = keyOf(c);
           if (chunks.has(key)) continue;
-          pendingChunks.set(key, key === currentKey ? 'current' : 'queued');
+          pendingChunks.set(key, {
+            kind: key === currentKey ? 'current' : 'queued',
+            cx: c[0], cy: c[1], cz: c[2],
+          });
         }
       }
       dirtyView = true;
@@ -629,6 +691,7 @@ const WFC = (() => {
         }
       }
       resize();
+      processDirtyMeshes();
       if (!dirtyView) return;
       dirtyView = false;
 
@@ -655,16 +718,16 @@ const WFC = (() => {
       let faces = 0;
       const sc = CP * opts.voxelScale;
       const lim = (opts.drawDistance || 8) ** 2;
-      const inRange = (c) => {
-        const dx = (c[0] + 0.5) * sc - eye[0];
-        const dy = (c[1] + 0.5) * sc - eye[1];
-        const dz = (c[2] + 0.5) * sc - eye[2];
-        return dx * dx + dy * dy + dz * dz <= lim * sc * sc;
+      const lim2 = lim * sc * sc;
+      const inRange = (cx, cy, cz) => {
+        const dx = (cx + 0.5) * sc - eye[0];
+        const dy = (cy + 0.5) * sc - eye[1];
+        const dz = (cz + 0.5) * sc - eye[2];
+        return dx * dx + dy * dy + dz * dz <= lim2;
       };
-      for (const [key, mesh] of meshes) {
-        const c = parseKey(key);
-        if (!inRange(c)) continue;
-        gl.uniform3f(uOrigin, c[0] * CP, c[1] * CP, c[2] * CP);
+      for (const mesh of meshes.values()) {
+        if (!inRange(mesh.cx, mesh.cy, mesh.cz)) continue;
+        gl.uniform3f(uOrigin, mesh.cx * CP, mesh.cy * CP, mesh.cz * CP);
         gl.bindVertexArray(mesh.vao);
         gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
         faces += mesh.count / 6;
@@ -679,11 +742,10 @@ const WFC = (() => {
         gl.depthMask(false);
         gl.disable(gl.CULL_FACE);
         gl.bindVertexArray(pendingVao);
-        for (const [key, kind] of pendingChunks) {
-          const c = parseKey(key);
-          if (!inRange(c)) continue;
-          const generating = kind === 'current';
-          gl.uniform3f(puOrigin, c[0] * CP, c[1] * CP, c[2] * CP);
+        for (const p of pendingChunks.values()) {
+          if (!inRange(p.cx, p.cy, p.cz)) continue;
+          const generating = p.kind === 'current';
+          gl.uniform3f(puOrigin, p.cx * CP, p.cy * CP, p.cz * CP);
           if (generating) gl.uniform3f(puColor, 0.72, 0.88, 0.76);
           else gl.uniform3f(puColor, 0.62, 0.62, 0.66);
           gl.uniform1f(puAlpha, generating ? 0.32 : 0.10);
@@ -695,8 +757,8 @@ const WFC = (() => {
           // Queued placeholders form a shell: hide faces shared with any
           // other pending chunk so adjacent boxes don't stack alpha layers.
           for (let f = 0; f < 6; f++) {
-            const d = FACES[f].d;
-            if (pendingChunks.has(keyOf([c[0] + d[0], c[1] + d[1], c[2] + d[2]])))
+            if (pendingChunks.has(keyOfXYZ(
+              p.cx + FACE_DX[f], p.cy + FACE_DY[f], p.cz + FACE_DZ[f])))
               continue;
             gl.drawArrays(gl.TRIANGLES, f * 6, 6);
           }
