@@ -12,10 +12,17 @@ namespace layers {
 // independent of the WFC tileset preset.  All four are seeded and hashed per
 // 48x48 macro-cell (non-periodic, seam-consistent, pure functions of
 // (seed, cx, cy, cz)).  Presets:
-//   0 garden   seeded rooted blobs, moss caps, tunnels and floating rocks
-//   1 spires   rolling ground, hash towers/arches/rings/bridges and debris
-//   2 caverns  seeded strata, tunnel lattice, chambers, shafts, pillars, debris
-//   3 crystals chalk crystal clusters, rolling ground, moss caps and debris
+//   0 garden   seeded rooted blobs, moss caps, tunnels and floating rocks;
+//              elaborate floating garden islands continue upward forever
+//   1 spires   rolling ground, hash towers/arches/rings/bridges and debris;
+//              elaborate floating ruin islands continue upward forever
+//   2 caverns  seeded strata, 3D tunnel lattice, chambers, shafts, pillars and
+//              debris; strata/tunnels/chambers continue downward forever
+//   3 crystals chalk crystal clusters, rolling ground, moss caps and debris;
+//              elaborate floating crystal clusters continue upward forever
+// The floating sky structures live in 48x48x48 macro-cells starting above the
+// old surface ceilings; chunks inside one macro-cell evaluate the same hashed
+// object (no feature-list caps), so independently streamed chunks seam.
 
 static const uint32_t CSG_GARDEN   = 0;
 static const uint32_t CSG_SPIRES   = 1;
@@ -55,6 +62,25 @@ static inline int64_t floor_div(int64_t a, int64_t b) {
     const int64_t r = a % b;
     if (r < 0) --q;
     return q;
+}
+
+static inline bool ellipsoid_hit(int64_t dx, int64_t dy, int64_t dz,
+                                 int32_t rh, int32_t rv) {
+    const int64_t rh2 = (int64_t)rh * rh;
+    const int64_t rv2 = (int64_t)rv * rv;
+    return (dx * dx + dz * dz) * rv2 + dy * dy * rh2 <= rh2 * rv2;
+}
+
+// True on the upper shell of an ellipsoid (the voxel above is outside).
+static inline bool ellipsoid_top(int64_t dx, int64_t dy, int64_t dz,
+                                 int32_t rh, int32_t rv) {
+    if (dy < 0) return false;
+    const int64_t rh2 = (int64_t)rh * rh;
+    const int64_t rv2 = (int64_t)rv * rv;
+    const int64_t R2 = rh2 * rv2;
+    const int64_t here = (dx * dx + dz * dz) * rv2 + dy * dy * rh2;
+    const int64_t up = (dx * dx + dz * dz) * rv2 + (dy + 1) * (dy + 1) * rh2;
+    return here <= R2 && up > R2;
 }
 
 static const int32_t GARDEN_CELL = 48;
@@ -393,7 +419,6 @@ struct Tower { int32_t x, z, h, r, leanx, leanz; };
 struct Ring { int32_t x, z, r_in, r_out, y0, y1; };
 struct Sphere { int32_t x, y, z, r; };
 struct Capsule { int32_t ax, ay, az, dx, dy, dz, len2, r2; };
-struct Chamber { int32_t x, y, z, rh, rv; };
 struct Shaft { int32_t x, z, r2; };
 struct Crystal { int32_t x, z, r; };
 
@@ -515,36 +540,12 @@ static inline void add_ring(Ring* arr, int32_t& n, int32_t maxn,
     r.y0 = y0r; r.y1 = y1r;
 }
 
-static inline void add_chamber(Chamber* arr, int32_t& n, int32_t maxn,
-                               int32_t x, int32_t y, int32_t z,
-                               int32_t rh, int32_t rv,
-                               int64_t x0, int64_t x1, int64_t y0,
-                               int64_t y1, int64_t z0, int64_t z1) {
-    if (!garden_overlaps(x - rh, x + rh, y - rv, y + rv,
-                         z - rh, z + rh,
-                         x0, x1, y0, y1, z0, z1))
-        return;
-    if (n >= maxn) return;
-    Chamber& c = arr[n++];
-    c.x = x; c.y = y; c.z = z; c.rh = rh; c.rv = rv;
-}
-
-static inline bool chamber_hit(const Chamber& c, int64_t wx, int64_t wy,
-                               int64_t wz) {
-    const int64_t dx = wx - c.x;
-    const int64_t dy = wy - c.y;
-    const int64_t dz = wz - c.z;
-    const int64_t rh2 = (int64_t)c.rh * c.rh;
-    const int64_t rv2 = (int64_t)c.rv * c.rv;
-    return dx * dx * rv2 + dy * dy * rh2 + dz * dz * rv2 <= rh2 * rv2;
-}
-
 static inline void add_shaft(Shaft* arr, int32_t& n, int32_t maxn,
                              int32_t x, int32_t z, int32_t r,
                              int64_t x0, int64_t x1, int64_t y0,
                              int64_t y1, int64_t z0, int64_t z1) {
-    if (!garden_overlaps(x - r, x + r, -24, 13, z - r, z + r,
-                         x0, x1, y0, y1, z0, z1))
+    if (!garden_overlaps(x - r, x + r, (int32_t)y0, (int32_t)y1,
+                         z - r, z + r, x0, x1, y0, y1, z0, z1))
         return;
     if (n >= maxn) return;
     Shaft& s = arr[n++];
@@ -766,36 +767,128 @@ static inline void eval_spires(int64_t wx, int64_t wy, int64_t wz,
 }
 
 // --- caverns ---------------------------------------------------------------
+// Strata, the 3D tunnel-node lattice and chambers continue downward without
+// a floor.  The lattice is evaluated directly per voxel from hashed 48^3
+// cells (no per-chunk feature lists, so no cap truncation/seam mismatch):
+// a node in cell (ix,iy,iz) may connect to +x/+y/+z neighbour nodes; a voxel
+// only needs its own cell (outgoing edges/chambers) plus the -x/-y/-z cells
+// (incoming edges).  Vertical cell origin is shifted by CAVE_Y_SHIFT so the
+// shallow cave band still sits around y=-24..+15.
 static const uint64_t SALT_CAVE_GROUND   = 0x9101ull;
 static const uint64_t SALT_CAVE_NODE     = 0x9202ull;
 static const uint64_t SALT_CAVE_EDGE_X   = 0x9303ull;
+static const uint64_t SALT_CAVE_EDGE_Y   = 0x9405ull;
 static const uint64_t SALT_CAVE_EDGE_Z   = 0x9404ull;
 static const uint64_t SALT_CAVE_CHAMBER  = 0x9505ull;
 static const uint64_t SALT_CAVE_SHAFT    = 0x9606ull;
 static const uint64_t SALT_CAVE_PILLAR   = 0x9707ull;
 static const uint64_t SALT_CAVE_DEBRIS   = 0x9808ull;
 
-static const int32_t CAVE_MAX_TUNNELS  = 24;
-static const int32_t CAVE_MAX_CHAMBERS = 16;
-static const int32_t CAVE_MAX_SHAFTS   = 8;
-static const int32_t CAVE_MAX_PILLARS  = 16;
-static const int32_t CAVE_MAX_DEBRIS   = 20;
+static const int32_t CAVE_Y_SHIFT = -24;
+static const int32_t CAVE_MAX_SHAFTS  = 8;
+static const int32_t CAVE_MAX_PILLARS = 16;
+static const int32_t CAVE_MAX_DEBRIS  = 20;
 
 struct CaveChunk {
-    int32_t ncap, nch, nsh, np, nd;
-    Capsule tunnels[CAVE_MAX_TUNNELS];
-    Chamber chambers[CAVE_MAX_CHAMBERS];
+    int32_t nsh, np, nd;
     Shaft shafts[CAVE_MAX_SHAFTS];
     Tower pillars[CAVE_MAX_PILLARS];
     Sphere debris[CAVE_MAX_DEBRIS];
 };
 
-static inline void cave_node(uint64_t seed, int64_t ix, int64_t iz,
-                             int32_t& nx, int32_t& ny, int32_t& nz) {
-    const uint64_t h = hash_cell(seed, ix, 1, iz, SALT_CAVE_NODE);
+static inline void cave_node3(uint64_t seed, int64_t ix, int64_t iy,
+                              int64_t iz,
+                              int32_t& nx, int32_t& ny, int32_t& nz) {
+    const uint64_t h = hash_cell(seed, ix, iy, iz, SALT_CAVE_NODE);
     nx = (int32_t)(ix * CSG_CELL) + 8 + (int32_t)(h & 31);
-    nz = (int32_t)(iz * CSG_CELL) + 8 + (int32_t)((h >> 8) & 31);
-    ny = -19 + (int32_t)((h >> 16) % 16);          // -19..-4
+    ny = (int32_t)(iy * CSG_CELL + CAVE_Y_SHIFT) + 8 +
+         (int32_t)((h >> 8) & 31);
+    nz = (int32_t)(iz * CSG_CELL) + 8 + (int32_t)((h >> 16) & 31);
+}
+
+static inline bool cave_edge_capsule_hit(int32_t ax, int32_t ay, int32_t az,
+                                         int32_t bx, int32_t by, int32_t bz,
+                                         int32_t r, int64_t wx, int64_t wy,
+                                         int64_t wz) {
+    Capsule c;
+    c.ax = ax; c.ay = ay; c.az = az;
+    c.dx = bx - ax; c.dy = by - ay; c.dz = bz - az;
+    c.len2 = (int32_t)((int64_t)c.dx * c.dx +
+                       (int64_t)c.dy * c.dy +
+                       (int64_t)c.dz * c.dz);
+    c.r2 = r * r;
+    return capsule_hit(c, wx, wy, wz);
+}
+
+// Test one outgoing edge of a cell along axis 0=x, 1=y, 2=z.
+static inline bool cave_edge_axis_hit(uint64_t seed, int64_t ix, int64_t iy,
+                                      int64_t iz, int axis,
+                                      int32_t ax, int32_t ay, int32_t az,
+                                      int64_t wx, int64_t wy, int64_t wz) {
+    uint64_t h;
+    if (axis == 0) h = hash_cell(seed, ix, iy, iz, SALT_CAVE_EDGE_X);
+    else if (axis == 1) h = hash_cell(seed, ix, iy, iz, SALT_CAVE_EDGE_Y);
+    else h = hash_cell(seed, ix, iy, iz, SALT_CAVE_EDGE_Z);
+    if ((h & 3) == 0) return false;
+    int32_t bx, by, bz;
+    if (axis == 0) cave_node3(seed, ix + 1, iy, iz, bx, by, bz);
+    else if (axis == 1) cave_node3(seed, ix, iy + 1, iz, bx, by, bz);
+    else cave_node3(seed, ix, iy, iz + 1, bx, by, bz);
+    const int32_t r = 2 + (int32_t)((h >> 8) & 1);
+    return cave_edge_capsule_hit(ax, ay, az, bx, by, bz, r, wx, wy, wz);
+}
+
+static inline void eval_caverns_lattice(uint64_t seed, int64_t wx,
+                                        int64_t wy, int64_t wz,
+                                        bool& carve_hit) {
+    const int64_t ix = floor_div(wx, CSG_CELL);
+    const int64_t iy = floor_div(wy - CAVE_Y_SHIFT, CSG_CELL);
+    const int64_t iz = floor_div(wz, CSG_CELL);
+    int32_t ax, ay, az, bx, by, bz;
+    cave_node3(seed, ix, iy, iz, ax, ay, az);
+    if (cave_edge_axis_hit(seed, ix, iy, iz, 0, ax, ay, az, wx, wy, wz) ||
+        cave_edge_axis_hit(seed, ix, iy, iz, 1, ax, ay, az, wx, wy, wz) ||
+        cave_edge_axis_hit(seed, ix, iy, iz, 2, ax, ay, az, wx, wy, wz)) {
+        carve_hit = true;
+        return;
+    }
+    cave_node3(seed, ix - 1, iy, iz, bx, by, bz);
+    if (cave_edge_axis_hit(seed, ix - 1, iy, iz, 0, bx, by, bz,
+                           wx, wy, wz)) {
+        carve_hit = true;
+        return;
+    }
+    cave_node3(seed, ix, iy - 1, iz, bx, by, bz);
+    if (cave_edge_axis_hit(seed, ix, iy - 1, iz, 1, bx, by, bz,
+                           wx, wy, wz)) {
+        carve_hit = true;
+        return;
+    }
+    cave_node3(seed, ix, iy, iz - 1, bx, by, bz);
+    if (cave_edge_axis_hit(seed, ix, iy, iz - 1, 2, bx, by, bz,
+                           wx, wy, wz)) {
+        carve_hit = true;
+        return;
+    }
+
+    // Chambers stay inside their own cell (centre 8..39, radius <= 8).
+    const int32_t cellx = (int32_t)(ix * CSG_CELL);
+    const int32_t celly = (int32_t)(iy * CSG_CELL + CAVE_Y_SHIFT);
+    const int32_t cellz = (int32_t)(iz * CSG_CELL);
+    for (int slot = 0; slot < 3; ++slot) {
+        const uint64_t h = hash_cell(seed, ix, iy, iz,
+                                     SALT_CAVE_CHAMBER + (uint64_t)slot);
+        if ((h & 3) == 0) continue;
+        const int32_t cx = cellx + 8 + (int32_t)((h >> 4) % 32);
+        const int32_t cy = celly + 8 + (int32_t)((h >> 10) % 32);
+        const int32_t cz = cellz + 8 + (int32_t)((h >> 16) % 32);
+        const int32_t rh = 4 + (int32_t)((h >> 22) % 5);
+        const int32_t rv = 4 + (int32_t)((h >> 27) % 5);
+        if (ellipsoid_hit(wx - cx, wy - cy, wz - cz, rh, rv)) {
+            carve_hit = true;
+            return;
+        }
+    }
 }
 
 static inline void caverns_gather_cell(uint64_t seed, int64_t ix, int64_t iz,
@@ -805,49 +898,12 @@ static inline void caverns_gather_cell(uint64_t seed, int64_t ix, int64_t iz,
     const int32_t cellx = (int32_t)(ix * CSG_CELL);
     const int32_t cellz = (int32_t)(iz * CSG_CELL);
 
-    // Jittered lattice node and hash-selected edges to +x / +z neighbours.
-    int32_t ax, ay, az;
-    cave_node(seed, ix, iz, ax, ay, az);
-    const uint64_t hx = hash_cell(seed, ix, 0, iz, SALT_CAVE_EDGE_X);
-    const uint64_t hz = hash_cell(seed, ix, 0, iz, SALT_CAVE_EDGE_Z);
-    bool ex = (hx & 3) != 0;
-    const bool ez = (hz & 3) != 0;
-    if (!ex && !ez) ex = true;      // guarantee every node has an edge
-    if (ex) {
-        int32_t bx, by, bz;
-        cave_node(seed, ix + 1, iz, bx, by, bz);
-        const int32_t r = 2 + (int32_t)((hx >> 8) & 1);
-        add_capsule(cc.tunnels, cc.ncap, CAVE_MAX_TUNNELS,
-                    ax, ay, az, bx, by, bz, r,
-                    x0, x1, y0, y1, z0, z1);
-    }
-    if (ez) {
-        int32_t bx, by, bz;
-        cave_node(seed, ix, iz + 1, bx, by, bz);
-        const int32_t r = 2 + (int32_t)((hz >> 8) & 1);
-        add_capsule(cc.tunnels, cc.ncap, CAVE_MAX_TUNNELS,
-                    ax, ay, az, bx, by, bz, r,
-                    x0, x1, y0, y1, z0, z1);
-    }
-
-    // Hash-placed chambers (spheroids).
-    for (int slot = 0; slot < 3; ++slot) {
-        const uint64_t h = hash_cell(seed, ix, 100 + slot, iz,
-                                     SALT_CAVE_CHAMBER);
-        if ((h & 3) == 0) continue;
-        const int32_t cx = cellx + 8 + (int32_t)((h >> 4) % 32);
-        const int32_t cz = cellz + 8 + (int32_t)((h >> 10) % 32);
-        const int32_t cy = -16 + (int32_t)((h >> 16) % 10);   // -16..-7
-        const int32_t rh = 4 + (int32_t)((h >> 24) % 5);      // 4..8
-        const int32_t rv = 4 + (int32_t)((h >> 32) % 5);      // 4..8
-        add_chamber(cc.chambers, cc.nch, CAVE_MAX_CHAMBERS,
-                    cx, cy, cz, rh, rv, x0, x1, y0, y1, z0, z1);
-    }
-
-    // Hash-placed vertical shaft opening the caves to the surface.
+    // Hash-placed vertical shaft opening the caves to the surface.  Shafts
+    // continue downward with the infinite strata; only x/z cells that
+    // overlap the chunk are needed (all features stay inside their cell).
     {
         const uint64_t h = hash_cell(seed, ix, 120, iz, SALT_CAVE_SHAFT);
-        if ((h & 1) == 0) {
+        if (y0 <= 13 && (h & 1) == 0) {
             const int32_t sx = cellx + 8 + (int32_t)((h >> 8) % 32);
             const int32_t sz = cellz + 8 + (int32_t)((h >> 16) % 32);
             const int32_t sr = 2 + (int32_t)((h >> 24) & 1);
@@ -885,13 +941,13 @@ static inline void caverns_gather_cell(uint64_t seed, int64_t ix, int64_t iz,
     }
 }
 
-static inline void eval_caverns(int64_t wx, int64_t wy, int64_t wz,
-                                int32_t gh, const CaveChunk& cc,
+static inline void eval_caverns(uint64_t seed, int64_t wx, int64_t wy,
+                                int64_t wz, int32_t gh, const CaveChunk& cc,
                                 bool& base_hit, bool& top_hit,
                                 bool& carve_hit, bool& detail_hit,
                                 uint8_t& base_mat) {
     base_mat = MAT_STONE;
-    const bool in_strata = (wy >= -24 && wy <= gh);
+    const bool in_strata = (wy <= gh);
     if (in_strata) {
         base_hit = true;
         if (wy == gh) top_hit = true;
@@ -909,31 +965,16 @@ static inline void eval_caverns(int64_t wx, int64_t wy, int64_t wz,
     }
     bool carve = false;
     if (in_strata) {
-        for (int i = 0; i < cc.ncap; ++i) {
-            if (capsule_hit(cc.tunnels[i], wx, wy, wz)) {
+        for (int i = 0; i < cc.nsh; ++i) {
+            const Shaft& s = cc.shafts[i];
+            const int64_t dx = wx - s.x;
+            const int64_t dz = wz - s.z;
+            if (dx * dx + dz * dz <= (int64_t)s.r2) {
                 carve = true;
                 break;
             }
         }
-        if (!carve) {
-            for (int i = 0; i < cc.nch; ++i) {
-                if (chamber_hit(cc.chambers[i], wx, wy, wz)) {
-                    carve = true;
-                    break;
-                }
-            }
-        }
-        if (!carve) {
-            for (int i = 0; i < cc.nsh; ++i) {
-                const Shaft& s = cc.shafts[i];
-                const int64_t dx = wx - s.x;
-                const int64_t dz = wz - s.z;
-                if (dx * dx + dz * dz <= (int64_t)s.r2) {
-                    carve = true;
-                    break;
-                }
-            }
-        }
+        if (!carve) eval_caverns_lattice(seed, wx, wy, wz, carve);
     }
     carve_hit = carve;
 }
@@ -1041,6 +1082,292 @@ static inline void eval_crystals(int64_t wx, int64_t wy, int64_t wz,
     }
 }
 
+// --- infinite upward floating structures -----------------------------------
+// High-altitude chunks are grouped into hashed 48x48x48 sky cells.  Each cell
+// holds one elaborate floating object; all its geometry stays strictly inside
+// the cell, so a chunk (16 divides 48 and every sky grid is chunk-aligned)
+// evaluates one cell with no feature lists/caps.  The objects emit into all
+// four LNH layers and go through the same OR/NOT/OR CSG composition.
+static const int32_t SKY_CELL = 48;
+static const int32_t SKY_GARDEN_START = 48;   // chunk cy >= 3
+static const int32_t SKY_SPIRE_START = 80;    // chunk cy >= 5
+static const int32_t SKY_CRYSTAL_START = 64;  // chunk cy >= 4
+
+static const uint64_t SALT_SKY_BODY          = 0xB100ull;
+static const uint64_t SALT_SKY_GARDEN_VINE   = 0xB201ull;
+static const uint64_t SALT_SKY_GARDEN_CAP    = 0xB202ull;
+static const uint64_t SALT_SKY_SPIRE         = 0xB203ull;
+static const uint64_t SALT_SKY_SPIRE_RING    = 0xB204ull;
+static const uint64_t SALT_SKY_CRYSTAL       = 0xB205ull;
+
+struct SkyBody {
+    int32_t x, y, z, rh, rv;
+    int32_t axis, ty, tperp, tr;
+    Sphere bits[2];
+};
+
+struct SkyGarden {
+    SkyBody b;
+    int32_t vx[2], vz[2], vlen[2];
+    int32_t capx, capy, capz, capr;
+};
+
+struct SkySpire {
+    SkyBody b;
+    int32_t tower_base, tower_top, tower_r, leanx, leanz;
+    int32_t ring_y0, ring_y1, ring_r, has_ring;
+};
+
+struct SkyCrystal {
+    SkyBody b;
+    int32_t nc;
+    int32_t cx[3], cz[3], cr[3], cbase[3];
+};
+
+union SkyObj {
+    SkyGarden g;
+    SkySpire s;
+    SkyCrystal c;
+};
+
+static inline void sky_body_init(uint64_t seed, int64_t ix, int64_t iy,
+                                 int64_t iz, int32_t cy0, int32_t yoff,
+                                 uint64_t salt, SkyBody& b) {
+    const uint64_t h = hash_cell(seed, ix, iy, iz, salt);
+    const int32_t cx0 = (int32_t)(ix * SKY_CELL);
+    const int32_t cz0 = (int32_t)(iz * SKY_CELL);
+    b.x = cx0 + 24 + (int32_t)(h & 7) - 3;
+    b.z = cz0 + 24 + (int32_t)((h >> 4) & 7) - 3;
+    b.y = cy0 + yoff + (int32_t)((h >> 8) & 3) - 1;
+    b.rh = 10 + (int32_t)((h >> 12) % 5);
+    b.rv = 5 + (int32_t)((h >> 16) & 3);
+    b.axis = (int32_t)((h >> 18) & 1);
+    b.ty = b.y - 1 + (int32_t)((h >> 19) % 3) - 1;
+    b.tperp = (int32_t)((h >> 22) % 7) - 3;
+    b.tr = 2 + (int32_t)((h >> 26) & 1);
+    for (int d = 0; d < 2; ++d) {
+        const uint64_t hd = h >> (28 + d * 16);
+        b.bits[d].x = cx0 + 8 + (int32_t)(hd & 31);
+        b.bits[d].y = cy0 + 8 + (int32_t)((hd >> 5) & 31);
+        b.bits[d].z = cz0 + 8 + (int32_t)((hd >> 10) & 31);
+        b.bits[d].r = 1 + (int32_t)((hd >> 15) & 1);
+    }
+}
+
+static inline void sky_body_eval(const SkyBody& b, int64_t wx, int64_t wy,
+                                 int64_t wz, uint8_t bit_mat,
+                                 bool& base_hit, bool& top_hit,
+                                 bool& carve_hit, uint8_t& base_mat) {
+    base_mat = MAT_STONE;
+    const int64_t dx = wx - b.x;
+    const int64_t dy = wy - b.y;
+    const int64_t dz = wz - b.z;
+    if (ellipsoid_hit(dx, dy, dz, b.rh, b.rv)) {
+        base_hit = true;
+        if (ellipsoid_top(dx, dy, dz, b.rh, b.rv)) top_hit = true;
+        const int64_t tdy = wy - b.ty;
+        if (b.axis == 0) {
+            const int64_t tdz = wz - (b.z + b.tperp);
+            if (iabs64(dx) <= b.rh + 1 &&
+                tdy * tdy + tdz * tdz <= (int64_t)b.tr * b.tr)
+                carve_hit = true;
+        } else {
+            const int64_t tdx = wx - (b.x + b.tperp);
+            if (iabs64(dz) <= b.rh + 1 &&
+                tdy * tdy + tdx * tdx <= (int64_t)b.tr * b.tr)
+                carve_hit = true;
+        }
+    }
+    for (int d = 0; d < 2; ++d) {
+        const Sphere& s = b.bits[d];
+        const int64_t rx = wx - s.x;
+        const int64_t ry = wy - s.y;
+        const int64_t rz = wz - s.z;
+        if (rx * rx + ry * ry + rz * rz <= (int64_t)s.r * s.r) {
+            base_hit = true;
+            base_mat = bit_mat;
+        }
+    }
+}
+
+static inline void sky_garden_init(uint64_t seed, int64_t ix, int64_t iy,
+                                   int64_t iz, SkyGarden& g) {
+    const int32_t cy0 = (int32_t)(SKY_GARDEN_START + iy * SKY_CELL);
+    sky_body_init(seed, ix, iy, iz, cy0, 25,
+                  SALT_SKY_BODY + CSG_GARDEN, g.b);
+    for (int d = 0; d < 2; ++d) {
+        const uint64_t hv = hash_cell(seed, ix, iy, iz,
+                                      SALT_SKY_GARDEN_VINE + (uint64_t)d);
+        const uint64_t span = (uint64_t)(2 * g.b.rh + 1);
+        g.vx[d] = g.b.x + (int32_t)((hv >> 0) % span) - g.b.rh;
+        g.vz[d] = g.b.z + (int32_t)((hv >> 8) % span) - g.b.rh;
+        g.vlen[d] = 5 + (int32_t)((hv >> 16) % 5);
+    }
+    const uint64_t hc = hash_cell(seed, ix, iy, iz, SALT_SKY_GARDEN_CAP);
+    g.capx = g.b.x + (int32_t)((hc >> 0) % 9) - 4;
+    g.capy = g.b.y + g.b.rv - 1 + (int32_t)((hc >> 8) % 3) - 1;
+    g.capz = g.b.z + (int32_t)((hc >> 12) % 9) - 4;
+    g.capr = 2;
+}
+
+static inline void eval_sky_garden(int64_t wx, int64_t wy, int64_t wz,
+                                   const SkyGarden& g,
+                                   bool& base_hit, bool& top_hit,
+                                   bool& carve_hit, bool& detail_hit,
+                                   uint8_t& base_mat) {
+    sky_body_eval(g.b, wx, wy, wz, MAT_STONE, base_hit, top_hit,
+                  carve_hit, base_mat);
+    for (int d = 0; d < 2; ++d) {
+        const int64_t vx = wx - g.vx[d];
+        const int64_t vz = wz - g.vz[d];
+        const int64_t bottom = (int64_t)g.b.y - g.b.rv - g.vlen[d];
+        if (vx * vx + vz * vz <= 1 && wy >= bottom &&
+            wy <= (int64_t)g.b.y - g.b.rv + 1)
+            detail_hit = true;
+    }
+    const int64_t mx = wx - g.capx;
+    const int64_t my = wy - g.capy;
+    const int64_t mz = wz - g.capz;
+    if (mx * mx + my * my + mz * mz <= (int64_t)g.capr * g.capr)
+        detail_hit = true;
+}
+
+static inline void sky_spire_init(uint64_t seed, int64_t ix, int64_t iy,
+                                  int64_t iz, SkySpire& g) {
+    const int32_t cy0 = (int32_t)(SKY_SPIRE_START + iy * SKY_CELL);
+    sky_body_init(seed, ix, iy, iz, cy0, 12,
+                  SALT_SKY_BODY + CSG_SPIRES, g.b);
+    const uint64_t h = hash_cell(seed, ix, iy, iz, SALT_SKY_SPIRE);
+    g.tower_base = g.b.y + g.b.rv - 2;
+    const int32_t th = 12 + (int32_t)((h >> 0) % 10);
+    g.tower_top = g.tower_base + th;
+    g.tower_r = 4 + (int32_t)((h >> 4) & 3);
+    g.leanx = (int32_t)((h >> 8) % 7) - 3;
+    g.leanz = (int32_t)((h >> 12) % 7) - 3;
+    const uint64_t hr = hash_cell(seed, ix, iy, iz, SALT_SKY_SPIRE_RING);
+    g.has_ring = ((hr & 1) == 0) ? 1 : 0;
+    g.ring_r = g.tower_r + 3 + (int32_t)((hr >> 8) & 3);
+    g.ring_y0 = g.tower_base + (th * 2) / 3;
+    g.ring_y1 = g.ring_y0 + 2;
+}
+
+static inline void eval_sky_spire(int64_t wx, int64_t wy, int64_t wz,
+                                  const SkySpire& g,
+                                  bool& base_hit, bool& top_hit,
+                                  bool& carve_hit, bool& detail_hit,
+                                  uint8_t& base_mat) {
+    sky_body_eval(g.b, wx, wy, wz, MAT_STONE, base_hit, top_hit,
+                  carve_hit, base_mat);
+    const int64_t th = (int64_t)g.tower_top - g.tower_base;
+    if (wy >= g.tower_base && wy <= g.tower_top) {
+        const int64_t ty = wy - g.tower_base;
+        const int64_t ddx = wx - (g.b.x + ((int64_t)g.leanx * ty) / th);
+        const int64_t ddz = wz - (g.b.z + ((int64_t)g.leanz * ty) / th);
+        int64_t rr = g.tower_r - (ty * (g.tower_r - 2)) / th;
+        if (rr < 1) rr = 1;
+        const int64_t d2 = ddx * ddx + ddz * ddz;
+        if (d2 <= rr * rr) {
+            base_hit = true;
+            if (wy >= g.tower_top - 1) top_hit = true;
+        }
+        if (g.has_ring && wy >= g.ring_y0 && wy <= g.ring_y1) {
+            const int64_t r_in = g.ring_r - 1;
+            const int64_t r_out = g.ring_r + 1;
+            if (d2 >= r_in * r_in && d2 <= r_out * r_out) {
+                base_hit = true;
+                if (wy == g.ring_y1) top_hit = true;
+            }
+        }
+    }
+    const int64_t mx = wx - (g.b.x + g.leanx);
+    const int64_t my = wy - g.tower_top;
+    const int64_t mz = wz - (g.b.z + g.leanz);
+    if (mx * mx + my * my + mz * mz <= 4) detail_hit = true;
+}
+
+static inline void sky_crystal_init(uint64_t seed, int64_t ix, int64_t iy,
+                                    int64_t iz, SkyCrystal& g) {
+    const int32_t cy0 = (int32_t)(SKY_CRYSTAL_START + iy * SKY_CELL);
+    sky_body_init(seed, ix, iy, iz, cy0, 12,
+                  SALT_SKY_BODY + CSG_CRYSTALS, g.b);
+    g.nc = 0;
+    for (int slot = 0; slot < 3; ++slot) {
+        const uint64_t hs = hash_cell(seed, ix, iy, iz,
+                                      SALT_SKY_CRYSTAL + (uint64_t)slot);
+        if (slot != 0 && (hs & 3) == 0) continue;
+        const int32_t i = g.nc++;
+        g.cr[i] = 5 + (int32_t)((hs >> 8) % 6);
+        g.cbase[i] = g.b.y + g.b.rv - 2 + (int32_t)((hs >> 16) % 3) - 1;
+        g.cx[i] = g.b.x + (int32_t)((hs >> 20) % 17) - 8;
+        g.cz[i] = g.b.z + (int32_t)((hs >> 28) % 17) - 8;
+    }
+}
+
+static inline void eval_sky_crystal(int64_t wx, int64_t wy, int64_t wz,
+                                    const SkyCrystal& g,
+                                    bool& base_hit, bool& top_hit,
+                                    bool& carve_hit, bool& detail_hit,
+                                    uint8_t& base_mat) {
+    sky_body_eval(g.b, wx, wy, wz, MAT_CHALK, base_hit, top_hit,
+                  carve_hit, base_mat);
+    for (int i = 0; i < g.nc; ++i) {
+        const int64_t cdx = wx - g.cx[i];
+        const int64_t cdz = wz - g.cz[i];
+        const int64_t cy = (int64_t)g.cbase[i] + g.cr[i];
+        const int64_t cdy = wy - cy;
+        if (3 * (iabs64(cdx) + iabs64(cdz)) + iabs64(cdy) <= g.cr[i]) {
+            base_hit = true;
+            base_mat = MAT_CHALK;
+        }
+        const int64_t ty = wy - (g.cbase[i] + 2 * (int64_t)g.cr[i] + 1);
+        if (cdx * cdx + ty * ty + cdz * cdz <= 4) detail_hit = true;
+    }
+}
+
+__attribute__((noinline))
+static uint32_t emit_sky_chunk(int64_t cx, int64_t cy, int64_t cz,
+                               uint64_t seed, uint32_t preset,
+                               uint32_t counts[4]) {
+    counts[0] = counts[1] = counts[2] = counts[3] = 0;
+    const int64_t x0 = cx * 16, y0 = cy * 16, z0 = cz * 16;
+    const int64_t ix = floor_div(x0, SKY_CELL);
+    const int64_t iz = floor_div(z0, SKY_CELL);
+    const int32_t start = (preset == CSG_GARDEN) ? SKY_GARDEN_START :
+                          (preset == CSG_SPIRES) ? SKY_SPIRE_START :
+                                                   SKY_CRYSTAL_START;
+    const int64_t iy = floor_div(y0 - start, SKY_CELL);
+    SkyObj o;
+    if (preset == CSG_GARDEN) sky_garden_init(seed, ix, iy, iz, o.g);
+    else if (preset == CSG_SPIRES) sky_spire_init(seed, ix, iy, iz, o.s);
+    else sky_crystal_init(seed, ix, iy, iz, o.c);
+    for (int lx = 0; lx < 16; ++lx) {
+        const int64_t wx = x0 + lx;
+        for (int ly = 0; ly < 16; ++ly) {
+            const int64_t wy = y0 + ly;
+            for (int lz = 0; lz < 16; ++lz) {
+                const int64_t wz = z0 + lz;
+                bool base_hit = false, top_hit = false;
+                bool carve_hit = false, detail_hit = false;
+                uint8_t base_mat = MAT_STONE;
+                if (preset == CSG_GARDEN)
+                    eval_sky_garden(wx, wy, wz, o.g, base_hit, top_hit,
+                                    carve_hit, detail_hit, base_mat);
+                else if (preset == CSG_SPIRES)
+                    eval_sky_spire(wx, wy, wz, o.s, base_hit, top_hit,
+                                   carve_hit, detail_hit, base_mat);
+                else
+                    eval_sky_crystal(wx, wy, wz, o.c, base_hit, top_hit,
+                                     carve_hit, detail_hit, base_mat);
+                emit_voxel_layers(cx, cy, cz, lx, ly, lz,
+                                  base_hit, base_mat, top_hit,
+                                  carve_hit, detail_hit, counts);
+            }
+        }
+    }
+    lnh_sync();
+    return counts[0] + counts[1] + counts[2] + counts[3];
+}
+
 __attribute__((noinline))
 static uint32_t emit_spires_chunk(int64_t cx, int64_t cy, int64_t cz,
                                   uint64_t seed, uint32_t counts[4]) {
@@ -1048,7 +1375,9 @@ static uint32_t emit_spires_chunk(int64_t cx, int64_t cy, int64_t cz,
     const int64_t x0 = cx * 16, x1 = x0 + 15;
     const int64_t y0 = cy * 16, y1 = y0 + 15;
     const int64_t z0 = cz * 16, z1 = z0 + 15;
-    if (y1 < -8 || y0 > 76) return 0;
+    if (y1 < -8) return 0;
+    if (y0 >= SKY_SPIRE_START)
+        return emit_sky_chunk(cx, cy, cz, seed, CSG_SPIRES, counts);
 
     SpireChunk sc;
     sc.nt = sc.nc = sc.nr = sc.nd = 0;
@@ -1100,27 +1429,30 @@ static uint32_t emit_caverns_chunk(int64_t cx, int64_t cy, int64_t cz,
     const int64_t x0 = cx * 16, x1 = x0 + 15;
     const int64_t y0 = cy * 16, y1 = y0 + 15;
     const int64_t z0 = cz * 16, z1 = z0 + 15;
-    if (y1 < -24 || y0 > 60) return 0;
+    if (y0 > 60) return 0;
 
     CaveChunk cc;
-    cc.ncap = cc.nch = cc.nsh = cc.np = cc.nd = 0;
-    const int64_t ix_min = floor_div(x0 - 96, CSG_CELL);
-    const int64_t ix_max = floor_div(x1 + 96, CSG_CELL);
-    const int64_t iz_min = floor_div(z0 - 96, CSG_CELL);
-    const int64_t iz_max = floor_div(z1 + 96, CSG_CELL);
+    cc.nsh = cc.np = cc.nd = 0;
+    const int64_t ix_min = floor_div(x0, CSG_CELL);
+    const int64_t ix_max = floor_div(x1, CSG_CELL);
+    const int64_t iz_min = floor_div(z0, CSG_CELL);
+    const int64_t iz_max = floor_div(z1, CSG_CELL);
     for (int64_t ix = ix_min; ix <= ix_max; ++ix)
         for (int64_t iz = iz_min; iz <= iz_max; ++iz)
             caverns_gather_cell(seed, ix, iz, x0, x1, y0, y1, z0, z1, cc);
 
     int8_t ground_h[256];
-    if (y1 >= -24 && y0 <= 13) {
+    if (y1 < 6) {
+        // Entirely below every possible ground height (6..13): all strata.
+        for (int i = 0; i < 256; ++i) ground_h[i] = 13;
+    } else if (y0 > 13) {
+        for (int i = 0; i < 256; ++i) ground_h[i] = 0;
+    } else {
         for (int lx = 0; lx < 16; ++lx)
             for (int lz = 0; lz < 16; ++lz)
                 ground_h[lx * 16 + lz] = (int8_t)(
                     6 + seeded_hill32(x0 + lx, z0 + lz, seed,
                                       SALT_CAVE_GROUND));
-    } else {
-        for (int i = 0; i < 256; ++i) ground_h[i] = 0;
     }
 
     for (int lx = 0; lx < 16; ++lx) {
@@ -1132,7 +1464,7 @@ static uint32_t emit_caverns_chunk(int64_t cx, int64_t cy, int64_t cz,
                 bool base_hit = false, top_hit = false;
                 bool carve_hit = false, detail_hit = false;
                 uint8_t base_mat = MAT_STONE;
-                eval_caverns(wx, wy, wz, ground_h[lx * 16 + lz], cc,
+                eval_caverns(seed, wx, wy, wz, ground_h[lx * 16 + lz], cc,
                              base_hit, top_hit, carve_hit, detail_hit,
                              base_mat);
                 emit_voxel_layers(cx, cy, cz, lx, ly, lz,
@@ -1152,7 +1484,9 @@ static uint32_t emit_crystals_chunk(int64_t cx, int64_t cy, int64_t cz,
     const int64_t x0 = cx * 16, x1 = x0 + 15;
     const int64_t y0 = cy * 16, y1 = y0 + 15;
     const int64_t z0 = cz * 16, z1 = z0 + 15;
-    if (y1 < -6 || y0 > 61) return 0;
+    if (y1 < -6) return 0;
+    if (y0 >= SKY_CRYSTAL_START)
+        return emit_sky_chunk(cx, cy, cz, seed, CSG_CRYSTALS, counts);
 
     CrystalChunk cc;
     cc.nc = cc.nd = 0;
@@ -1203,8 +1537,11 @@ static uint32_t emit_garden_chunk(int64_t cx, int64_t cy, int64_t cz,
     const int64_t x0 = cx * 16, x1 = x0 + 15;
     const int64_t y0 = cy * 16, y1 = y0 + 15;
     const int64_t z0 = cz * 16, z1 = z0 + 15;
-    // Garden features live in y-cell [0, 47] (debris up to y=44).
-    if (y1 < 0 || y0 > 47) return 0;
+    // Surface garden features live in y-cell [0, 47] (debris up to y=44);
+    // chunks from y=48 upward use elaborate floating sky islands.
+    if (y1 < 0) return 0;
+    if (y0 >= SKY_GARDEN_START)
+        return emit_sky_chunk(cx, cy, cz, seed, CSG_GARDEN, counts);
 
     GardenChunk gc;
     gc.nb = gc.nc = gc.nd = gc.nv = 0;

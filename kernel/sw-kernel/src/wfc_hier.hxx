@@ -313,7 +313,7 @@ static uint64_t fine_mask_for_cell(uint32_t cell) {
         else if (axis == 1) q = (sx << 1) | sz;
         else q = (sx << 1) | sy;
         const int s = (int)((macro_face[direction][mt] >> (4 * q)) & 0xF);
-        d &= wfc::socket_ok[0][direction][s];
+        d &= wfc::socket_ok[direction][s];
         if (!d) break;
     }
     return d;

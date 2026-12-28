@@ -82,15 +82,25 @@ LNH-centric modes are listed first; `primitives` is the default:
   admin **Canopy** checkbox (emitted into DETAIL).  The geometry comes from a
   separate **CSG preset**
   (`--csg-preset`, independent of the WFC `preset`): `garden` (seeded
-  hash-placed rooted blobs, moss caps, undulating ground, tunnels/shafts and
-  floating debris), `spires` (seeded rolling ground, hash-placed tapered
-  leaning towers, hash-selected arches/rings/bridges, moss caps and debris),
-  `caverns` (seeded strata, a hashed tunnel-node lattice with hash-selected
-  connected tunnel segments, chambers, vertical shafts, pillars and debris),
+  undulating ground, hash-placed rooted blobs, moss caps, tunnels/shafts and
+  elaborate floating garden islands continuing infinitely upward in hashed
+  48×48×48 sky macro-cells), `spires` (seeded rolling ground, hash-placed
+  tapered leaning towers, hash-selected arches/rings/bridges, moss caps and
+  elaborate floating ruin islands with tower/ring continuing infinitely upward
+  in hashed 48×48×48 sky macro-cells), `caverns` (seeded strata continuing
+  downward with no hard `-24` floor, a hashed 3D tunnel-node lattice with
+  hash-selected connected tunnel segments, chambers and vertical shafts also
+  continuing downward, pillars and debris; no upward floating islands), and
   `crystals` (seeded ground, hash-placed chalk crystal clusters with satellites,
-  moss caps and floating shards).  All four presets are seeded, non-periodic,
-  seam-consistent functions of `(seed, chunk)` and vary with `--seed`.  This
-  is the mode that shows what LNH alone contributes.
+  moss caps, floating shards and elaborate floating crystal clusters with rock
+  bases and shards continuing infinitely upward in hashed 48×48×48 sky
+  macro-cells).  The three upward-continuing sky presets (`garden`, `spires`,
+  `crystals`) use all four LNH layers (`BASE`/`TOP`/`CARVE`/`DETAIL`) and the
+  same LNH CSG composition (OR/NOT/OR); hardware AND composition and LNH BFS
+  pruning are currently skipped for these floating structures (see `TODO.md`).
+  All four presets are seeded, non-periodic, seam-consistent functions of
+  `(seed, chunk)` and vary with `--seed`.  This is the mode that shows what LNH
+  alone contributes.
 - `pruned` — a separate generator with its own **CSG preset** set
   (`lattice`, `roots`, `coral`, `ruins`), independent of the `primitives`
   presets; the optional canopy overlay is also supported.  Each preset emits a dense seeded candidate scaffold/network (a
@@ -390,8 +400,10 @@ worlds the identity keeps the
 legacy fields (`preset`, `field`, `seed`, `solidity`, `attempts`, plus
 `canopy: true` when the overlay is enabled for any `chunks` mode, `biomes:
 true` when biomes are enabled for `wfc`/`hybrid`, `mode`
-unless it is the legacy baseline `wfc`, `csg_version` (currently 4) for all
-seeded presets in `primitives`/`pruned`, and `csg_preset` when it is not the
+unless it is the legacy baseline `wfc`, `csg_version` (currently 5; bumping
+`CSG_GEOMETRY_VERSION` changes the identity so old cached seeded-preset chunks
+are not reused) for all seeded presets in `primitives`/`pruned`, and
+`csg_preset` when it is not the
 baseline preset for its mode (`garden` for `primitives`, `lattice` for
 `pruned`; the fresh `primitives` default `spires` is therefore recorded
 explicitly)) with no `format` key, so existing databases resume unchanged as

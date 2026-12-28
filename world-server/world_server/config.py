@@ -43,7 +43,7 @@ GENERATION_KEYS = ("format", "preset", "field", "canopy", "biomes", "mode",
 # Version of the LNH/CSG primitive geometry.  Bump when a CSG preset's output
 # changes so old cached layer-mode chunks are not reused; WFC/hybrid identities
 # stay byte-compatible with existing databases.
-CSG_GEOMETRY_VERSION = 4
+CSG_GEOMETRY_VERSION = 5
 RUNTIME_KEYS = ("view_radius", "view_height", "memory_chunks", "lnh_chunks")
 WORLD_KEYS = GENERATION_KEYS + RUNTIME_KEYS
 

@@ -126,7 +126,7 @@ void init_tileset() {
     // Read the tables straight from the queue: the payload is far larger than
     // the small scratch buffer used for headers.  The host's compat words are
     // consumed but not stored: the kernel derives compat from sockets +
-    // socket_ok[0] to save 3 KB of RAM (see wfc.hxx).
+    // socket_ok to save 3 KB of RAM (see wfc.hxx).
     for (uint32_t d = 0; d < 6; ++d)
         for (uint32_t t = 0; t < n_tiles; ++t) (void)mq_receive();
     // The host sends sockets tile-major (6 sockets per tile), so they must be

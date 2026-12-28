@@ -42,14 +42,15 @@ static const int DZ[6] = {0, 0, 0, 0, 1, -1};
 
 // --- tileset -------------------------------------------------------------
 // compat[d][t] (tiles allowed at d from t) is derived from sockets +
-// socket_ok[0][d^1][sockets[d][t]] to keep the RAM footprint small.
+// socket_ok[d^1][sockets[d][t]] to keep the RAM footprint small.
 static uint64_t compat_all[6];                 // OR over all tiles (fast path)
 static uint8_t  sockets[6][MAX_TILES];         // 4-bit face socket of tile t at d
-// socket_ok[tol][d][s]: tiles whose socket at d differs from s in <= tol bits.
-// tol > 0 is only used for *seam* constraints (see apply_world_constraints):
-// tol 4 means "any socket matches", i.e. the neighbour is ignored.
+// socket_ok[d][s]: tiles whose socket at d equals s exactly.  Tolerant seam
+// matches (tol > 0, see apply_world_constraints; tol 4 means "any socket
+// matches", i.e. the neighbour is ignored) are derived on the fly by OR-ing
+// the exact masks, saving 3 KB of RAM for the kernel stack.
 static const int MAX_TOL = 4;
-static uint64_t socket_ok[MAX_TOL + 1][6][16];
+static uint64_t socket_ok[6][16];
 static uint16_t prior[MAX_BUCKETS][MAX_TILES]; // density-bucket weights (<=65535)
 static uint64_t tile_mats[MAX_TILES];          // 8 material bytes per tile
 static uint32_t n_tiles = 0;
@@ -112,7 +113,7 @@ static inline uint64_t allowed_mask(uint64_t d, int dir) {
     while (d) {
         const int t = __builtin_ctzll(d);
         d &= d - 1;
-        m |= socket_ok[0][dir ^ 1][sockets[dir][t]];
+        m |= socket_ok[dir ^ 1][sockets[dir][t]];
     }
     return m;
 }
@@ -145,22 +146,29 @@ static inline bool bitmap_empty(const uint64_t *bm) {
 
 // Rebuild socket_ok from the sockets table (called once, on tileset upload).
 static void build_socket_table() {
-    for (int tol = 0; tol <= MAX_TOL; ++tol)
-        for (int d = 0; d < 6; ++d)
-            for (int s = 0; s < 16; ++s) {
-                uint64_t m = 0;
-                for (uint32_t t = 0; t < n_tiles; ++t) {
-                    const int dist = __builtin_popcount((unsigned)(sockets[d][t] ^ s));
-                    if (dist <= tol) m |= 1ull << t;
-                }
-                socket_ok[tol][d][s] = m;
-            }
+    for (int d = 0; d < 6; ++d)
+        for (int s = 0; s < 16; ++s) {
+            uint64_t m = 0;
+            for (uint32_t t = 0; t < n_tiles; ++t)
+                if (sockets[d][t] == s) m |= 1ull << t;
+            socket_ok[d][s] = m;
+        }
     for (int d = 0; d < 6; ++d) {
         uint64_t m = 0;
         for (uint32_t t = 0; t < n_tiles; ++t)
-            m |= socket_ok[0][d ^ 1][sockets[d][t]];
+            m |= socket_ok[d ^ 1][sockets[d][t]];
         compat_all[d] = m;
     }
+}
+
+// Tiles whose socket at d differs from s in <= tol bits (derived on the fly).
+static inline uint64_t socket_tol(int d, int s, int tol) {
+    if (tol <= 0) return socket_ok[d][s];
+    uint64_t m = 0;
+    for (int s2 = 0; s2 < 16; ++s2)
+        if (__builtin_popcount((unsigned)(s2 ^ s)) <= tol)
+            m |= socket_ok[d][s2];
+    return m;
 }
 
 // Constraints from chunks that already exist in the world.  A face whose
@@ -201,7 +209,7 @@ static uint64_t seam_domain(int64_t cx, int64_t cy, int64_t cz, int x, int y, in
             uint64_t allowed = 0;
             for (uint64_t bits = ndom; bits; bits &= bits - 1) {
                 const int t = __builtin_ctzll(bits);
-                allowed |= socket_ok[tol][dir][sockets[dir ^ 1][t]];
+                allowed |= socket_tol(dir, sockets[dir ^ 1][t], tol);
             }
             d &= allowed;
         }

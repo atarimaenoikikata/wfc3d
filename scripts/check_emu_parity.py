@@ -90,8 +90,8 @@ DEFAULT_CONFIGS = {
 }
 
 # Deterministic chunk coordinates covering ground, tall/deep vertical ranges,
-# and the debris chunks with an empty DETAIL layer that used to break on real
-# LNH set-operation quirks.
+# the infinite-vertical sky cells / deep caverns, and the debris chunks with an
+# empty DETAIL layer that used to break on real LNH set-operation quirks.
 DEFAULT_COORDS = (
     (0, 0, 0),
     (0, 1, 0),
@@ -102,6 +102,10 @@ DEFAULT_COORDS = (
     (0, 3, 1),
     (0, -2, 0),
     (1, 1, 1),
+    (1, 4, 1),    # first garden sky cell
+    (1, 6, 1),    # first spires sky cell
+    (1, 5, 1),    # first crystals sky cell
+    (1, -20, 0),  # deep infinite caverns
 )
 
 LAYER_STRUCTS = (

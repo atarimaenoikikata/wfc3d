@@ -1,0 +1,12 @@
+# TODO
+
+- **Primitives high-altitude floating structures (hardware AND / LNH BFS
+  pruning).** `garden`, `spires` and `crystals` currently build their elaborate
+  upward-continuing floating sky structures (hashed 48×48×48 macro-cells,
+  `BASE`/`TOP`/`CARVE`/`DETAIL`) with the same LNH CSG composition
+  (OR/NOT/OR) as the rest of the presets; hardware AND composition and LNH BFS
+  reachability pruning (`prune` module with floating-object seeds) are
+  intentionally skipped for now. Consider adding a meaningful hardware AND CSG
+  step and/or LNH BFS pruning later. Practical "infinite" bound: LNH keys encode
+  chunk coordinates in 16 bits (~±524288 voxels); `caverns` goes downward
+  without upward floating islands.

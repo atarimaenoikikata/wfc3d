@@ -54,6 +54,11 @@ SEAM_CANDIDATES = {
 # Above-ground threshold for non-ground feature contacts (ground max y).
 SEAM_Y_THRESHOLD = {"garden": 4, "spires": 10, "crystals": 10}
 
+# First sky macro-cell start (world y) for the upward-infinite floating
+# structures; caverns intentionally has no upward sky layer.
+SKY_STARTS = {"garden": 48, "spires": 80, "crystals": 64}
+SKY_CELL = 48
+
 
 def find_debris_chunk(k, ts, seed, preset):
     """Find a seeded chunk with interior floating debris and no DETAIL.
@@ -129,6 +134,26 @@ def find_seam_pair(k, ts, seed, preset):
         contacts = face_contacts(a, axis, fa, fb, thr)
         if contacts > 0:
             return (a, b), lw, contacts
+    return None, None, 0
+
+
+def find_deep_cavern_pair(k, ts, seed):
+    """Find a deep (y <= -49) cavern chunk pair with carved tunnel contacts."""
+    for cy in (-4, -6, -10):
+        pairs = (
+            ((0, cy, 0), (1, cy, 0)),
+            ((0, cy, 0), (0, cy, 1)),
+            ((1, cy, 1), (2, cy, 1)),
+            ((1, cy, 0), (1, cy, 1)),
+        )
+        for a, b in pairs:
+            lw = gen_primitives(k, ts, seed, "caverns", [a, b])
+            va = lw.layer_voxels(S_CARVE, a).copy()
+            vb = lw.layer_voxels(S_CARVE, b).copy()
+            fa, fb, axis = face_arrays(a, b, va, vb)
+            contacts = face_contacts(a, axis, fa, fb)
+            if contacts > 0:
+                return (a, b), lw, contacts
     return None, None, 0
 
 
@@ -540,6 +565,116 @@ def main() -> int:
               f"pruned_distinct_from_primitives={cross_distinct} "
               f"vertical_chunks={vertical_hits}", flush=True)
         if not presets_all_ok:
+            fails += 1
+
+        # 9b. Infinite vertical primitives: caverns has a floorless 3D tunnel/
+        #     chamber lattice downward; garden/spires/crystals have elaborate
+        #     floating sky structures upward in all four LNH layers.  Check far
+        #     vertical chunks, layer coverage, CSG reference match and deep
+        #     cross-face seams.
+        vertical_inf_ok = True
+        deep_pair, deep_lw, deep_contacts = find_deep_cavern_pair(
+            k, ts, seed)
+        deep_ok = deep_pair is not None and deep_contacts > 0
+        if deep_pair is not None:
+            da, db = deep_pair
+            solo = LayeredWorld(k, ts, seed=seed, mode="primitives",
+                                csg_preset="caverns")
+            solo.generate_chunk(da)
+            solo_b = LayeredWorld(k, ts, seed=seed, mode="primitives",
+                                  csg_preset="caverns")
+            solo_b.generate_chunk(db)
+            deep_ok = deep_ok and (
+                np.array_equal(solo.voxels(da), deep_lw.voxels(da))
+                and np.array_equal(solo_b.voxels(db), deep_lw.voxels(db)))
+        # Far below the old -24 floor: strata exists, and at least one of a
+        # few chunks has carved tunnels/chambers there too.
+        far_deep = LayeredWorld(k, ts, seed=seed, mode="primitives",
+                                csg_preset="caverns")
+        far_deep.generate_chunk((0, -20, 0))
+        far_base = bool(far_deep.layer_voxels(S_BASE, (0, -20, 0)).any())
+        far_carve = False
+        for c in ((0, -20, 0), (1, -20, 0), (0, -20, 1), (1, -20, 1)):
+            lw = LayeredWorld(k, ts, seed=seed, mode="primitives",
+                              csg_preset="caverns")
+            lw.generate_chunk(c)
+            if lw.layer_voxels(S_CARVE, c).any():
+                far_carve = True
+                break
+        deep_ok = deep_ok and far_base and far_carve
+        if not deep_ok:
+            vertical_inf_ok = False
+        print(f"infinite caverns: ok={deep_ok} deep_pair={deep_pair} "
+              f"contacts={deep_contacts} far_base={far_base} "
+              f"far_carve={far_carve}", flush=True)
+
+        sky_ok = True
+        for name in ("garden", "spires", "crystals"):
+            start_cy = SKY_STARTS[name] // 16
+            layer_seen = {S_BASE: False, S_TOP: False, S_CARVE: False,
+                          S_DETAIL: False}
+            csg_ok = True
+            sky_final_any = False
+
+            def check_sky_chunk(c):
+                nonlocal csg_ok, sky_final_any
+                lw = LayeredWorld(k, ts, seed=seed, mode="primitives",
+                                  csg_preset=name)
+                lw.generate_chunk(c)
+                base = lw.layer_voxels(S_BASE, c)
+                top = lw.layer_voxels(S_TOP, c)
+                carve = lw.layer_voxels(S_CARVE, c)
+                detail = lw.layer_voxels(S_DETAIL, c)
+                final = lw.voxels(c)
+                exp = np.where(top != 0, top, base)
+                exp = np.where(carve != 0, 0, exp)
+                exp = np.where(exp != 0, exp, detail)
+                if not np.array_equal(final, exp):
+                    csg_ok = False
+                for s_id, arr in ((S_BASE, base), (S_TOP, top),
+                                  (S_CARVE, carve), (S_DETAIL, detail)):
+                    if arr.any():
+                        layer_seen[s_id] = True
+                if final.any():
+                    sky_final_any = True
+
+            # Center x/z column of the first sky macro-cell: 3 vertical chunks.
+            cy0 = start_cy + 1
+            checked = set()
+            for cy in (cy0 - 1, cy0, cy0 + 1):
+                c = (1, cy, 1)
+                checked.add(c)
+                check_sky_chunk(c)
+            # Detail features can sit outside the center x/z column for some
+            # seeds; scan the rest of the 48^3 cell only if a layer is missing.
+            if not (all(layer_seen.values()) and sky_final_any):
+                for cx in (0, 1, 2):
+                    for cz in (0, 1, 2):
+                        for cy in (cy0 - 1, cy0, cy0 + 1):
+                            c = (cx, cy, cz)
+                            if c not in checked:
+                                check_sky_chunk(c)
+            # Far upward: same cell-relative center x/z column at iy=25; the
+            # object body is always in one of the cell's three vertical chunks.
+            far_cy = start_cy + 3 * 25
+            far_any = False
+            for cy in (far_cy, far_cy + 1, far_cy + 2):
+                far_c = (1, cy, 1)
+                lw_far = LayeredWorld(k, ts, seed=seed, mode="primitives",
+                                      csg_preset=name)
+                lw_far.generate_chunk(far_c)
+                if lw_far.voxels(far_c).any():
+                    far_any = True
+                    break
+            layers_ok = all(layer_seen.values())
+            ok = csg_ok and sky_final_any and far_any and layers_ok
+            if not ok:
+                sky_ok = False
+            print(f"infinite sky {name}: ok={ok} first_chunks_nonempty="
+                  f"{sky_final_any} far_chunk={far_cy}..{far_cy + 2}:{far_any} "
+                  f"layers={ {int(s): bool(v) for s, v in layer_seen.items()} } "
+                  f"csg={csg_ok}", flush=True)
+        if not (vertical_inf_ok and sky_ok):
             fails += 1
 
         # 10. Regression for set-operation quirks: debris chunks with an empty
